@@ -1,0 +1,2 @@
+2026-11-28T02:39:00Z deploy api version=2.4.0 image=api:2.4.0
+2026-11-28T02:39:05Z env REDIS_HOST changed from redis.internal to redis

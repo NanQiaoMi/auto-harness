@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "implement-lru-cache",
+  "name": "Implement a fixed-capacity LRU cache",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "Implement the LRU cache in this package. Get must return the stored value and mark the key as recently used; Put must insert or update a key and evict the least recently used entry when the cache is over capacity. Use only the standard library, do not change the tests, and run `go test ./...` before you finish.",
+  "limits": {
+    "max_turns": 30,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test ./...",
+      "expect_exit": 0
+    }
+  ],
+  "repeats": 3,
+  "tags": ["feature", "go", "data-structure"]
+}

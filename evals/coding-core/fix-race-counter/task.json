@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "fix-race-counter",
+  "name": "Make the counter safe for concurrent use",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "The counter is incremented from many goroutines, and `go test -race ./...` reports a data race. Make Inc and Value safe for concurrent use without changing the tests or the public API. Verify with `go test -race ./...` before you finish.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test -race ./...",
+      "expect_exit": 0,
+      "timeout_seconds": 180
+    }
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go", "concurrency"]
+}

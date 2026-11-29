@@ -297,6 +297,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - 每个任务至少一个程序化检查；开放式任务加 judge。
 - 跑 3 次，产出 `docs/eval-baseline.md`。
 - 验收：基线数字可复现；失败原因分类清楚。
+- 状态：任务集已完成（编码 10、研究 5、运维 3、数据 2，全部程序化检查）。当前环境没有模型 key，真实模型数字尚未生成；复现命令和已完成的基础设施验证见 `docs/eval-baseline.md`。
 
 ---
 
@@ -594,7 +595,7 @@ type Executor interface {
 2. `cmd/harness/eval.go`：子进程运行 + 工作区准备 + command/file 检查。
 3. 录制/回放：`llm/replay.go` + `-record` / `-replay`。
 4. 成本表：`llm/pricing.go` + 报表字段。
-5. 3 个编码基线任务跑通，产出第一份报表。
+5. 20 个基线任务集跑通，产出第一份报表。
 
 ### 第 2 周
 

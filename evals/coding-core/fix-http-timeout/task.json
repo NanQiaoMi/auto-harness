@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "fix-http-timeout",
+  "name": "Honor context and client timeouts in Get",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "Get currently ignores both the caller's context and the supplied HTTP client. Make it use the provided client and attach the context to the request so cancellation and client timeouts work, while still returning the response body on success. Do not change the tests, and run `go test ./...` before you finish.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test ./...",
+      "expect_exit": 0
+    }
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go", "http"]
+}

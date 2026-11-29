@@ -1,22 +1,29 @@
 # Eval suites
 
-这是 harness 的评测任务集。每个目录一个 `task.json`，fixture 放在 `workspace/`。
+这是 harness 的评测任务集。每个目录一个 `task.json`，fixture 放在 `workspace/`。当前共 20 个任务，覆盖编码、研究、运维和数据四类场景。
 
 ```text
 evals/
-└── coding-core/
-    ├── fix-off-by-one/   修一个分页 off-by-one
-    ├── add-name-flag/    给 CLI 加一个 -name 参数
-    └── fix-json-tag/     修正错误的 JSON tag
+├── coding-core/       10 个：缺陷修复、功能实现、并发、HTTP、CSV
+├── research-local/     5 个：本地文档综合、审计、迁移、比较、发布说明
+├── ops-core/           3 个：Shell、Makefile、日志排障
+└── data-core/          2 个：CSV 聚合、JSONL 去重
 ```
+
+所有任务都是自包含 fixture，检查全部程序化（`go test`、命令退出码/输出、文件内容），不依赖网络，也不用 `judge`。每个任务默认重复 3 次；基线生成方法和结果表见 [docs/eval-baseline.md](../docs/eval-baseline.md)。
 
 运行：
 
 ```bash
 go build -o bin/harness ./cmd/harness
-HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals
+HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals -eval-parallel 2 -eval-repeats 3
+```
+
+只跑某类任务：
+
+```bash
+./bin/harness -eval ./evals -eval-filter coding-core
+./bin/harness -eval ./evals -eval-filter research
 ```
 
 任务格式、检查类型、隔离策略、录制回放和报表说明见 [docs/eval.md](../docs/eval.md)。
-
-当前三个任务都是自包含的 Go fixture，检查全部程序化（`go test`、命令输出、文件内容），不依赖网络。

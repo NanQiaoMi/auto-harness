@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "jsonl-dedupe",
+  "name": "Deduplicate an event stream",
+  "suite": "data-core",
+  "domain": "data",
+  "prompt": "Write dedupe.py using only the Python standard library. It must read events.jsonl, keep the record with the latest ISO-8601 ts for each id, and write deduped.jsonl with one JSON object per line sorted by id. Preserve the id, ts, and value fields, and do not write anything else to deduped.jsonl.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "dedupe.py"},
+    {"type": "command", "command": "python3 dedupe.py && python3 -c 'import json; rows=[json.loads(line) for line in open(\"deduped.jsonl\") if line.strip()]; assert [r[\"id\"] for r in rows] == [\"a\",\"b\",\"c\"], rows; by={r[\"id\"]:r for r in rows}; assert by[\"a\"][\"value\"] == 2, by; assert by[\"b\"][\"value\"] == 20, by; assert by[\"c\"][\"value\"] == 100, by'", "expect_exit": 0}
+  ],
+  "repeats": 3,
+  "tags": ["python", "jsonl", "dedupe"]
+}
