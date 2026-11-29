@@ -9,6 +9,49 @@ import (
 	"github.com/NanQiaoMi/auto-harness/config"
 )
 
+func TestProfileRoutingMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "routed",
+	  "routing": {"fallbacks": ["gpt-5.2"]}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	limit := 2.0
+	cfg := &config.Config{
+		Model: "primary",
+		Routing: &config.RoutingConfig{
+			Primary:      "primary",
+			UtilityModel: "utility",
+			MaxUSDPerRun: &limit,
+		},
+	}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Routing == nil {
+		t.Fatal("routing block was dropped")
+	}
+	if len(cfg.Routing.Fallbacks) != 1 || cfg.Routing.Fallbacks[0] != "gpt-5.2" {
+		t.Fatalf("fallbacks = %v", cfg.Routing.Fallbacks)
+	}
+	if cfg.Routing.Primary != "primary" || cfg.Routing.UtilityModel != "utility" || cfg.Routing.LimitUSD() != 2 {
+		t.Fatalf("routing = %+v", cfg.Routing)
+	}
+}
+
+func TestProfileRoutingRejectsDuplicates(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "bad-routing",
+	  "routing": {"primary": "a", "fallbacks": ["a"]}
+	}`
+	if _, err := Parse([]byte(document), t.TempDir()); err == nil {
+		t.Fatal("a fallback repeating the primary model was accepted")
+	}
+}
+
 func TestParseAndOverrideConfig(t *testing.T) {
 	t.Setenv("PROFILE_URL", "https://example.test/v1")
 	dir := t.TempDir()

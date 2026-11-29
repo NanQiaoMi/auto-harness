@@ -56,6 +56,13 @@ const (
 	// "maxAttempts" and "delayMs", plus "tool" for a tool retry.
 	EventRetry EventType = "retry"
 
+	// EventFallback fires when routing moves a request from one model to
+	// the next candidate, or skips a candidate it cannot use. Reason says
+	// why; Data carries "from", "to", "skipped" (true when the next
+	// candidate was never tried) and "exhausted" (true when no candidate
+	// is left).
+	EventFallback EventType = "fallback"
+
 	// Turn lifecycle (a turn is one model completion + its tool executions)
 	EventTurnStart EventType = "turn_start"
 	EventTurnEnd   EventType = "turn_end" // may set Continue / append Messages

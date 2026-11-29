@@ -670,6 +670,20 @@ Anthropic 启用时打最多三个 `cache_control: ephemeral` 断点（system、
 （计入缓存写溢价，写入型运行可能为负）。完整配置、口径、验收边界见
 [docs/prompt-cache.md](docs/prompt-cache.md)。
 
+### 模型路由与降级（[config/routing.go](config/routing.go)、[agent/fallback.go](agent/fallback.go)）
+
+`routing` 决定主模型、候选模型、后台工具模型和单次运行费用上限。候选顺序是主模型
+加 `fallbacks`：配额/计费、模型下线、鉴权类错误立即换下一个；429/5xx/超时先按现有
+策略重试，耗尽后再降级；请求格式错误不降级。能力过滤会跳过窗口不够、不支持图片/
+思考/工具调用的候选；同一模型连续失败 2 次冷却 60 秒，冷却期内跳过。降级成功后
+本次运行固定用新模型，下一次用户运行重新从主模型开始。
+
+压缩和自动摘要走 `utility_model`（未配置用主模型，解析失败回退主模型）；评测
+judge 在 check/task 都没指定模型时也用它。费用上限按**实际服务的模型**累计估算，
+超限在下一轮前停跑并标记 `budget`。每次路由决策发 `fallback` 事件；评测报表记录
+`fallbacks` / `fallback_models`，RPC `get_session_stats` 返回 `fallbacks`。完整
+优先级、触发规则和验收边界见 [docs/routing.md](docs/routing.md)。
+
 
 ### 配置
 
@@ -726,6 +740,12 @@ Anthropic 启用时打最多三个 `cache_control: ephemeral` 断点（system、
     "enabled": true,
     "ttl": "5m",                    // 5m | 1h
     "prompt_cache_key": ""          // OpenAI 兼容网关的路由 key；空 = 不发送
+  },
+  "routing": {                      // 模型路由（省略 = 只用 model；详见 docs/routing.md）
+    "primary": "claude-sonnet-5-5", // CLI/profile 未指定 model 时生效
+    "fallbacks": ["gpt-5.2"],       // 按顺序降级；不能重复或与 primary 重复
+    "utility_model": "claude-haiku-5-5", // 压缩与 judge 的后台模型
+    "max_usd_per_run": 2.0          // 单次运行估算费用上限；省略 = 不限
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions
@@ -1421,7 +1441,7 @@ REPL 是给人用的。要把 harness 嵌进 IDE、脚本（任何语言）或�
 | `set_thinking` | `enabled` | 开关思考模式 |
 | `compact` | — | 压缩历史 |
 | `bash` | `command` | 跑一条 shell 命令（走同一个 bash 工具，沙箱和权限照样生效） |
-| `get_session_stats` | — | token 用量统计（含缓存读/写） |
+| `get_session_stats` | — | token 用量统计（含缓存读/写与降级次数） |
 | `get_context` | — | 上下文窗口、prompt 预算、当前估算与最近一次自动压缩 |
 | `get_entries` / `get_tree` | — | 会话树的 entry |
 | `get_last_assistant_text` | — | 最后一条助手消息 |

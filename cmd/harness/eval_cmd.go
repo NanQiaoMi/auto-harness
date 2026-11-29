@@ -28,6 +28,10 @@ type evalSuiteFlags struct {
 // real CLI path rather than a test-only assembly. Each child gets an
 // isolated config that allows tools but keeps the built-in deny rules.
 func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
+	judgeModel := ""
+	if cfg != nil {
+		judgeModel = cfg.Routing.Utility()
+	}
 	report, err := eval.RunSuite(context.Background(), eval.Options{
 		Dir:            flags.Dir,
 		ReportPath:     flags.Report,
@@ -40,6 +44,7 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		Env:            providerEnv(cfg),
 		UseUserConfig:  flags.UseUserConfig,
 		Verify:         flags.Verify,
+		JudgeModel:     judgeModel,
 		Out:            os.Stderr,
 	})
 	if err != nil {

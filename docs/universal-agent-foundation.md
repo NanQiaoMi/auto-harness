@@ -105,7 +105,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 
 | 维度 | 评级 | 说明 |
 |------|------|------|
-| 模型接入 | 🟡 | 多 provider 有；缓存、结构化输出有；路由、降级缺 |
+| 模型接入 | 🟡 | 多 provider、缓存、路由/降级有；结构化输出缺 |
 | 工具系统 | 🟡 | 注册/渲染/并行/校验/超时/结构化有；领域工具与 pack 缺 |
 | 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局有；检索缺 |
 | 记忆 | ❌ | 无跨会话记忆 |
@@ -383,6 +383,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - 熔断：连续失败进入冷却，避免每次请求都撞墙。
 - 工具模型：摘要、judge、记忆抽取、todo 规划默认走 `utility_model`。
 - 验收：主 provider 模拟 503/配额耗尽时运行能降级完成；压缩不再用主模型烧钱。
+- 状态：已完成（真实跨厂商流量待 key）。`config/routing.go` 提供 `primary` / `fallbacks` / `utility_model` / `max_usd_per_run`，profile 与全局块合并，显式 `model` 优先于 `primary`；`agent/fallback.go` 做能力过滤（窗口、图片、思考、工具）、先重试后降级（配额/下线/鉴权立即降级，429/5xx 重试耗尽再降级，请求错误不降级），流式失败不重试也不降级，降级成功后本次运行粘滞；`llm/health.go` 记录连续失败并在 2 次后冷却 60 秒，运行时共享同一 tracker；`llm.Model` 增加三态 `tools` / `structured_output`。每次决策发 `fallback` 事件；评测报表记录 `fallbacks` / `fallback_models`，RPC `get_session_stats` 返回 `fallbacks`，JSON 输出新增 `fallback` 记录。压缩与自动摘要走 `utility_model`（解析失败回退主模型），评测 judge 在 `check.model` / `task.model` 都未指定时使用它。USD 上限按每轮实际服务的模型累计估算费用，超限在下一轮前停跑并复用 `budget`。文档：`docs/routing.md`。验证：确定性测试覆盖配额立即降级、503 重试耗尽降级、400 不降级、冷却跳过、能力过滤、USD 停跑、utility 摘要与回退、config/profile/runtime 校验与优先级、评测/RPC/JSON 字段；真实跨厂商降级没有多 provider key，未验证。
 
 ### P1-7 结构化输出（`llm/structured.go`）
 

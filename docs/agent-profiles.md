@@ -3,8 +3,8 @@
 An agent profile is the declarative environment layer between the
 harness kernel and a particular way of working. It selects the model,
 prompt, tool surface, plugins, MCP servers, skills, prompt templates,
-context policy, run-guard thresholds, prompt-cache policy and child-process environment
-without adding another code path to the agent loop.
+context policy, run-guard thresholds, prompt-cache policy, model routing and
+child-process environment without adding another code path to the agent loop.
 
 A profile does not make code trusted. Every plugin and MCP process it
 names still goes through the normal trust, permission and execution
@@ -89,6 +89,11 @@ you would review its extension list.
     "ttl": "5m",
     "prompt_cache_key": "coding-profile"
   },
+  "routing": {
+    "fallbacks": ["gpt-5.2"],
+    "utility_model": "claude-haiku-5-5",
+    "max_usd_per_run": 2.0
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -117,6 +122,7 @@ environment.
 | `verification` | Post-change project checks; overrides the global `config.json` block. See [verification.md](verification.md). |
 | `guard` | Run-guard thresholds; overrides the global `config.json` block. See [guard.md](guard.md). |
 | `prompt_cache` | Stable-prefix caching; merges over the global block. See [prompt-cache.md](prompt-cache.md). |
+| `routing` | Primary/fallback models, utility model and per-run cost cap; merges over the global block. See [routing.md](routing.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -181,6 +187,20 @@ explicit breakpoints off even when the global block enables them. The
 runtime passes the resolved settings to delegated agents, so a child keeps
 the parent's cache policy. Layout, provider behavior and metrics are in
 [prompt-cache.md](prompt-cache.md).
+
+## Model routing
+
+A profile's `routing` block merges over the global one. Fields it leaves
+empty keep the global value, so a profile can add a fallback list without
+repeating the primary model, or tighten `max_usd_per_run`. An explicit
+empty `"fallbacks": []` clears an inherited list, and
+`"max_usd_per_run": 0` removes an inherited cap. The profile's own
+`model` still wins over `routing.primary`; the routing block is the
+declarative default for runs that do not name a model.
+
+Delegated agents inherit the resolved fallbacks, the shared health
+tracker and the USD cap. Trigger rules, circuit breaking and the judge
+model precedence are in [routing.md](routing.md).
 
 ## Environment expansion
 

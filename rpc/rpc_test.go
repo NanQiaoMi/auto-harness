@@ -604,6 +604,50 @@ func TestUsageEventCarriesCacheTokens(t *testing.T) {
 	}
 }
 
+// TestFallbackEventUpdatesStats checks that a fallback reaches the
+// client with its route and that only a real model switch is counted.
+func TestFallbackEventUpdatesStats(t *testing.T) {
+	server, bus, _ := newTestServer(t, &fakeProvider{})
+	var out bytes.Buffer
+	server.out = &out
+
+	if err := bus.Emit(&ext.Event{
+		Type:   ext.EventFallback,
+		Reason: "insufficient_quota",
+		Data: map[string]any{
+			"from": "primary",
+			"to":   "backup",
+		},
+	}); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+	if err := bus.Emit(&ext.Event{
+		Type:   ext.EventFallback,
+		Reason: "cooling down",
+		Data: map[string]any{
+			"from":    "backup",
+			"to":      "third",
+			"skipped": true,
+		},
+	}); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+
+	parsed := records(t, &out)
+	if len(parsed) != 2 {
+		t.Fatalf("the records are %v", parsed)
+	}
+	data, _ := parsed[0]["data"].(map[string]any)
+	if data["from"] != "primary" || data["to"] != "backup" || data["reason"] != "insufficient_quota" {
+		t.Fatalf("fallback data = %v", data)
+	}
+
+	stats := server.getSessionStats(&Command{ID: "stats"}).Data.(StatsPayload)
+	if stats.Fallbacks != 1 {
+		t.Fatalf("stats = %#v, want one counted fallback", stats)
+	}
+}
+
 // TestPromptRejectsAnEmptyMessage checks that an empty prompt is an
 // error.
 func TestPromptRejectsAnEmptyMessage(t *testing.T) {

@@ -14,6 +14,8 @@ const fakeHarness = `#!/bin/sh
 cat <<'JSON'
 {"schema_version":"1.0","type":"session","id":"fake","timestamp":"2026-01-01T00:00:00Z"}
 {"type":"turn_end"}
+{"type":"fallback","fallback":{"from":"primary","to":"backup"}}
+{"type":"fallback","fallback":{"from":"backup","to":"third","skipped":true}}
 {"type":"agent_end","usage":{"inputTokens":1000,"outputTokens":500,"cacheReadTokens":200,"cacheWriteTokens":100}}
 {"type":"agent_settled"}
 JSON
@@ -98,6 +100,9 @@ func TestRunSuitePassesAndWritesReports(t *testing.T) {
 	if report.Runs[0].Usage.CacheReadTokens != 200 || report.Runs[0].Usage.CacheWriteTokens != 100 {
 		t.Fatalf("cache usage = %+v", report.Runs[0].Usage)
 	}
+	if report.Runs[0].Fallbacks != 1 || len(report.Runs[0].FallbackModels) != 1 || report.Runs[0].FallbackModels[0] != "backup" {
+		t.Fatalf("fallbacks = %d %v", report.Runs[0].Fallbacks, report.Runs[0].FallbackModels)
+	}
 	if report.Summary.CacheReadTokens != 400 || report.Summary.CacheWriteTokens != 200 {
 		t.Fatalf("cache summary = %+v", report.Summary)
 	}
@@ -179,6 +184,24 @@ func TestRunSuiteFilter(t *testing.T) {
 	}
 }
 
+func TestJudgeModelPrecedence(t *testing.T) {
+	cases := []struct {
+		check, task, utility, want string
+	}{
+		{"check-model", "task-model", "utility-model", "check-model"},
+		{"", "task-model", "utility-model", "task-model"},
+		{"", "", "utility-model", "utility-model"},
+		{"", "", "  utility-model  ", "utility-model"},
+		{"", "", "", ""},
+	}
+	for _, c := range cases {
+		if got := judgeModelFor(c.check, c.task, c.utility); got != c.want {
+			t.Errorf("judgeModelFor(%q, %q, %q) = %q, want %q",
+				c.check, c.task, c.utility, got, c.want)
+		}
+	}
+}
+
 func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
 	stats := parseStream([]byte(strings.Join([]string{
 		`{"type":"session"}`,
@@ -186,6 +209,9 @@ func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
 		`{"type":"tool_execution_start","toolCall":{"id":"1","name":"bash"}}`,
 		`{"type":"tool_execution_end","toolCall":{"id":"1","name":"bash"},"result":{"content":"bad","isError":true}}`,
 		`{"type":"retry"}`,
+		`{"type":"fallback","fallback":{"from":"a","to":"b"}}`,
+		`{"type":"fallback","fallback":{"from":"b","to":"c","skipped":true}}`,
+		`{"type":"fallback","fallback":{"from":"c","exhausted":true}}`,
 		`{"type":"agent_end","usage":{"inputTokens":10,"outputTokens":4,"cacheReadTokens":3,"cacheWriteTokens":2}}`,
 		`{"type":"message_end","message":{"role":"assistant","content":"done"}}`,
 		`{"type":"agent_settled"}`,
@@ -199,6 +225,9 @@ func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
 	}
 	if stats.FinalText != "done" {
 		t.Fatalf("final text = %q", stats.FinalText)
+	}
+	if stats.Fallbacks != 1 || len(stats.FallbackModels) != 1 || stats.FallbackModels[0] != "b" {
+		t.Fatalf("fallbacks = %d %v", stats.Fallbacks, stats.FallbackModels)
 	}
 	if stats.Malformed != 1 {
 		t.Fatalf("malformed = %d, want 1", stats.Malformed)

@@ -142,6 +142,7 @@ func (s *Server) eventTypes() []ext.EventType {
 		ext.EventTodoUpdate,
 		ext.EventVerification,
 		ext.EventGuardTriggered,
+		ext.EventFallback,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -941,6 +942,17 @@ func (s *Server) emitEvent(e *ext.Event) {
 		}
 	}
 
+	// Fallbacks are counted when a request actually moved to another
+	// model, not when a candidate was skipped before being tried.
+	if e.Type == ext.EventFallback && e.Data != nil {
+		to, _ := e.Data["to"].(string)
+		skipped, _ := e.Data["skipped"].(bool)
+		if to != "" && !skipped {
+			s.mu.Lock()
+			s.stats.Fallbacks++
+			s.mu.Unlock()
+		}
+	}
 	// The usage event is where the session's token accounting is
 	// accumulated: the RPC server keeps the totals it reports.
 	if e.Type == ext.EventAgentEnd {

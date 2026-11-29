@@ -104,6 +104,9 @@ evals/coding-core/fix-off-by-one/
 路径必须是工作区内的相对路径；符号链接逃逸会被拒绝。
 
 `judge` 适合开放式答案（研究、文档），成本更高，建议只在没有程序化检查可用时使用。
+judge 的模型优先级是 `check.model` > `task.model` > 当前 harness 配置的
+`routing.utility_model`；三者都没有时检查失败而不是偷偷用默认模型。详见
+[routing.md](routing.md)。
 
 ## 隔离与权限
 
@@ -138,7 +141,7 @@ evals/coding-core/fix-off-by-one/
 
 报表字段：
 
-- 每次运行：任务、重复序号、成功与否、退出码、是否 settle、`stop_reason`、轮数、工具调用/错误、清单更新数（`todo_updates`）、守卫提醒数（`guard_reminders`）、守卫终止数（`guard_stops`）、重试、压缩次数、token 用量（含缓存读/写）、缓存命中率（`cache_hit_rate`）、缓存估算节省（`cache_savings_usd` / `cache_savings_known`）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
+- 每次运行：任务、重复序号、成功与否、退出码、是否 settle、`stop_reason`、轮数、工具调用/错误、清单更新数（`todo_updates`）、守卫提醒数（`guard_reminders`）、守卫终止数（`guard_stops`）、重试（`retries`）、模型降级次数与目标（`fallbacks` / `fallback_models`）、压缩次数、token 用量（含缓存读/写）、缓存命中率（`cache_hit_rate`）、缓存估算节省（`cache_savings_usd` / `cache_savings_known`）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
 - 每次运行（`-eval-verify` 时）：验证轮数（`verification_runs`）、失败轮数（`verification_failures`）、结束时是否处于验证通过状态（`verified`）；
 - 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、输入/输出与缓存读/写 token、缓存命中率/节省、使用过清单的运行数（`planned_runs`）、守卫提醒/终止数与 `stopped_runs`、验证轮数/失败数与结束已验证的运行数（`verified_runs`）；
 - 总结：总通过率、总估算费用、输入/输出与缓存读/写 token、缓存命中率/节省（`cache_savings_known_runs` 标记有价格可算的运行数）、超时数、未知价格运行数、清单使用情况、守卫统计、验证闭环统计。
@@ -162,6 +165,9 @@ evals/coding-core/fix-off-by-one/
 有读取的运行可能显示负数。命中率的分母是输入侧 token（普通输入 + 缓存读 + 缓存
 写），不包含输出。要验证缓存收益，用同一模型和任务集分别跑默认配置与
 `"prompt_cache":{"enabled":false}`，比较命中率、节省和通过率。
+
+费用按任务配置的模型价格估算。发生模型降级时实际服务模型可能不同，这个估算会偏离；
+`fallbacks` 与 `fallback_models` 至少让偏离可见，精确成本以 provider 账单为准。
 
 ## 写任务的建议
 

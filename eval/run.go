@@ -58,6 +58,11 @@ type Options struct {
 	// config, so the suite measures the verification loop even when the
 	// task profile does not mention it.
 	Verify bool
+	// JudgeModel is the model used by judge checks that name neither
+	// their own model nor a task model. The harness fills it from
+	// routing.utility_model, so judging does not burn the primary model
+	// by default.
+	JudgeModel string
 	// Out receives progress lines. It defaults to stderr.
 	Out io.Writer
 }
@@ -105,6 +110,8 @@ type RunResult struct {
 	GuardReminders    int       `json:"guard_reminders,omitempty"`
 	GuardStops        int       `json:"guard_stops,omitempty"`
 	Retries           int       `json:"retries,omitempty"`
+	Fallbacks         int       `json:"fallbacks,omitempty"`
+	FallbackModels    []string  `json:"fallback_models,omitempty"`
 	Compaction        int       `json:"compactions,omitempty"`
 	Usage             llm.Usage `json:"usage"`
 	CostUSD           float64   `json:"cost_usd,omitempty"`
@@ -422,6 +429,8 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	result.GuardReminders = stats.GuardReminders
 	result.GuardStops = stats.GuardStops
 	result.Retries = stats.Retries
+	result.Fallbacks = stats.Fallbacks
+	result.FallbackModels = stats.FallbackModels
 	result.Compaction = stats.Compactions
 	result.Usage = stats.Usage
 	result.CacheHitRate = stats.Usage.CacheHitRate()
@@ -447,7 +456,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		}
 	}
 
-	result.Checks = runChecks(ctx, task, workspace, stats.FinalText)
+	result.Checks = runChecks(ctx, task, workspace, stats.FinalText, r.opts.JudgeModel)
 	checksPassed := true
 	for _, check := range result.Checks {
 		if !check.Passed {
@@ -558,6 +567,8 @@ type streamStats struct {
 	GuardReminders       int
 	GuardStops           int
 	Retries              int
+	Fallbacks            int
+	FallbackModels       []string
 	Compactions          int
 	Malformed            int
 	Events               int
@@ -614,6 +625,13 @@ func parseStream(data []byte) streamStats {
 			}
 		case "retry":
 			stats.Retries++
+		case "fallback":
+			if record.Fallback != nil && !record.Fallback.Skipped && record.Fallback.To != "" {
+				stats.Fallbacks++
+				if !containsString(stats.FallbackModels, record.Fallback.To) {
+					stats.FallbackModels = append(stats.FallbackModels, record.Fallback.To)
+				}
+			}
 		case "session_compact":
 			stats.Compactions++
 		case "agent_end":
@@ -681,15 +699,24 @@ func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
-func runChecks(ctx context.Context, task Task, workspace, finalText string) []CheckResult {
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func runChecks(ctx context.Context, task Task, workspace, finalText, judgeModel string) []CheckResult {
 	results := make([]CheckResult, 0, len(task.Checks))
 	for _, check := range task.Checks {
-		results = append(results, runCheck(ctx, task, check, workspace, finalText))
+		results = append(results, runCheck(ctx, task, check, workspace, finalText, judgeModel))
 	}
 	return results
 }
 
-func runCheck(ctx context.Context, task Task, check Check, workspace, finalText string) CheckResult {
+func runCheck(ctx context.Context, task Task, check Check, workspace, finalText, judgeModel string) CheckResult {
 	switch check.Type {
 	case "command":
 		return runCommandCheck(ctx, workspace, check)
@@ -709,7 +736,7 @@ func runCheck(ctx context.Context, task Task, check Check, workspace, finalText 
 	case "file_contains", "file_not_contains":
 		return runFileMatchCheck(workspace, check)
 	case "judge":
-		return runJudgeCheck(ctx, task, check, finalText)
+		return runJudgeCheck(ctx, task, check, finalText, judgeModel)
 	default:
 		return CheckResult{Type: check.Type, Detail: "unknown check type"}
 	}
@@ -784,15 +811,30 @@ func runFileMatchCheck(workspace string, check Check) CheckResult {
 	return CheckResult{Type: check.Type, Passed: true, Detail: fmt.Sprintf("%s %s %q", check.Path, map[bool]string{true: "matches", false: "does not match"}[want], check.Pattern)}
 }
 
-func runJudgeCheck(ctx context.Context, task Task, check Check, finalText string) CheckResult {
-	model := check.Model
-	if model == "" {
-		model = task.Model
+// judgeModelFor picks the judge model. An explicit check model wins, then
+// the task's model; the routing utility model is the fallback so an
+// unspecified judge does not silently spend the primary model.
+func judgeModelFor(checkModel, taskModel, utilityModel string) string {
+	if checkModel != "" {
+		return checkModel
 	}
-	if model == "" {
-		return CheckResult{Type: check.Type, Detail: "judge check needs a model (check.model or task.model)"}
+	if taskModel != "" {
+		return taskModel
 	}
+	return strings.TrimSpace(utilityModel)
+}
+
+func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judgeModel string) CheckResult {
+	model := judgeModelFor(check.Model, task.Model, judgeModel)
 	protocol := task.Provider
+	if check.Model == "" && task.Model == "" {
+		// The utility model may live on another provider than the task's
+		// primary, so its protocol comes from the model ID.
+		protocol = ""
+	}
+	if model == "" {
+		return CheckResult{Type: check.Type, Detail: "judge check needs a model (check.model, task.model or routing.utility_model)"}
+	}
 	switch protocol {
 	case "openai", "anthropic", "gemini":
 	default:
