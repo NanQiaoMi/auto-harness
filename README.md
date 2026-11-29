@@ -10,6 +10,7 @@
 cmd/harness/          CLI 入口（REPL + one-shot + RPC + JSON/eval），只解析参数并驱动 Runtime
 runtime/              统一装配：config / provider / profile / session / tools / extensions / MCP / 权限 / agent
   runtime.go            Build / Start / Close，CLI、RPC、JSON、eval 共用同一套装配
+  guard.go              运行守卫的生产默认值：默认开启、配置校验、与 profile 覆盖
   commands.go           内置斜杠命令（REPL 与 RPC 共用）与内容命令安装
 tui/                  差分渲染终端 UI（对齐 pi-tui）                    ← pi-tui
   diff.go               帧差分：只重写变化的行
@@ -17,7 +18,8 @@ tui/                  差分渲染终端 UI（对齐 pi-tui）                  
   screen.go             屏幕抽象：主屏/备用屏、同步输出、渲染循环
   transcript.go         Transcript（对话滚动区）+ Editor（输入行）
 agent/                核心 agent 循环（turn loop + 工具执行 + 全程事件）   ← pi-agent-core
-  agent.go              Run / 队列 / settle 边界 / 工具循环
+  agent.go              Run / 队列 / settle 边界 / 工具循环 / StopReason
+  guard.go              运行守卫：重复调用 + 无进展检测，提醒或终止
   retry.go              重试：错误分类 + 指数退避（模型请求与工具调用共用）
 agentprofile/         Agent 环境描述：模型 / 提示词 / 工具 / 插件 / MCP / Skills / 压缩策略
 verify/               验证闭环：跟踪修改 → 运行项目检查 → 失败反馈 → 有限次重试
@@ -610,6 +612,32 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
 的那条记录。
 
 
+### 运行守卫（[agent/guard.go](agent/guard.go)）
+
+守卫回答的是成本问题：这次运行是在推进任务，还是在原地打转？没有它，模型反复读同一份
+文件、反复拿到同一个错误时，只能等到 `max_turns` 或 token 预算耗尽。
+
+运行时默认开启，两套检测共用一次运行的状态：
+
+- **重复调用**：对「工具名 + 规范化参数 + 是否报错 + 结果内容」算签名，放进 8 次调用
+  的滑动窗口。同一签名出现 3 次 → 注入一条 `<guard_reminder>` 用户消息；模型看到提醒
+  后再次重复 → 以 `StopReason=loop` 终止。
+- **无进展**：一个回合既没有成功的修改型工具，也没有出现新内容，记为无进展。连续 4 轮
+  → 提醒一次；下一轮仍然无进展 → 以 `StopReason=stalled` 终止。用户新消息、验证闭环的
+  失败反馈会重置停滞计数。
+
+提醒在工具结果之后、下一次模型请求之前进入历史，不会破坏 `tool_call` / `tool_result`
+的顺序。守卫终止返回 `Result` 而不是 error：这是主动止损，不是崩溃。每次运行都有确定的
+`Result.StopReason`（`completed` / `max_turns` / `budget` / `loop` / `stalled` /
+`aborted` / `error`），`agent_settled` 也携带 `stopReason`；触发时发出
+`guard_triggered` 事件，JSON/RPC 都转发 `guard` 对象。
+
+阈值可在 `config.json` 或 profile 里覆盖，`"enabled": false` 关闭；直接嵌入 `agent`
+包时守卫默认关闭，由调用方显式传入 `Guard`。评测报表记录 `stop_reason`、
+`guard_reminders`、`guard_stops` 和 `stopped_runs`。完整语义、事件字段和已知边界见
+[docs/guard.md](docs/guard.md)。
+
+
 ### 配置
 
 优先级：内置默认 < `~/.harness/config.json` < 环境变量 < CLI flag。
@@ -654,6 +682,12 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
     "auto_detect": false,           // 未配置 commands 时按项目类型探测一条检查
     "max_attempts": 2,              // 失败反馈预算（1–5）
     "on_failure": "continue"        // continue | report
+  },
+  "guard": {                        // 运行守卫（省略 = 默认开启；详见 docs/guard.md）
+    "enabled": true,
+    "repeat_window": 8,             // 重复检测的滑动窗口（工具调用次数）
+    "repeat_threshold": 3,          // 同一次调用/结果出现几次后提醒，再出现则终止
+    "stall_turns": 4                // 连续几轮无修改、无新信息后提醒，下一轮仍无进展则终止
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions
@@ -784,7 +818,8 @@ ext.SetDelegation(e, id, parent, workspace)
 | `before_agent_start` | 每次 Run 开始前 | 改 `e.Message`、`e.SystemPrompt`；`e.Cancel` 取消 |
 | `agent_start` / `agent_end` | 一次底层 run 开始/结束 | `agent_end` 携带 `e.Usage`；**不是**空闲信号，后面可能还有排队消息、重试或续跑 |
 | `agent_before_settle` | 自动工作全部做完之前的最后决策点 | `e.Continue` 再跑一轮；`e.Messages` 注入消息（注入也会续跑） |
-| `agent_settled` | 真的空闲了（队列空、续跑耗尽） | 只读：`e.Aborted` 说明是中止而不是跑完；**这才是空闲信号** |
+| `agent_settled` | 真的空闲了（队列空、续跑耗尽） | 只读：`e.Aborted` 说明是中止而不是跑完，`e.StopReason` 说明是正常完成、预算、循环还是停滞；**这才是空闲信号** |
+| `guard_triggered` | 运行守卫注入提醒或终止运行 | 只读：`e.Guard` 带 `reason`（repeat/stall）、`action`（remind/stop）、`tool`、`count` / `turns` 和 `stopReason` |
 | `retry` | 失败的模型请求或工具调用即将重试 | 只读：`e.Reason`、`e.Data["attempt"]` / `"maxAttempts"` / `"delayMs"`；工具重试另带 `"tool"` |
 | `turn_start` / `turn_end` | 每轮补全前后 | `turn_end`：`e.Continue` 强制续跑、`e.Messages` 注入消息 |
 | `request_start` | 一次模型请求开始 | 只读：携带 `e.Request`（provider / model / 工具数），便于测量单次请求 |

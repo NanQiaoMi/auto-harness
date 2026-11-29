@@ -114,11 +114,18 @@ func TestRunTokenBudgetIsNotAnAbort(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := ag.Run(context.Background(), "go"); err == nil {
+	res, err := ag.Run(context.Background(), "go")
+	if err == nil {
 		t.Fatal("want the budget error")
+	}
+	if res.StopReason != StopBudget {
+		t.Errorf("stop reason = %q, want budget", res.StopReason)
 	}
 	if settled == nil {
 		t.Fatal("no agent_settled")
+	}
+	if settled.StopReason != "budget" {
+		t.Errorf("settled stop reason = %q", settled.StopReason)
 	}
 	if aborted != nil {
 		t.Error("a budget stop was reported as an abort")
@@ -150,6 +157,9 @@ func TestNoBudgetMeansNoLimit(t *testing.T) {
 	}
 	if res.Turns != 3 {
 		t.Errorf("turns = %d, want 3 (MaxTurns)", res.Turns)
+	}
+	if res.StopReason != StopMaxTurns {
+		t.Errorf("stop reason = %q, want max_turns", res.StopReason)
 	}
 }
 

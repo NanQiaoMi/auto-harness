@@ -27,6 +27,7 @@ export interface PromptResult {
   disposition: string;
   text: string;
   aborted: boolean;
+  stopReason: string;
   events: RPCEvent[];
 }
 

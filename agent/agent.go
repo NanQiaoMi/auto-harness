@@ -92,6 +92,9 @@ type Config struct {
 	// The agent only needs it to add the matching static prompt rules;
 	// the loop itself lives outside the kernel.
 	Verification bool
+	// Guard enables duplicate-call and no-progress detection. Nil
+	// disables the guard; the runtime supplies the production default.
+	Guard *GuardOptions
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -120,6 +123,9 @@ type Result struct {
 	// BudgetExceeded reports that the run stopped because MaxRunTokens
 	// was spent. The history up to that point is kept.
 	BudgetExceeded bool
+	// StopReason says why the run ended: completed, max_turns, budget,
+	// loop, stalled, aborted or error.
+	StopReason StopReason
 }
 
 type queuedInput struct {
@@ -152,6 +158,9 @@ type Agent struct {
 	ContextPolicy func(contextmgr.Builder) contextmgr.Builder
 	// Checkpointer snapshots the workspace before mutating tools.
 	Checkpointer Checkpointer
+
+	// guard detects repeated calls and stalled runs. Nil means off.
+	guard *guard
 
 	history []llm.Message
 
@@ -206,7 +215,11 @@ func New(cfg Config, bus *ext.Bus, registry *tools.Registry) *Agent {
 	if cfg.ToolRetryDelay <= 0 {
 		cfg.ToolRetryDelay = DefaultToolRetryDelay
 	}
-	return &Agent{cfg: cfg, Bus: bus, Tools: registry}
+	var g *guard
+	if cfg.Guard != nil {
+		g = newGuard(*cfg.Guard)
+	}
+	return &Agent{cfg: cfg, Bus: bus, Tools: registry, guard: g}
 }
 
 // Config returns the agent's effective configuration.
@@ -471,7 +484,7 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 		if inputEv.BlockReason != "" && a.Logf != nil {
 			a.Logf("input blocked: %s", inputEv.BlockReason)
 		}
-		return &Result{Cancelled: true}, nil
+		return &Result{Cancelled: true, StopReason: StopAborted}, nil
 	}
 	input = inputEv.Text
 
@@ -486,7 +499,7 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 	}
 	a.emit(ev)
 	if ev.Cancel {
-		return &Result{Cancelled: true}, nil
+		return &Result{Cancelled: true, StopReason: StopAborted}, nil
 	}
 	a.mu.Lock()
 	a.cfg.SystemPrompt = ev.SystemPrompt
@@ -498,7 +511,10 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 
 	a.append(userMsg)
 
-	res := &Result{}
+	res := &Result{StopReason: StopCompleted}
+	if a.guard != nil {
+		a.guard.reset()
+	}
 
 	// A message queued just before this run began belongs to it: the
 	// caller accepted it while a run was starting.
@@ -509,17 +525,19 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 
 	// One low-level run: the turns until the model stops asking for
 	// tools. A queued message or a settle handler may start another.
-	runTurns := func() error {
+	// The returned reason says why this low-level run ended.
+	runTurns := func() (StopReason, error) {
+		completed := false
 		for turn := 0; turn < maxTurns; turn++ {
 			if err := ctx.Err(); err != nil {
-				return err
+				return StopAborted, err
 			}
 			// The budget is checked before a turn, so a run that already
 			// spent its allowance does not start a request it cannot
 			// afford.
 			if budget := a.Config().MaxRunTokens; budget > 0 && res.Usage.Total() >= budget {
 				res.BudgetExceeded = true
-				return fmt.Errorf("%w (spent %d of %d tokens over %d turns)",
+				return StopBudget, fmt.Errorf("%w (spent %d of %d tokens over %d turns)",
 					ErrBudgetExceeded, res.Usage.Total(), budget, res.Turns)
 			}
 			res.Turns++
@@ -527,7 +545,10 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 
 			assistantMsg, usage, req, err := a.complete(ctx)
 			if err != nil {
-				return err
+				if ctx.Err() != nil {
+					return StopAborted, err
+				}
+				return StopError, err
 			}
 			res.Usage.Add(usage)
 
@@ -537,8 +558,16 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 			}
 
 			// Execute requested tool calls (if any).
-			for _, toolMsg := range a.executeToolCalls(ctx, assistantMsg.ToolCalls) {
+			toolMessages := a.executeToolCalls(ctx, assistantMsg.ToolCalls)
+			for _, toolMsg := range toolMessages {
 				a.append(toolMsg)
+			}
+
+			// The guard sees the turn after all its tool results exist:
+			// a reminder must never land between a call and its result.
+			var outcome guardOutcome
+			if a.guard != nil {
+				outcome = a.guard.observeTurn(assistantMsg.ToolCalls, toolMessages, a.Tools)
 			}
 
 			// turn_end: extensions may append entries (e.g. reminders)
@@ -551,23 +580,51 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 				Request:  req,
 				Ctx:      ctx,
 			}
+			guardReminder := outcome.Reminder != ""
+			if guardReminder {
+				turnEv.Messages = append(turnEv.Messages, llm.Message{
+					Role: llm.RoleUser, Content: outcome.Reminder,
+				})
+			}
+			if outcome.Report != nil {
+				a.emit(&ext.Event{Type: ext.EventGuardTriggered, Guard: outcome.Report})
+			}
 			a.emit(turnEv)
+			externalMessages := len(turnEv.Messages) > 0
+			if guardReminder && len(turnEv.Messages) == 1 {
+				externalMessages = false
+			}
 			for _, injected := range turnEv.Messages {
 				a.append(injected)
+			}
+			if externalMessages && outcome.Stop == "" && a.guard != nil {
+				// Every injected message except the guard's own reminder
+				// is new information; give the run a fresh stall window.
+				a.guard.noteExternalInput()
+			}
+			if outcome.Stop != "" {
+				return outcome.Stop, nil
 			}
 			if queued := a.takeQueued(); len(queued) > 0 {
 				for _, q := range queued {
 					a.append(llm.Message{Role: llm.RoleUser, Content: q.text, Images: cloneImages(q.images)})
 					res.Queued++
 				}
+				if a.guard != nil {
+					a.guard.noteExternalInput()
+				}
 				continue
 			}
 			if turnEv.Continue {
 				continue
 			}
+			completed = true
 			break
 		}
-		return nil
+		if !completed {
+			return StopMaxTurns, nil
+		}
+		return StopCompleted, nil
 	}
 
 	// The settle boundary is bounded: a handler that asks for another
@@ -577,21 +634,37 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 
 	for {
 		a.emit(&ext.Event{Type: ext.EventAgentStart})
-		runErr := runTurns()
+		runReason, runErr := runTurns()
+		res.StopReason = runReason
 		a.emit(&ext.Event{Type: ext.EventAgentEnd, Usage: res.Usage})
 		if runErr != nil {
 			// An aborted run has no settle boundary to offer: it goes
 			// straight to the notification. A run stopped by its budget
 			// is not aborted — the user did not cancel it — so a status
 			// integration can tell the two apart.
-			a.emit(&ext.Event{Type: ext.EventAgentSettled, Aborted: ctx.Err() != nil})
+			a.emit(&ext.Event{
+				Type:       ext.EventAgentSettled,
+				Aborted:    ctx.Err() != nil,
+				StopReason: string(res.StopReason),
+			})
 			return res, runErr
+		}
+
+		// A guard stop is terminal: no queued work and no settle handler
+		// gets to restart a run that was just stopped for looping or
+		// stalling.
+		if runReason == StopLoop || runReason == StopStalled {
+			a.emit(&ext.Event{Type: ext.EventAgentSettled, StopReason: string(res.StopReason)})
+			return res, nil
 		}
 
 		// Queued messages start another run, so agent_end is not the
 		// last word.
 		if queued := a.takeQueued(); len(queued) > 0 {
 			appendQueued(a, res, queued)
+			if a.guard != nil {
+				a.guard.noteExternalInput()
+			}
 			continue
 		}
 
@@ -606,13 +679,19 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 			for _, injected := range settleEv.Messages {
 				a.append(injected)
 			}
+			if added && a.guard != nil {
+				a.guard.noteExternalInput()
+			}
 			if settleEv.Continue || added {
 				settleRounds++
 				res.Continued = true
 				more = true
 			}
-		} else if a.Logf != nil {
-			a.Logf("agent_before_settle: stopped after %d continuations", settleRounds)
+		} else {
+			res.StopReason = StopLoop
+			if a.Logf != nil {
+				a.Logf("agent_before_settle: stopped after %d continuations", settleRounds)
+			}
 		}
 		if more {
 			continue
@@ -628,13 +707,20 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 			a.running = false
 			cleared = true
 			a.mu.Unlock()
-			a.emit(&ext.Event{Type: ext.EventAgentSettled, Aborted: ctx.Err() != nil})
+			a.emit(&ext.Event{
+				Type:       ext.EventAgentSettled,
+				Aborted:    ctx.Err() != nil,
+				StopReason: string(res.StopReason),
+			})
 			return res, nil
 		}
 		queued := a.queued
 		a.queued = nil
 		a.mu.Unlock()
 		appendQueued(a, res, queued)
+		if a.guard != nil {
+			a.guard.noteExternalInput()
+		}
 	}
 }
 

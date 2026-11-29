@@ -3,8 +3,8 @@
 An agent profile is the declarative environment layer between the
 harness kernel and a particular way of working. It selects the model,
 prompt, tool surface, plugins, MCP servers, skills, prompt templates,
-context policy and child-process environment without adding another
-code path to the agent loop.
+context policy, run-guard thresholds and child-process environment
+without adding another code path to the agent loop.
 
 A profile does not make code trusted. Every plugin and MCP process it
 names still goes through the normal trust, permission and execution
@@ -81,6 +81,10 @@ you would review its extension list.
     ],
     "max_attempts": 2
   },
+  "guard": {
+    "repeat_threshold": 3,
+    "stall_turns": 4
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -107,6 +111,7 @@ environment.
 | `prompts`, `prompt_dirs` | Prompt-template selection and additional roots. |
 | `context` | Overlay on the effective context-governance settings. |
 | `verification` | Post-change project checks; overrides the global `config.json` block. See [verification.md](verification.md). |
+| `guard` | Run-guard thresholds; overrides the global `config.json` block. See [guard.md](guard.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -143,6 +148,24 @@ auto-detection, feedback limits and events are documented in
 
 `examples/agent-profiles/verified-coding.json` is a ready-to-copy
 profile that enables auto-detected checks.
+
+## Guard
+
+A profile's `guard` block replaces the global `config.json` block rather
+than merging with it, and the runtime distinguishes three cases:
+
+- **field omitted** — the global block applies; with no global block,
+  the run guard is on with the `3 / 4` defaults;
+- **`{"enabled": false}`** — this profile turns the guard off even when
+  the global block enables it;
+- **a partial block** — the fields it names are validated and the rest
+  take defaults.
+
+The thresholds are `repeat_window` (8), `repeat_threshold` (3) and
+`stall_turns` (4). Invalid combinations (a threshold below 2, a window
+smaller than the threshold, a value above 50) fail at profile load time.
+Detection semantics, stop reasons and events are documented in
+[guard.md](guard.md).
 
 ## Environment expansion
 

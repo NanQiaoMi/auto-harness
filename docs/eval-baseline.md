@@ -83,12 +83,15 @@ mock 模型只验证“子进程能启动、事件流能解析、检查能执行
 报表按运行记录以下信息，基线复盘时先分类再调任务：
 
 - 运行是否 settle、退出码、是否超时；
+- `stop_reason`：`completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error`；守卫终止（`loop` / `stalled`）分别计入 `guard_stops` 和 `stopped_runs`，提醒计入 `guard_reminders`；
 - 轮数、工具调用数、工具错误数、重试与压缩次数；
 - 是否使用计划：`todo_updates`（清单更新次数）与 `planned_runs`（至少更新过一次清单的运行数）；多步骤任务应在这里留下痕迹；
 - 验证闭环（`-eval-verify` 时）：`verification_runs` / `verification_failures` / `verified`。把「模型声称完成但检查失败」与「检查命令根本没跑起来」分开归类：前者看 `verified=false` 且 `verification_failures>0`，后者看 `verification_runs=0` 和子进程 stderr；
 - token（含缓存读/写）与估算费用；未知价格记 `cost_known: false`，不伪造 0；
 - 每个检查的通过状态和 detail；
 - 子进程 stderr 摘要，用于区分“模型失败”和“评测环境错误”。
+
+守卫统计不要单独解读：`guard_stops=0` 可能是模型没有陷入循环，也可能是任务在触发阈值之前就结束了；`guard_stops>0` 也不等于任务失败，检查结果仍然是成功与否的最终依据。做守卫对照实验时，用同一批任务分别跑默认配置和 `"guard":{"enabled":false}`，再比较轮数与 token；没有 key 时只能验证停止原因和计数链路，不能声称浪费下降。
 
 ## 6. 已知边界
 

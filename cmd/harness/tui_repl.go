@@ -121,6 +121,10 @@ func runTUIREPL(ctx context.Context, rt *harnessruntime.Runtime, gitOut *command
 		transcript.Append(line)
 		screen.RequestRender()
 	})
+	installGuardNotice(rt.Bus, func(line string) {
+		transcript.Append(line)
+		screen.RequestRender()
+	})
 
 	if err := screen.Start(); err != nil {
 		fmt.Fprintf(os.Stderr, "harness: tui start: %v\n", err)

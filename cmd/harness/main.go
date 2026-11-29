@@ -273,6 +273,9 @@ func main() {
 		notice.install(rt.Bus, *quiet, func() bool { return false }, func(line string) {
 			fmt.Fprintf(os.Stderr, "%s\n", line)
 		})
+		installGuardNotice(rt.Bus, func(line string) {
+			fmt.Fprintf(os.Stderr, "%s\n", line)
+		})
 	}
 
 	_ = rt.Start(ctx)

@@ -129,6 +129,7 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 		MaxTokens:     parentCfg.MaxTokens,
 		ContextWindow: r.contextOpts.ContextWindow,
 		MaxTurns:      parentCfg.MaxTurns,
+		Guard:         parentCfg.Guard,
 		Temperature:   parentCfg.Temperature,
 		Thinking:      parentCfg.Thinking,
 		// The same tools fail the same way one level down, so the

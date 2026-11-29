@@ -77,6 +77,9 @@ const (
 	// EventVerification fires when the verification loop starts and
 	// finishes a round of project checks.
 	EventVerification = "verification"
+	// EventGuardTriggered fires when the run guard warns or stops a
+	// repeated or stalled run.
+	EventGuardTriggered = "guard_triggered"
 	// EventSessionBeforeCompact fires before the history is compacted.
 	EventSessionBeforeCompact = "session_before_compact"
 	// EventSessionCompact fires after the history is compacted.
@@ -131,6 +134,8 @@ type Record struct {
 	ToolResult *ToolResult `json:"result,omitempty"`
 	// Aborted says the run was stopped rather than finished.
 	Aborted bool `json:"aborted,omitempty"`
+	// StopReason is the run-level stop reason on agent_settled.
+	StopReason string `json:"stopReason,omitempty"`
 	// WillRetry says the run will be retried, so agent_end is not
 	// the last word.
 	WillRetry bool `json:"willRetry,omitempty"`
@@ -148,6 +153,8 @@ type Record struct {
 	Todo *todo.State `json:"todo,omitempty"`
 	// Verification is the report of a verification phase.
 	Verification *verify.Report `json:"verification,omitempty"`
+	// Guard describes a guard_triggered event.
+	Guard *ext.GuardReport `json:"guard,omitempty"`
 }
 
 // Message is a message on the wire.
@@ -299,6 +306,7 @@ func (w *Writer) eventTypes() []ext.EventType {
 		ext.EventToolExecutionEnd,
 		ext.EventTodoUpdate,
 		ext.EventVerification,
+		ext.EventGuardTriggered,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -378,8 +386,11 @@ func (w *Writer) emit(e *ext.Event) {
 				record.Verification = report
 			}
 		}
+	case ext.EventGuardTriggered:
+		record.Guard = e.Guard
 	case ext.EventAgentSettled:
 		record.Aborted = e.Aborted
+		record.StopReason = e.StopReason
 	case ext.EventRetry:
 		record.Reason = e.Reason
 		record.Attempt, _ = e.Data["attempt"].(int)

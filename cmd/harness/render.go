@@ -10,6 +10,19 @@ import (
 	"github.com/NanQiaoMi/auto-harness/tools"
 )
 
+// installGuardNotice shows guard warnings and stops in the transcript
+// or terminal. Delegated agents keep their guard events off the main
+// conversation.
+func installGuardNotice(bus *ext.Bus, write func(string)) {
+	bus.On(ext.EventGuardTriggered, func(e *ext.Event) error {
+		if ext.AgentID(e) != "" || e.Guard == nil {
+			return nil
+		}
+		write("guard: " + e.Guard.Message)
+		return nil
+	})
+}
+
 // toolNotice renders a tool call and its result for display.
 //
 // The renderers decide what is shown: an extension that registers a

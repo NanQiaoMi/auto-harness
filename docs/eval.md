@@ -113,6 +113,7 @@ evals/coding-core/fix-off-by-one/
 - 设置独立的 `HARNESS_SESSION_DIR`，会话和 artifact 不污染用户目录；
 - 默认写入一份临时 `HARNESS_CONFIG`：默认动作 `allow`，并显式放行 `bash`、`write`、`edit`、`git`、`checkpoint`。只写默认 `allow` 是不够的——内置规则会对这些工具先返回 `ask`，而一次性子进程没有人能确认；显式放行规则排在它们前面。内置 deny 底线（`rm -rf`、`sudo`、凭据目录等）仍然优先判定，不会被放行规则覆盖；
 - 父进程的 API key / base URL 通过环境变量传给子进程（`providerEnv`），不写进任务文件；
+- 运行守卫在子运行里默认开启；临时配置可写 `{"guard":{"enabled":false}}` 做对照实验，任务文件本身不能改守卫配置；
 - `-eval-verify` 会在临时配置里加 `{"verification":{"auto_detect":true}}`，子运行按项目类型自动探测检查命令。命令来自评测环境配置，不来自模型；反馈格式和触发条件见 [verification.md](verification.md)。
 
 想复用用户的完整配置（插件、MCP、模型目录等），加 `-eval-user-config`。代价是评测结果会受用户环境影响，可复现性下降。
@@ -137,10 +138,12 @@ evals/coding-core/fix-off-by-one/
 
 报表字段：
 
-- 每次运行：任务、重复序号、成功与否、退出码、是否 settle、轮数、工具调用/错误、清单更新数（`todo_updates`）、重试、压缩次数、token 用量（含缓存读/写）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
+- 每次运行：任务、重复序号、成功与否、退出码、是否 settle、`stop_reason`、轮数、工具调用/错误、清单更新数（`todo_updates`）、守卫提醒数（`guard_reminders`）、守卫终止数（`guard_stops`）、重试、压缩次数、token 用量（含缓存读/写）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
 - 每次运行（`-eval-verify` 时）：验证轮数（`verification_runs`）、失败轮数（`verification_failures`）、结束时是否处于验证通过状态（`verified`）；
-- 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、使用过清单的运行数（`planned_runs`）、验证轮数/失败数与结束已验证的运行数（`verified_runs`）；
-- 总结：总通过率、总估算费用、超时数、未知价格运行数、清单使用情况、验证闭环统计。
+- 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、使用过清单的运行数（`planned_runs`）、守卫提醒/终止数与 `stopped_runs`、验证轮数/失败数与结束已验证的运行数（`verified_runs`）；
+- 总结：总通过率、总估算费用、超时数、未知价格运行数、清单使用情况、守卫统计、验证闭环统计。
+
+`stop_reason` 是 `completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error` 之一。守卫默认开启（可用临时配置或 profile 的 `"guard":{"enabled":false}` 关闭），它的提醒和终止会计入 `guard_reminders` / `guard_stops`，`loop` 与 `stalled` 计入 `stopped_runs`；`loop` 也可能来自 settle 续跑达到上限，需结合 `guard_stops` 判断是不是守卫终止。守卫终止不直接判任务失败：任务是否成功仍由检查决定，这样可以区分「检查通过但过程失控」和「检查失败」。要衡量守卫节省了多少浪费，用同一模型和任务集分别跑默认配置与关闭守卫的配置，比较轮数、token 与费用。行为细节见 [guard.md](guard.md)。
 
 `verified` 只表示最后一次验证命令通过。它可能为 true 而任务检查仍失败（检查覆盖不到问题），也可能为 false 而任务检查通过（项目没有可探测的测试，或验证被配置关闭）。这两个维度要分开看。
 
@@ -171,3 +174,4 @@ evals/coding-core/fix-off-by-one/
 - 默认不启用 OS 沙箱（Go 构建缓存会写工作区之外）；需要强隔离时用容器执行器（阶段 2）。
 - `judge` 需要可用的模型和 key；没有时检查失败而不是跳过。
 - 录制回放对请求变化敏感；它不是「任意轨迹重放」，是「同请求确定性重放」。
+- 守卫的「浪费下降」是相对量：默认值可能与某些任务的合理重复检查冲突，调阈值时要同时看通过率和 token，不能只看 `guard_stops`。

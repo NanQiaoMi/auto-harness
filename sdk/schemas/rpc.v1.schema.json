@@ -103,6 +103,7 @@
             "tool_execution_end",
             "todo_update",
             "verification",
+            "guard_triggered",
             "request_start",
             "session_before_compact",
             "session_compact"

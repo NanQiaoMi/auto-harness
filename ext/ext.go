@@ -90,6 +90,11 @@ const (
 	// boundary it marks. It is a notification, not a veto.
 	EventVerification EventType = "verification"
 
+	// EventGuardTriggered fires when the run guard warns about a
+	// repeated tool call or a stalled run, or stops the run. The Guard
+	// field carries the reason and the action.
+	EventGuardTriggered EventType = "guard_triggered"
+
 	// Context assembly (may replace Messages before a provider call)
 	EventContext EventType = "context"
 
@@ -143,6 +148,26 @@ const (
 	EventUserBash EventType = "user_bash"
 )
 
+// GuardReport describes a guard_triggered event.
+type GuardReport struct {
+	// Reason is "repeat" for a duplicate call or "stall" for a run
+	// without progress.
+	Reason string `json:"reason"`
+	// Action is "remind" for a warning or "stop" for the end of the run.
+	Action string `json:"action"`
+	// Tool is the repeated tool on a repeat event.
+	Tool string `json:"tool,omitempty"`
+	// Count is how often the repeated call appeared in the window.
+	Count int `json:"count,omitempty"`
+	// Turns is the number of consecutive unproductive turns on a stall
+	// event.
+	Turns int `json:"turns,omitempty"`
+	// StopReason is the run's stop reason on a stop event.
+	StopReason string `json:"stopReason,omitempty"`
+	// Message is a short human-readable explanation.
+	Message string `json:"message,omitempty"`
+}
+
 // Event is a hook payload. Handlers mutate fields in place; which fields
 // are meaningful for each event type is documented on the EventType.
 type Event struct {
@@ -187,6 +212,11 @@ type Event struct {
 	// Aborted reports that a run ended because it was cancelled
 	// (agent_settled).
 	Aborted bool
+	// StopReason is the run-level stop reason on agent_settled:
+	// completed, max_turns, budget, loop, stalled, aborted or error.
+	StopReason string
+	// Guard is set on guard_triggered.
+	Guard *GuardReport
 
 	// Usage accumulates token accounting on agent_end.
 	Usage llm.Usage

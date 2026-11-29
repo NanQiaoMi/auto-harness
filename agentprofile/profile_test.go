@@ -29,6 +29,7 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	  "mcp_servers": [],
 	  "context": {"compact_at": 0.6, "keep_recent_messages": 4},
 	  "verification": {"auto_detect": true, "max_attempts": 3},
+	  "guard": {"repeat_window": 10, "repeat_threshold": 4, "stall_turns": 5},
 	  "env": {"NODE_ENV": "test"}
 	}`
 	p, err := Parse([]byte(document), dir)
@@ -64,6 +65,9 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	if cfg.Verification == nil || !cfg.Verification.AutoDetect || cfg.Verification.MaxAttempts != 3 {
 		t.Fatalf("verification = %#v", cfg.Verification)
 	}
+	if cfg.Guard == nil || cfg.Guard.RepeatWindow != 10 || cfg.Guard.RepeatThreshold != 4 || cfg.Guard.StallTurns != 5 {
+		t.Fatalf("guard = %#v", cfg.Guard)
+	}
 }
 
 func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
@@ -80,6 +84,7 @@ func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
 		{"compact", `{"schema_version":1,"name":"x","context":{"compact_at":1.5}}`, "between 0 and 1"},
 		{"duplicate", `{"schema_version":1,"name":"x","tools":["bash","bash"]}`, "more than once"},
 		{"verification mode", `{"schema_version":1,"name":"x","verification":{"mode":"later"}}`, "verification"},
+		{"guard threshold", `{"schema_version":1,"name":"x","guard":{"repeat_threshold":1}}`, "guard"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

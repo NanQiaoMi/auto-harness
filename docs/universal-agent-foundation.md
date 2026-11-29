@@ -345,6 +345,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - `Result.StopReason` 枚举：`completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error`。
 - 事件：`guard_triggered`。
 - 验收：mock provider 反复调用同一工具时，在有界轮数内终止且原因正确；评测显示浪费 token 下降。
+- 状态：已完成。`agent/guard.go` 在每次 `Run` 内维护滑动窗口与无进展计数：签名是「工具名 + 规范化 JSON 参数 + 是否报错 + 结果内容」的 SHA-256，参数键顺序归一化；首次跨阈值只提醒，提醒后再次重复才以 `loop` 终止；连续 4 轮无成功修改且无新内容时提醒，下一轮仍无进展以 `stalled` 终止；用户新消息和验证反馈重置停滞计数；守卫状态跨 settle 续跑保留，但每次 `Run` 重置。`Result.StopReason` 覆盖 `completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error`，`agent_settled` 携带 `stopReason`；`guard_triggered` 事件贯通 JSON/RPC/SDK schema，REPL/TUI 显示一行提示；运行时默认开启，config/profile 的 `guard.enabled=false` 可关闭，直接嵌入 `agent` 包时保持显式；评测新增 `stop_reason` / `guard_reminders` / `guard_stops` / `stopped_runs`。文档：`docs/guard.md`。验证：确定性 mock provider 覆盖提醒、终止、参数归一化、不同结果不误报、进展/外部输入重置和完整循环的有界停止；全量单测/race/build 结果见提交记录；真实模型的 token 浪费下降仍待 key，不能声称已完成。
 
 ### P1-4 工具契约加固（`tools/schema.go`）
 

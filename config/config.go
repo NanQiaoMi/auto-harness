@@ -53,6 +53,10 @@ type Config struct {
 	// Verification configures the post-change project checks. It is off
 	// when nil; a present block is enabled unless it says otherwise.
 	Verification *VerificationConfig `json:"verification,omitempty"`
+	// Guard configures duplicate-call and no-progress detection. The
+	// runtime enables it with defaults when the block is absent; a
+	// present block can tune or disable it.
+	Guard *GuardConfig `json:"guard,omitempty"`
 	// Subagents bounds delegated background agents.
 	Subagents *SubagentConfig `json:"subagents,omitempty"`
 	// SystemPrompt replaces the built-in system prompt when non-empty.
@@ -329,6 +333,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Verification != nil {
 		dst.Verification = src.Verification
+	}
+	if src.Guard != nil {
+		dst.Guard = src.Guard
 	}
 	if src.Subagents != nil {
 		dst.Subagents = src.Subagents
