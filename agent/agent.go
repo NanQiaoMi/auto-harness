@@ -18,6 +18,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/session"
 	"github.com/NanQiaoMi/auto-harness/tools"
+	"github.com/NanQiaoMi/auto-harness/verify"
 )
 
 // DefaultSystemPrompt is used when Config.SystemPrompt is empty.
@@ -87,6 +88,10 @@ type Config struct {
 	// to that point is kept in the history, and ErrBudgetExceeded is
 	// returned so the caller can say why it stopped.
 	MaxRunTokens int
+	// Verification says the runtime installed the verification loop.
+	// The agent only needs it to add the matching static prompt rules;
+	// the loop itself lives outside the kernel.
+	Verification bool
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -544,6 +549,7 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 				Type:     ext.EventTurnEnd,
 				Continue: len(assistantMsg.ToolCalls) > 0,
 				Request:  req,
+				Ctx:      ctx,
 			}
 			a.emit(turnEv)
 			for _, injected := range turnEv.Messages {
@@ -594,7 +600,7 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 		// run; otherwise the run is over.
 		more := false
 		if settleRounds < maxSettleRounds {
-			settleEv := &ext.Event{Type: ext.EventAgentBeforeSettle}
+			settleEv := &ext.Event{Type: ext.EventAgentBeforeSettle, Ctx: ctx}
 			a.emit(settleEv)
 			added := len(settleEv.Messages) > 0
 			for _, injected := range settleEv.Messages {
@@ -691,6 +697,9 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	systemPrompt := cfg.SystemPrompt
 	if a.Tools != nil && a.Tools.IsActive("todo") {
 		systemPrompt += "\n\n" + tools.TodoPromptRules
+	}
+	if cfg.Verification {
+		systemPrompt += "\n\n" + verify.PromptRules
 	}
 
 	a.mu.Lock()

@@ -50,6 +50,9 @@ type Config struct {
 	// MaxRunTokens bounds the tokens one run may spend. Zero means no
 	// limit.
 	MaxRunTokens int `json:"max_run_tokens,omitempty"`
+	// Verification configures the post-change project checks. It is off
+	// when nil; a present block is enabled unless it says otherwise.
+	Verification *VerificationConfig `json:"verification,omitempty"`
 	// Subagents bounds delegated background agents.
 	Subagents *SubagentConfig `json:"subagents,omitempty"`
 	// SystemPrompt replaces the built-in system prompt when non-empty.
@@ -323,6 +326,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.MaxRunTokens > 0 {
 		dst.MaxRunTokens = src.MaxRunTokens
+	}
+	if src.Verification != nil {
+		dst.Verification = src.Verification
 	}
 	if src.Subagents != nil {
 		dst.Subagents = src.Subagents

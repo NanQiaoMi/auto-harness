@@ -48,6 +48,7 @@
             "tool_execution_start",
             "tool_execution_end",
             "todo_update",
+            "verification",
             "session_before_compact",
             "session_compact"
           ]
@@ -66,7 +67,8 @@
         "request": { "type": "object" },
         "toolCall": { "type": "object" },
         "result": { "type": "object" },
-        "todo": { "type": "object" }
+        "todo": { "type": "object" },
+        "verification": { "type": "object" }
       }
     }
   }

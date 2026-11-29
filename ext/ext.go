@@ -84,6 +84,12 @@ const (
 	// not a veto: by the time it fires the snapshot is already saved.
 	EventTodoUpdate EventType = "todo_update"
 
+	// EventVerification fires when the verification loop starts and
+	// finishes a round of project checks. Data carries a verify.Report
+	// under the "verification" key; the report's Phase says which
+	// boundary it marks. It is a notification, not a veto.
+	EventVerification EventType = "verification"
+
 	// Context assembly (may replace Messages before a provider call)
 	EventContext EventType = "context"
 
@@ -192,6 +198,12 @@ type Event struct {
 
 	// Data is an escape hatch for extension-specific payloads.
 	Data map[string]any
+
+	// Ctx is the run context for the boundary events that may run work
+	// of their own (turn_end, agent_before_settle). It lets a handler
+	// stop that work when the run is cancelled. It is nil on
+	// notification-only events and is never serialized.
+	Ctx context.Context `json:"-"`
 
 	// SessionID is the session a switch moves to
 	// (session_before_switch). It is empty when the switch starts a

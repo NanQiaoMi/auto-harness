@@ -123,6 +123,7 @@ type Runtime struct {
 	mcp        *mcpSetup
 	perms      *permSetup
 	telemetry  *telemetrySetup
+	verify     *verifySetup
 	profile    *profileSetup
 	skills     *skillSetup
 	prompts    *promptSetup
@@ -413,6 +414,23 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 	}
 
+	// --- verification ----------------------------------------------
+	// The loop runs project commands that come from trusted
+	// configuration, never from the model. It is installed after the
+	// permission guard so it can reuse the bash sandbox, and before the
+	// agent is built so the static prompt rules match what will actually
+	// run.
+	logf := func(format string, args ...any) {
+		if !opts.Quiet {
+			fmt.Fprintf(os.Stderr, "[hook] "+format+"\n", args...)
+		}
+	}
+	verification, err := loadVerification(cfg, workdir, bus, registry, perms.sandboxRunner(), logf)
+	if err != nil {
+		return nil, err
+	}
+	r.verify = verification
+
 	// --- telemetry -------------------------------------------------
 	// Opt-in local diagnostics. The collector is an extension like any
 	// other; the kernel does not know telemetry exists.
@@ -507,6 +525,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		ToolMaxRetries: cfg.ToolMaxRetries,
 		ToolRetryDelay: time.Duration(cfg.ToolRetryDelayMs) * time.Millisecond,
 		MaxRunTokens:   cfg.MaxRunTokens,
+		Verification:   verification != nil,
 		ContextBudget: func(modelID string) (int, int) {
 			if info, ok := llmReg.Model(modelID); ok {
 				return info.ContextWindow, info.MaxOutput
@@ -544,11 +563,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		}
 		return agent.NewSummarizer(current, model)(ctx, messages)
 	}
-	ag.Logf = func(format string, args ...any) {
-		if !opts.Quiet {
-			fmt.Fprintf(os.Stderr, "[hook] "+format+"\n", args...)
-		}
-	}
+	ag.Logf = logf
 	ag.SetHistory(r.Session.Messages)
 
 	// Context budgeting and automatic compression are part of the
@@ -675,6 +690,9 @@ func (r *Runtime) Start(ctx context.Context) error {
 // path are both safe.
 func (r *Runtime) Close() error {
 	r.closeOnce.Do(func() {
+		if r.verify != nil {
+			r.verify.Close()
+		}
 		if r.Subagents != nil {
 			r.closeErr = errors.Join(r.closeErr, r.Subagents.Close())
 		}

@@ -71,6 +71,7 @@ func main() {
 		evalFilter       = flag.String("eval-filter", "", "only eval tasks whose id/name/suite/domain/tags contain this")
 		evalKeep         = flag.Bool("eval-keep", false, "keep temporary eval workspaces for inspection")
 		evalUserConfig   = flag.Bool("eval-user-config", false, "use the user's harness config in eval child runs")
+		evalVerify       = flag.Bool("eval-verify", false, "enable auto-detected verification in eval child runs")
 	)
 	var imageFlags stringSliceFlag
 	flag.Var(&imageFlags, "image", "attach an image file (repeatable; PNG, JPEG, WebP, GIF)")
@@ -150,6 +151,7 @@ func main() {
 			Filter:        *evalFilter,
 			Keep:          *evalKeep,
 			UseUserConfig: *evalUserConfig,
+			Verify:        *evalVerify,
 		})
 		if err != nil {
 			fatal(err)

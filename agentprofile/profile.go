@@ -62,6 +62,9 @@ type Profile struct {
 	Prompts          []string              `json:"prompts,omitempty"`
 	PromptDirs       []string              `json:"prompt_dirs,omitempty"`
 	Context          *config.ContextConfig `json:"context,omitempty"`
+	// Verification enables and configures the post-change project
+	// checks. A present block replaces the global configuration.
+	Verification *config.VerificationConfig `json:"verification,omitempty"`
 	// Env is inherited by plugin and MCP child processes. It is never
 	// written back into the harness process environment.
 	Env map[string]string `json:"env,omitempty"`
@@ -251,6 +254,11 @@ func validate(p *Profile, baseDir string) error {
 			return err
 		}
 	}
+	if p.Verification != nil {
+		if err := p.Verification.Validate(); err != nil {
+			return fmt.Errorf("verification: %w", err)
+		}
+	}
 	if p.Env != nil {
 		expanded := make(map[string]string, len(p.Env))
 		for key, value := range p.Env {
@@ -392,6 +400,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 		}
 		overlayContext(&next, p.Context)
 		cfg.Context = &next
+	}
+	if p.Verification != nil {
+		cfg.Verification = p.Verification
 	}
 }
 
