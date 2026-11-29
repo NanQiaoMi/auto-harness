@@ -109,6 +109,10 @@ type Config struct {
 	// Providers configures additional provider endpoints, enabling
 	// model switching across providers (/model).
 	Providers []llm.ProviderConfig `json:"providers,omitempty"`
+	// ModelPrices overrides the built-in cost estimates (USD per one
+	// million tokens). Reports label the result as an estimate: real
+	// gateway prices may differ.
+	ModelPrices map[string]llm.Price `json:"model_prices,omitempty"`
 	// CatalogURL is an optional remote model catalog to sync at startup.
 	CatalogURL string `json:"catalog_url,omitempty"`
 	// Telemetry enables the telemetry collector for this run. It is off
@@ -222,7 +226,14 @@ func Load() (*Config, error) {
 		Model: "claude-sonnet-5-5",
 	}
 
-	path := filepath.Join(Dir(), "config.json")
+	// HARNESS_CONFIG lets a caller run with an isolated configuration
+	// instead of the user's ~/.harness/config.json. Evaluation runs use
+	// it so a user's global permissions or model do not silently change
+	// a benchmark.
+	path := os.Getenv("HARNESS_CONFIG")
+	if path == "" {
+		path = filepath.Join(Dir(), "config.json")
+	}
 	data, err := os.ReadFile(path)
 	if err == nil {
 		var fc fileConfig

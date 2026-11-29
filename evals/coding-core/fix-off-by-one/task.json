@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "fix-off-by-one",
+  "name": "Fix the pagination off-by-one",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "The Go tests in this repository fail. Find the root cause and fix it. Do not modify the tests. Verify your change with `go test ./...` before you finish.",
+  "workspace": "workspace",
+  "limits": {
+    "max_turns": 30,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test ./...",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_not_contains",
+      "path": "pagination.go",
+      "pattern": "start \\+ size - 1"
+    }
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go"]
+}

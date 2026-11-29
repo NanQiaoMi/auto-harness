@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "fix-json-tag",
+  "name": "Fix the wrong JSON field name",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "Marshal produces the wrong JSON key for the user's name. Run `go test ./...`, find the cause, and fix it without changing the test.",
+  "workspace": "workspace",
+  "limits": {
+    "max_turns": 30,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test ./...",
+      "expect_exit": 0
+    },
+    {
+      "type": "file_contains",
+      "path": "user.go",
+      "pattern": "json:\"name\""
+    }
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "json", "go"]
+}

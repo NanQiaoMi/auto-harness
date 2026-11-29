@@ -1,0 +1,160 @@
+# 评测（Eval）
+
+评测是 harness 的度量层：没有可复现的任务集，就无法回答「这次改动让成功率变高还是变低」。`-eval` 用真实 `harness` 二进制的 JSON 模式跑任务，在工作区上执行程序化检查，产出 JSON/Markdown 报表。
+
+## 快速开始
+
+```bash
+# 构建
+go build -o bin/harness ./cmd/harness
+
+# 跑编码基线套件（每个任务重复 3 次）
+HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals -eval-parallel 2
+
+# 只跑一个任务
+./bin/harness -eval ./evals -eval-filter off-by-one
+
+# 同时生成 Markdown 报表
+./bin/harness -eval ./evals -eval-report eval-report.json -eval-markdown eval-report.md
+```
+
+出口码：全部通过为 0，有失败为 1，套件本身出错为 1（stderr 说明原因）。进度写在 stderr，报表写文件，stdout 不承载协议。
+
+## 任务格式
+
+一个套件是若干目录，每个目录一个 `task.json` 和一个 fixture 工作区：
+
+```text
+evals/
+└── coding-core/
+    └── fix-off-by-one/
+        ├── task.json
+        └── workspace/
+            ├── go.mod
+            ├── pagination.go
+            └── pagination_test.go
+```
+
+`task.json`：
+
+```json
+{
+  "schema_version": 1,
+  "id": "fix-off-by-one",
+  "name": "Fix the pagination off-by-one",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "The Go tests in this repository fail. Find the root cause and fix it.",
+  "workspace": "workspace",
+  "setup": ["git init -q", "git add -A", "git commit -qm base"],
+  "profile": "coding",
+  "model": "claude-sonnet-5-5",
+  "provider": "anthropic",
+  "base_url": "",
+  "limits": {
+    "max_turns": 30,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "command", "command": "go test ./...", "expect_exit": 0}
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go"]
+}
+```
+
+字段说明：
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `id` | 是 | 套件内唯一；报表按它聚合 |
+| `prompt` | 是 | 发给 agent 的任务描述 |
+| `workspace` | 否 | 相对任务文件的 fixture 目录，默认 `workspace`；不存在则用空目录 |
+| `setup` | 否 | 在 fixture 复制之后、agent 运行之前执行的 shell 命令 |
+| `profile` | 否 | 传给子进程的 `-profile` |
+| `model` / `provider` / `base_url` | 否 | 覆盖子进程的模型与端点；省略则用 harness 默认值或 `HARNESS_MODEL` |
+| `limits.max_turns` | 否 | 传给子进程的 `-max-turns` |
+| `limits.timeout_seconds` | 否 | 单次运行上限，默认 600 |
+| `limits.max_usd` | 否 | 超过后只标记 `over_budget`，不推翻检查结果 |
+| `checks` | 是 | 至少一个检查 |
+| `repeats` | 否 | 默认 1；`-eval-repeats` 可整体覆盖 |
+
+未知字段会被拒绝：任务文件是数据，拼写错误不应该静默变成「没有检查」。
+
+## 检查类型
+
+| 类型 | 字段 | 说明 |
+|------|------|------|
+| `command` | `command`、`expect_exit`、`pattern`、`timeout_seconds` | 在工作区跑命令；退出码必须匹配，`pattern` 是输出上的正则 |
+| `file_exists` | `path` | 文件必须存在 |
+| `file_contains` | `path`、`pattern` | 文件内容必须匹配正则 |
+| `file_not_contains` | `path`、`pattern` | 文件内容必须不匹配正则 |
+| `judge` | `rubric`、`model` | 用模型按 rubric 打分，返回 JSON `{pass, reason}` |
+
+路径必须是工作区内的相对路径；符号链接逃逸会被拒绝。
+
+`judge` 适合开放式答案（研究、文档），成本更高，建议只在没有程序化检查可用时使用。
+
+## 隔离与权限
+
+每次运行：
+
+- 在临时目录复制 fixture，任务之间互不影响；
+- 设置独立的 `HARNESS_SESSION_DIR`，会话和 artifact 不污染用户目录；
+- 默认写入一份临时 `HARNESS_CONFIG`：默认动作 `allow`，并显式放行 `bash`、`write`、`edit`、`git`、`checkpoint`。只写默认 `allow` 是不够的——内置规则会对这些工具先返回 `ask`，而一次性子进程没有人能确认；显式放行规则排在它们前面。内置 deny 底线（`rm -rf`、`sudo`、凭据目录等）仍然优先判定，不会被放行规则覆盖；
+- 父进程的 API key / base URL 通过环境变量传给子进程（`providerEnv`），不写进任务文件。
+
+想复用用户的完整配置（插件、MCP、模型目录等），加 `-eval-user-config`。代价是评测结果会受用户环境影响，可复现性下降。
+
+## 录制与回放
+
+录制一次真实运行，之后离线回放：
+
+```bash
+# 录制（文件包含 prompt 和 completion，权限 0600，不要提交）
+./bin/harness -record run.jsonl -print "fix the tests"
+
+# 回放：请求必须与录制时一致
+./bin/harness -replay run.jsonl -print "fix the tests"
+```
+
+录制包装了 registry 构建的每一个 provider，所以摘要器、子代理的请求也会被记录。回放的键是 `model + system + messages + tools` 的 SHA-256；同一个请求重复出现时按录制顺序依次返回。
+
+限制：回放要求请求完全一致，因此它最适合固定 prompt、固定 fixture 的回归场景；会话压缩、动态时间等会让请求变化。录制文件含敏感内容，默认权限 0600，按会话文件同等级别管理。
+
+## 报表与成本
+
+报表字段：
+
+- 每次运行：任务、重复序号、成功与否、退出码、是否 settle、轮数、工具调用/错误、重试、压缩次数、token 用量（含缓存读/写）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
+- 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用；
+- 总结：总通过率、总估算费用、超时数、未知价格运行数。
+
+费用是**估算**：`llm/pricing.go` 内置一份价格表，`config.json` 的 `model_prices` 可以覆盖：
+
+```json
+{
+  "model_prices": {
+    "my-gateway-model": {"input_per_mtok": 0.5, "output_per_mtok": 1.5}
+  }
+}
+```
+
+没有价格的模型不会伪造 0 成本，报表记 `cost_known: false`。
+
+## 写任务的建议
+
+1. **一个任务只考一件事**：修一个 bug、加一个参数、写一个测试。
+2. **检查程序化**：能用 `go test`、退出码、文件断言的，不用 judge。
+3. **fixture 自包含**：不依赖网络、不依赖机器上的缓存；`setup` 里初始化 git 等状态。
+4. **留 held-out 集**：调提示词用一套，验收用另一套，避免过拟合。
+5. **重复 3 次**：单次通过可能是运气，pass@3 更能反映稳定性。
+6. **记录失败现场**：`-eval-keep` 保留临时工作区，报表里有子进程 stderr。
+
+## 已知边界
+
+- 子进程模式，单任务有进程与超时开销；`runtime/` 抽出来后可以加进程内模式。
+- 默认不启用 OS 沙箱（Go 构建缓存会写工作区之外）；需要强隔离时用容器执行器（阶段 2）。
+- `judge` 需要可用的模型和 key；没有时检查失败而不是跳过。
+- 录制回放对请求变化敏感；它不是「任意轨迹重放」，是「同请求确定性重放」。
