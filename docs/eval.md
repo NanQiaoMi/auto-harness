@@ -16,6 +16,9 @@ HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals -eval-parallel 2
 
 # 同时生成 Markdown 报表
 ./bin/harness -eval ./evals -eval-report eval-report.json -eval-markdown eval-report.md
+
+# 开启验证闭环：每个子运行按项目类型自动探测检查命令
+./bin/harness -eval ./evals -eval-verify
 ```
 
 出口码：全部通过为 0，有失败为 1，套件本身出错为 1（stderr 说明原因）。进度写在 stderr，报表写文件，stdout 不承载协议。
@@ -109,7 +112,8 @@ evals/coding-core/fix-off-by-one/
 - 在临时目录复制 fixture，任务之间互不影响；
 - 设置独立的 `HARNESS_SESSION_DIR`，会话和 artifact 不污染用户目录；
 - 默认写入一份临时 `HARNESS_CONFIG`：默认动作 `allow`，并显式放行 `bash`、`write`、`edit`、`git`、`checkpoint`。只写默认 `allow` 是不够的——内置规则会对这些工具先返回 `ask`，而一次性子进程没有人能确认；显式放行规则排在它们前面。内置 deny 底线（`rm -rf`、`sudo`、凭据目录等）仍然优先判定，不会被放行规则覆盖；
-- 父进程的 API key / base URL 通过环境变量传给子进程（`providerEnv`），不写进任务文件。
+- 父进程的 API key / base URL 通过环境变量传给子进程（`providerEnv`），不写进任务文件；
+- `-eval-verify` 会在临时配置里加 `{"verification":{"auto_detect":true}}`，子运行按项目类型自动探测检查命令。命令来自评测环境配置，不来自模型；反馈格式和触发条件见 [verification.md](verification.md)。
 
 想复用用户的完整配置（插件、MCP、模型目录等），加 `-eval-user-config`。代价是评测结果会受用户环境影响，可复现性下降。
 
@@ -134,8 +138,11 @@ evals/coding-core/fix-off-by-one/
 报表字段：
 
 - 每次运行：任务、重复序号、成功与否、退出码、是否 settle、轮数、工具调用/错误、清单更新数（`todo_updates`）、重试、压缩次数、token 用量（含缓存读/写）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
-- 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、使用过清单的运行数（`planned_runs`）；
-- 总结：总通过率、总估算费用、超时数、未知价格运行数、清单使用情况。
+- 每次运行（`-eval-verify` 时）：验证轮数（`verification_runs`）、失败轮数（`verification_failures`）、结束时是否处于验证通过状态（`verified`）；
+- 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、使用过清单的运行数（`planned_runs`）、验证轮数/失败数与结束已验证的运行数（`verified_runs`）；
+- 总结：总通过率、总估算费用、超时数、未知价格运行数、清单使用情况、验证闭环统计。
+
+`verified` 只表示最后一次验证命令通过。它可能为 true 而任务检查仍失败（检查覆盖不到问题），也可能为 false 而任务检查通过（项目没有可探测的测试，或验证被配置关闭）。这两个维度要分开看。
 
 费用是**估算**：`llm/pricing.go` 内置一份价格表，`config.json` 的 `model_prices` 可以覆盖：
 

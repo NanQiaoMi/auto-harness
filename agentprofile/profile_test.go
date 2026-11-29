@@ -28,6 +28,7 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	  "plugins": ["git-tools"],
 	  "mcp_servers": [],
 	  "context": {"compact_at": 0.6, "keep_recent_messages": 4},
+	  "verification": {"auto_detect": true, "max_attempts": 3},
 	  "env": {"NODE_ENV": "test"}
 	}`
 	p, err := Parse([]byte(document), dir)
@@ -60,6 +61,9 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	if cfg.Context.Window != 32000 || cfg.Context.CompactAt != 0.6 || cfg.Context.KeepRecentMessages != 4 {
 		t.Fatalf("context = %#v", cfg.Context)
 	}
+	if cfg.Verification == nil || !cfg.Verification.AutoDetect || cfg.Verification.MaxAttempts != 3 {
+		t.Fatalf("verification = %#v", cfg.Verification)
+	}
 }
 
 func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
@@ -75,6 +79,7 @@ func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
 		{"negative", `{"schema_version":1,"name":"x","max_turns":-1}`, "negative"},
 		{"compact", `{"schema_version":1,"name":"x","context":{"compact_at":1.5}}`, "between 0 and 1"},
 		{"duplicate", `{"schema_version":1,"name":"x","tools":["bash","bash"]}`, "more than once"},
+		{"verification mode", `{"schema_version":1,"name":"x","verification":{"mode":"later"}}`, "verification"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

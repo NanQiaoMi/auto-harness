@@ -20,6 +20,11 @@ agent/                核心 agent 循环（turn loop + 工具执行 + 全程事
   agent.go              Run / 队列 / settle 边界 / 工具循环
   retry.go              重试：错误分类 + 指数退避（模型请求与工具调用共用）
 agentprofile/         Agent 环境描述：模型 / 提示词 / 工具 / 插件 / MCP / Skills / 压缩策略
+verify/               验证闭环：跟踪修改 → 运行项目检查 → 失败反馈 → 有限次重试
+  detect.go             生态探测：Go / Node / Python / Makefile
+  run.go                命令执行、超时/取消/沙箱、有界输出、失败与最终警告块
+  verify.go             事件订阅、每轮状态、重试预算、无进展检测、verification 事件
+  prompt.go             验证激活时追加的静态提示词规则
 llm/                  统一 LLM API：中立消息模型、流式事件、模型目录      ← pi-ai
   llm.go                Message / ToolCall / Provider / Stream 抽象
   openai.go             OpenAI 兼容协议（OpenAI/DeepSeek/Moonshot/Ollama/…）
@@ -640,6 +645,15 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
     "max_depth": 3,
     "timeout_seconds": 1800,
     "result_bytes": 6000
+  },
+  "verification": {                 // 验证闭环（省略 = 关闭；详见 docs/verification.md）
+    "mode": "before_settle",        // before_settle | each_turn
+    "commands": [                   // 可信配置中的项目检查；模型无法添加或替换
+      { "name": "test", "command": "go test ./..." }
+    ],
+    "auto_detect": false,           // 未配置 commands 时按项目类型探测一条检查
+    "max_attempts": 2,              // 失败反馈预算（1–5）
+    "on_failure": "continue"        // continue | report
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions

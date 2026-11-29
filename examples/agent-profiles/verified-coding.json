@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "name": "verified-coding",
+  "description": "Coding profile that runs auto-detected project checks before settling",
+  "model": "claude-sonnet-5-5",
+  "max_turns": 40,
+  "tools": ["bash", "read", "write", "edit"],
+  "mcp_servers": [],
+  "context": {
+    "compact_at": 0.7,
+    "keep_recent_messages": 6
+  },
+  "verification": {
+    "mode": "before_settle",
+    "auto_detect": true,
+    "max_attempts": 2,
+    "on_failure": "continue"
+  }
+}

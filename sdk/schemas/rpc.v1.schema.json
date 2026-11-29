@@ -102,6 +102,7 @@
             "tool_execution_start",
             "tool_execution_end",
             "todo_update",
+            "verification",
             "request_start",
             "session_before_compact",
             "session_compact"

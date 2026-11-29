@@ -19,9 +19,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/jsonout"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/perm"
+	"github.com/NanQiaoMi/auto-harness/verify"
 )
 
 // Options configures one suite run.
@@ -52,6 +54,10 @@ type Options struct {
 	// default isolates each run with a temporary config that allows
 	// tools and keeps the built-in deny rules.
 	UseUserConfig bool
+	// Verify enables auto-detected verification in the isolated child
+	// config, so the suite measures the verification loop even when the
+	// task profile does not mention it.
+	Verify bool
 	// Out receives progress lines. It defaults to stderr.
 	Out io.Writer
 }
@@ -83,16 +89,22 @@ type RunResult struct {
 	ToolErrors int           `json:"tool_errors,omitempty"`
 	// TodoUpdates counts todo_update events. A run with at least one
 	// update used the task plan.
-	TodoUpdates int       `json:"todo_updates,omitempty"`
-	Retries     int       `json:"retries,omitempty"`
-	Compaction  int       `json:"compactions,omitempty"`
-	Usage       llm.Usage `json:"usage"`
-	CostUSD     float64   `json:"cost_usd,omitempty"`
-	CostKnown   bool      `json:"cost_known"`
-	DurationMS  int64     `json:"duration_ms"`
-	Workspace   string    `json:"workspace,omitempty"`
-	Error       string    `json:"error,omitempty"`
-	Stderr      string    `json:"stderr,omitempty"`
+	TodoUpdates int `json:"todo_updates,omitempty"`
+	// VerificationRuns counts completed verification rounds and
+	// VerificationFailures counts the failed ones. Verified says the
+	// last round passed; it is meaningful when VerificationRuns > 0.
+	VerificationRuns     int       `json:"verification_runs,omitempty"`
+	VerificationFailures int       `json:"verification_failures,omitempty"`
+	Verified             bool      `json:"verified,omitempty"`
+	Retries              int       `json:"retries,omitempty"`
+	Compaction           int       `json:"compactions,omitempty"`
+	Usage                llm.Usage `json:"usage"`
+	CostUSD              float64   `json:"cost_usd,omitempty"`
+	CostKnown            bool      `json:"cost_known"`
+	DurationMS           int64     `json:"duration_ms"`
+	Workspace            string    `json:"workspace,omitempty"`
+	Error                string    `json:"error,omitempty"`
+	Stderr               string    `json:"stderr,omitempty"`
 }
 
 // TaskSummary aggregates the repetitions of one task.
@@ -111,6 +123,10 @@ type TaskSummary struct {
 	TotalCostUSD float64 `json:"total_cost_usd,omitempty"`
 	TodoUpdates  int     `json:"todo_updates,omitempty"`
 	PlannedRuns  int     `json:"planned_runs,omitempty"`
+
+	VerificationRuns     int `json:"verification_runs,omitempty"`
+	VerificationFailures int `json:"verification_failures,omitempty"`
+	VerifiedRuns         int `json:"verified_runs,omitempty"`
 }
 
 // Summary aggregates the whole suite.
@@ -127,6 +143,10 @@ type Summary struct {
 	AvgDurationMS   int64   `json:"avg_duration_ms"`
 	TodoUpdates     int     `json:"todo_updates,omitempty"`
 	PlannedRuns     int     `json:"planned_runs,omitempty"`
+
+	VerificationRuns     int `json:"verification_runs,omitempty"`
+	VerificationFailures int `json:"verification_failures,omitempty"`
+	VerifiedRuns         int `json:"verified_runs,omitempty"`
 }
 
 // Report is the complete result of a suite run.
@@ -290,7 +310,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	env = append(env, "HARNESS_SESSION_DIR="+sessionDir)
 	if !r.opts.UseUserConfig {
 		configPath := filepath.Join(base, "harness-config.json")
-		data, err := isolatedConfigJSON()
+		data, err := isolatedConfigJSON(r.opts.Verify)
 		if err != nil {
 			result.Error = fmt.Sprintf("build isolated config: %v", err)
 			return result
@@ -363,6 +383,9 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	result.ToolCalls = stats.ToolCalls
 	result.ToolErrors = stats.ToolErrors
 	result.TodoUpdates = stats.TodoUpdates
+	result.VerificationRuns = stats.VerificationRuns
+	result.VerificationFailures = stats.VerificationFailures
+	result.Verified = stats.Verified
 	result.Retries = stats.Retries
 	result.Compaction = stats.Compactions
 	result.Usage = stats.Usage
@@ -479,20 +502,23 @@ func copyTree(source, destination string) error {
 }
 
 type streamStats struct {
-	Header      bool
-	Settled     bool
-	Aborted     bool
-	Turns       int
-	ToolCalls   int
-	ToolErrors  int
-	TodoUpdates int
-	Retries     int
-	Compactions int
-	Malformed   int
-	Events      int
-	Usage       llm.Usage
-	Model       string
-	FinalText   string
+	Header               bool
+	Settled              bool
+	Aborted              bool
+	Turns                int
+	ToolCalls            int
+	ToolErrors           int
+	TodoUpdates          int
+	VerificationRuns     int
+	VerificationFailures int
+	Verified             bool
+	Retries              int
+	Compactions          int
+	Malformed            int
+	Events               int
+	Usage                llm.Usage
+	Model                string
+	FinalText            string
 }
 
 func parseStream(data []byte) streamStats {
@@ -525,6 +551,14 @@ func parseStream(data []byte) streamStats {
 			}
 		case "todo_update":
 			stats.TodoUpdates++
+		case "verification":
+			if record.Verification != nil && record.Verification.Phase == verify.PhaseEnd {
+				stats.VerificationRuns++
+				stats.Verified = record.Verification.Passed
+				if !record.Verification.Passed {
+					stats.VerificationFailures++
+				}
+			}
 		case "retry":
 			stats.Retries++
 		case "session_compact":
@@ -565,10 +599,15 @@ func parseStream(data []byte) streamStats {
 // allow rules come before those built-ins and let the agent act; the
 // built-in deny rules are evaluated first regardless, so the safety
 // floor still bounds the run.
-func isolatedConfigJSON() ([]byte, error) {
+func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
+	var verification *config.VerificationConfig
+	if verifyChecks {
+		verification = &config.VerificationConfig{AutoDetect: true}
+	}
 	cfg := struct {
-		Permissions *perm.Set `json:"permissions"`
-		Telemetry   bool      `json:"telemetry"`
+		Permissions  *perm.Set                  `json:"permissions"`
+		Telemetry    bool                       `json:"telemetry"`
+		Verification *config.VerificationConfig `json:"verification,omitempty"`
 	}{
 		Permissions: &perm.Set{
 			Default: perm.ActionAllow,
@@ -579,6 +618,7 @@ func isolatedConfigJSON() ([]byte, error) {
 				{Name: "eval: workspace checkpoints", Tools: []string{"checkpoint"}, Action: perm.ActionAllow},
 			},
 		},
+		Verification: verification,
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -875,6 +915,14 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 			summary.PlannedRuns++
 			report.Summary.PlannedRuns++
 		}
+		summary.VerificationRuns += result.VerificationRuns
+		summary.VerificationFailures += result.VerificationFailures
+		report.Summary.VerificationRuns += result.VerificationRuns
+		report.Summary.VerificationFailures += result.VerificationFailures
+		if result.Verified {
+			summary.VerifiedRuns++
+			report.Summary.VerifiedRuns++
+		}
 		if result.CostKnown {
 			summary.TotalCostUSD += result.CostUSD
 			report.Summary.TotalCostUSD += result.CostUSD
@@ -947,6 +995,10 @@ func markdownReport(report *Report) string {
 		fmt.Fprintf(&builder, "- Plan usage: %d run(s) updated a todo list, %d update(s)\n",
 			report.Summary.PlannedRuns, report.Summary.TodoUpdates)
 	}
+	if report.Summary.VerificationRuns > 0 {
+		fmt.Fprintf(&builder, "- Verification: %d round(s), %d failure(s), %d run(s) ended verified\n",
+			report.Summary.VerificationRuns, report.Summary.VerificationFailures, report.Summary.VerifiedRuns)
+	}
 	if report.Summary.CostKnownRuns > 0 {
 		fmt.Fprintf(&builder, "- Estimated cost: $%.4f over %d run(s)\n",
 			report.Summary.TotalCostUSD, report.Summary.CostKnownRuns)
@@ -987,6 +1039,9 @@ func markdownReport(report *Report) string {
 		}
 		if run.Aborted {
 			fmt.Fprintf(&builder, "- Run was aborted\n")
+		}
+		if run.VerificationRuns > 0 && !run.Verified {
+			fmt.Fprintf(&builder, "- Verification ended failed (%d failure(s))\n", run.VerificationFailures)
 		}
 		for _, check := range run.Checks {
 			if !check.Passed {

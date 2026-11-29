@@ -27,6 +27,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/session"
 	"github.com/NanQiaoMi/auto-harness/todo"
+	"github.com/NanQiaoMi/auto-harness/verify"
 )
 
 // SchemaVersion is the wire schema version emitted on every JSONL
@@ -73,6 +74,9 @@ const (
 	EventToolExecutionEnd = "tool_execution_end"
 	// EventTodoUpdate fires when the agent changes its task plan.
 	EventTodoUpdate = "todo_update"
+	// EventVerification fires when the verification loop starts and
+	// finishes a round of project checks.
+	EventVerification = "verification"
 	// EventSessionBeforeCompact fires before the history is compacted.
 	EventSessionBeforeCompact = "session_before_compact"
 	// EventSessionCompact fires after the history is compacted.
@@ -142,6 +146,8 @@ type Record struct {
 	DelayMs int64 `json:"delayMs,omitempty"`
 	// Todo is the plan snapshot of a todo_update.
 	Todo *todo.State `json:"todo,omitempty"`
+	// Verification is the report of a verification phase.
+	Verification *verify.Report `json:"verification,omitempty"`
 }
 
 // Message is a message on the wire.
@@ -292,6 +298,7 @@ func (w *Writer) eventTypes() []ext.EventType {
 		ext.EventToolExecutionStart,
 		ext.EventToolExecutionEnd,
 		ext.EventTodoUpdate,
+		ext.EventVerification,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -360,6 +367,15 @@ func (w *Writer) emit(e *ext.Event) {
 				record.Todo = &state
 			case *todo.State:
 				record.Todo = state
+			}
+		}
+	case ext.EventVerification:
+		if e.Data != nil {
+			switch report := e.Data["verification"].(type) {
+			case verify.Report:
+				record.Verification = &report
+			case *verify.Report:
+				record.Verification = report
 			}
 		}
 	case ext.EventAgentSettled:

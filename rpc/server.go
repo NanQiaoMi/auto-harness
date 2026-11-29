@@ -140,6 +140,7 @@ func (s *Server) eventTypes() []ext.EventType {
 		ext.EventToolExecutionStart,
 		ext.EventToolExecutionEnd,
 		ext.EventTodoUpdate,
+		ext.EventVerification,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,

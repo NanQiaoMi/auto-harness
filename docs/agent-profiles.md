@@ -75,6 +75,12 @@ you would review its extension list.
     "keep_recent_messages": 6,
     "artifact_threshold": 24000
   },
+  "verification": {
+    "commands": [
+      {"name": "test", "command": "go test ./...", "timeout_seconds": 300}
+    ],
+    "max_attempts": 2
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -100,6 +106,7 @@ environment.
 | `skills`, `skill_dirs` | Skill selection and additional skill roots. |
 | `prompts`, `prompt_dirs` | Prompt-template selection and additional roots. |
 | `context` | Overlay on the effective context-governance settings. |
+| `verification` | Post-change project checks; overrides the global `config.json` block. See [verification.md](verification.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -124,6 +131,18 @@ For `tools`, `plugins`, `mcp_servers`, `skills` and `prompts`:
 This distinction is why an agent profile can describe a tool-free
 narrator, a shell-only operator and a full coding environment without
 special modes in the kernel.
+
+## Verification
+
+A profile's `verification` block replaces the global `config.json` block
+rather than merging with it. `"enabled": false` turns verification off
+for that profile even when the global block enables it. The commands are
+trusted configuration: a model can never add or replace them. Modes,
+auto-detection, feedback limits and events are documented in
+[verification.md](verification.md).
+
+`examples/agent-profiles/verified-coding.json` is a ready-to-copy
+profile that enables auto-detected checks.
 
 ## Environment expansion
 

@@ -19,6 +19,7 @@ type evalSuiteFlags struct {
 	Filter        string
 	Keep          bool
 	UseUserConfig bool
+	Verify        bool
 }
 
 // runEvalSuite runs an eval suite and returns a process exit code.
@@ -38,6 +39,7 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		HarnessVersion: version,
 		Env:            providerEnv(cfg),
 		UseUserConfig:  flags.UseUserConfig,
+		Verify:         flags.Verify,
 		Out:            os.Stderr,
 	})
 	if err != nil {

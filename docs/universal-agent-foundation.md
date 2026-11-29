@@ -333,9 +333,10 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 
 - 自动探测：`go.mod` → `go test ./...`；`package.json` → `npm test`；`pyproject.toml`/`pytest.ini` → `pytest`；`Makefile` → `make test`。
 - 触发点：`turn_end`（本回合有修改型工具时）与 `agent_before_settle`。
-- 失败处理：把有界输出作为工具消息注入；`agent_before_settle` 置 `Continue`；达到 `max_attempts` 后停止并输出明确诊断。
+- 失败处理：把有界输出作为用户消息注入（不是工具消息：Anthropic/OpenAI 要求 tool 消息对应真实工具调用）；`agent_before_settle` 置 `Continue`；达到 `max_attempts` 后停止并输出明确诊断。
 - 同一失败重复出现 → 判定无进展，提前停止，避免死循环。
 - 验收：故意留一个失败测试，agent 必须在 settle 前发现并修复；修复不了时报告真实失败原因而不是假装完成。
+- 状态：已完成。新增 `verify/` 包（生态探测、命令执行、有界反馈、事件订阅与每轮状态机）和 `config/verification.go`（严格校验，非法配置启动即报错）；runtime 在 `Build` 时装配，模型无法通过工具关闭；只有修改型工具结束才触发检查，只读工具与未修改运行不跑测试；`before_agent_start` 作为每轮运行重置边界（`agent_start` 会随 settle 续跑重复触发）；失败反馈为带 `<verification_result>` 标签的用户消息，单命令输出尾部 3000 字节、整条注入上限 7000 字节且 UTF-8 安全截断；达到预算或同一失败无进展时注入一次「不要声称完成」的最终警告，并发出 `phase: "final"` 的终止报告；`on_failure=report` 只报告不打断；命令复用 bash 的 OS 沙箱并响应运行取消。协议：`verification` 事件贯通 JSON/RPC/SDK schema，REPL/TUI 在 stderr 看到检查结果行；评测新增 `verification_runs` / `verification_failures` / `verified` / `verified_runs` 和 `-eval-verify`。文档：`docs/verification.md`、profile 字段与示例 `examples/agent-profiles/verified-coding.json`。验证：确定性假 provider 集成测试完整覆盖「失败 → 反馈 → 修复 → 通过」；全量单测/race/build 结果见提交记录；真实模型验收仍待 key。
 
 ### P1-3 运行守卫（`agent/guard.go`）
 
