@@ -87,6 +87,10 @@ type ChatRequest struct {
 	Temperature *float64
 	// Thinking requests extended reasoning where the provider supports it.
 	Thinking bool
+	// PromptCache requests prompt-prefix reuse. Nil disables explicit
+	// caching; providers that cache automatically still report the usage
+	// they observe.
+	PromptCache *PromptCacheOptions
 }
 
 // EventType enumerates streaming event kinds.

@@ -47,6 +47,10 @@ type openAIRequest struct {
 	MaxTokens   int               `json:"max_tokens,omitempty"`
 	Temperature *float64          `json:"temperature,omitempty"`
 	StreamOpts  *openAIStreamOpts `json:"stream_options,omitempty"`
+	// PromptCacheKey improves routing to the same cache shard on
+	// gateways that support it. It is omitted when unset so a strict
+	// OpenAI-compatible server never sees an unknown field.
+	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
 }
 
 type openAIStreamOpts struct {
@@ -92,10 +96,57 @@ type openAIChunk struct {
 		} `json:"delta"`
 		FinishReason *string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-	} `json:"usage"`
+	Usage *openAIUsage `json:"usage"`
+}
+
+type openAIUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	// PromptTokensDetails is the OpenAI shape: cached tokens are a
+	// subset of prompt_tokens.
+	PromptTokensDetails *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	// DeepSeek-style gateways report the split directly. Pointers keep
+	// an explicit zero ("everything was a cache hit") distinguishable
+	// from an absent field.
+	PromptCacheHitTokens  *int `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens *int `json:"prompt_cache_miss_tokens"`
+}
+
+// normalizeOpenAIUsage converts the provider's prompt-token accounting
+// into the neutral shape, where InputTokens excludes cache reads. OpenAI
+// reports cached tokens inside prompt_tokens; counting them again would
+// double-charge the run and overstate the input side of the hit rate.
+func normalizeOpenAIUsage(raw *openAIUsage) Usage {
+	if raw == nil {
+		return Usage{}
+	}
+	cached := 0
+	if raw.PromptTokensDetails != nil {
+		cached = raw.PromptTokensDetails.CachedTokens
+	}
+	if cached == 0 && raw.PromptCacheHitTokens != nil {
+		cached = *raw.PromptCacheHitTokens
+	}
+	if cached < 0 {
+		cached = 0
+	}
+	if cached > raw.PromptTokens {
+		cached = raw.PromptTokens
+	}
+	input := raw.PromptTokens - cached
+	if raw.PromptCacheMissTokens != nil {
+		input = *raw.PromptCacheMissTokens
+		if input < 0 {
+			input = 0
+		}
+	}
+	return Usage{
+		InputTokens:     input,
+		OutputTokens:    raw.CompletionTokens,
+		CacheReadTokens: cached,
+	}
 }
 
 // Chat implements Provider.
@@ -109,6 +160,9 @@ func (p *OpenAIProvider) Chat(ctx context.Context, req ChatRequest) (Stream, err
 		MaxTokens:   req.MaxTokens,
 		Temperature: req.Temperature,
 		StreamOpts:  &openAIStreamOpts{IncludeUsage: true},
+	}
+	if req.PromptCache.IsEnabled() {
+		wire.PromptCacheKey = req.PromptCache.Key
 	}
 	if req.System != "" {
 		wire.Messages = append(wire.Messages, openAIMessage{Role: "system", Content: req.System})
@@ -288,10 +342,7 @@ func (s *openAIStream) Recv() (StreamEvent, error) {
 			return StreamEvent{}, fmt.Errorf("openai: bad stream chunk: %w", err)
 		}
 		if chunk.Usage != nil {
-			s.usage = Usage{
-				InputTokens:  chunk.Usage.PromptTokens,
-				OutputTokens: chunk.Usage.CompletionTokens,
-			}
+			s.usage = normalizeOpenAIUsage(chunk.Usage)
 		}
 		if len(chunk.Choices) == 0 {
 			continue

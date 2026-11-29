@@ -30,6 +30,7 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	  "context": {"compact_at": 0.6, "keep_recent_messages": 4},
 	  "verification": {"auto_detect": true, "max_attempts": 3},
 	  "guard": {"repeat_window": 10, "repeat_threshold": 4, "stall_turns": 5},
+	  "prompt_cache": {"ttl": "1h", "prompt_cache_key": "profile-key"},
 	  "env": {"NODE_ENV": "test"}
 	}`
 	p, err := Parse([]byte(document), dir)
@@ -44,9 +45,10 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		Provider: "openai",
-		Model:    "old-model",
-		Context:  &config.ContextConfig{Window: 32000, CompactAt: 0.8},
+		Provider:    "openai",
+		Model:       "old-model",
+		Context:     &config.ContextConfig{Window: 32000, CompactAt: 0.8},
+		PromptCache: &config.PromptCacheConfig{TTL: "5m", Key: "global-key"},
 	}
 	resolved := &Resolved{Profile: p}
 	resolved.ApplyToConfig(cfg)
@@ -68,6 +70,10 @@ func TestParseAndOverrideConfig(t *testing.T) {
 	if cfg.Guard == nil || cfg.Guard.RepeatWindow != 10 || cfg.Guard.RepeatThreshold != 4 || cfg.Guard.StallTurns != 5 {
 		t.Fatalf("guard = %#v", cfg.Guard)
 	}
+	if cfg.PromptCache == nil || !cfg.PromptCache.IsEnabled() ||
+		cfg.PromptCache.TTL != "1h" || cfg.PromptCache.Key != "profile-key" {
+		t.Fatalf("prompt cache = %#v", cfg.PromptCache)
+	}
 }
 
 func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
@@ -85,6 +91,7 @@ func TestParseRejectsUnknownFieldsAndBadValues(t *testing.T) {
 		{"duplicate", `{"schema_version":1,"name":"x","tools":["bash","bash"]}`, "more than once"},
 		{"verification mode", `{"schema_version":1,"name":"x","verification":{"mode":"later"}}`, "verification"},
 		{"guard threshold", `{"schema_version":1,"name":"x","guard":{"repeat_threshold":1}}`, "guard"},
+		{"prompt cache ttl", `{"schema_version":1,"name":"x","prompt_cache":{"ttl":"2h"}}`, "prompt_cache"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

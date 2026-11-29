@@ -651,6 +651,25 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
 `guard_reminders`、`guard_stops` 和 `stopped_runs`。完整语义、事件字段和已知边界见
 [docs/guard.md](docs/guard.md)。
 
+### Prompt 缓存（[llm/cache.go](llm/cache.go)）
+
+Agent 每轮都会重发同一段前缀：工具定义、system prompt、累积的对话历史。缓存命中
+的 token 按缓存读取价计费，通常只有普通输入的十分之一左右。前缀必须逐字节稳定，
+所以 harness 的布局是：排序后的工具 → 静态 system → 追加式历史 → 每轮变化的
+todo 尾部块。todo 块在构造请求时临时追加，缓存断点落在它之前的最后一条稳定消息上；
+否则每轮都会写新缓存却永远读不到旧缓存。压缩会移动历史边界，断点跟着移动。
+
+Anthropic 启用时打最多三个 `cache_control: ephemeral` 断点（system、最后一个工具、
+最后一条稳定消息），默认 5 分钟，配置 `"ttl":"1h"` 可延长；OpenAI 兼容网关使用自动
+前缀缓存，配置了 `prompt_cache_key` 才透传。OpenAI 的 `cached_tokens` 是
+`prompt_tokens` 的子集，harness 会把它从输入中扣掉，避免重复计费；DeepSeek 的
+`cache_hit` / `cache_miss` 字段同样识别。
+
+运行时默认开启，`"enabled": false` 关闭；直接嵌入 `agent` 包时保持显式。评测报表
+和 RPC `agent_end` / `get_session_stats` 都会给出缓存读/写 token、命中率和估算节省
+（计入缓存写溢价，写入型运行可能为负）。完整配置、口径、验收边界见
+[docs/prompt-cache.md](docs/prompt-cache.md)。
+
 
 ### 配置
 
@@ -702,6 +721,11 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
     "repeat_window": 8,             // 重复检测的滑动窗口（工具调用次数）
     "repeat_threshold": 3,          // 同一次调用/结果出现几次后提醒，再出现则终止
     "stall_turns": 4                // 连续几轮无修改、无新信息后提醒，下一轮仍无进展则终止
+  },
+  "prompt_cache": {                 // Prompt 缓存（省略 = 默认开启；详见 docs/prompt-cache.md）
+    "enabled": true,
+    "ttl": "5m",                    // 5m | 1h
+    "prompt_cache_key": ""          // OpenAI 兼容网关的路由 key；空 = 不发送
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions
@@ -1397,7 +1421,7 @@ REPL 是给人用的。要把 harness 嵌进 IDE、脚本（任何语言）或�
 | `set_thinking` | `enabled` | 开关思考模式 |
 | `compact` | — | 压缩历史 |
 | `bash` | `command` | 跑一条 shell 命令（走同一个 bash 工具，沙箱和权限照样生效） |
-| `get_session_stats` | — | token 用量统计 |
+| `get_session_stats` | — | token 用量统计（含缓存读/写） |
 | `get_context` | — | 上下文窗口、prompt 预算、当前估算与最近一次自动压缩 |
 | `get_entries` / `get_tree` | — | 会话树的 entry |
 | `get_last_assistant_text` | — | 最后一条助手消息 |
@@ -1445,7 +1469,7 @@ REPL 是给人用的。要把 harness 嵌进 IDE、脚本（任何语言）或�
 {"type":"message_update","text":"一下"}
 {"type":"message_end","message":{"role":"assistant","content":"解释一下……"}}
 {"type":"turn_end"}
-{"type":"agent_end","usage":{"inputTokens":969,"outputTokens":4}}
+{"type":"agent_end","usage":{"inputTokens":969,"outputTokens":4,"cacheReadTokens":2048,"cacheWriteTokens":0}}
 {"type":"agent_settled"}
 ```
 

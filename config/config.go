@@ -57,6 +57,10 @@ type Config struct {
 	// runtime enables it with defaults when the block is absent; a
 	// present block can tune or disable it.
 	Guard *GuardConfig `json:"guard,omitempty"`
+	// PromptCache configures stable-prefix reuse. The runtime enables it
+	// with defaults when the block is absent; a present block can tune or
+	// disable it.
+	PromptCache *PromptCacheConfig `json:"prompt_cache,omitempty"`
 	// Subagents bounds delegated background agents.
 	Subagents *SubagentConfig `json:"subagents,omitempty"`
 	// SystemPrompt replaces the built-in system prompt when non-empty.
@@ -336,6 +340,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Guard != nil {
 		dst.Guard = src.Guard
+	}
+	if src.PromptCache != nil {
+		dst.PromptCache = src.PromptCache
 	}
 	if src.Subagents != nil {
 		dst.Subagents = src.Subagents

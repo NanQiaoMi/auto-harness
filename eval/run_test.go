@@ -14,7 +14,7 @@ const fakeHarness = `#!/bin/sh
 cat <<'JSON'
 {"schema_version":"1.0","type":"session","id":"fake","timestamp":"2026-01-01T00:00:00Z"}
 {"type":"turn_end"}
-{"type":"agent_end","usage":{"inputTokens":1000,"outputTokens":500,"cacheReadTokens":200}}
+{"type":"agent_end","usage":{"inputTokens":1000,"outputTokens":500,"cacheReadTokens":200,"cacheWriteTokens":100}}
 {"type":"agent_settled"}
 JSON
 exit 0
@@ -95,8 +95,17 @@ func TestRunSuitePassesAndWritesReports(t *testing.T) {
 	if len(report.Runs) != 2 || !report.Runs[0].Settled || report.Runs[0].Turns != 1 {
 		t.Fatalf("runs = %+v", report.Runs)
 	}
-	if report.Runs[0].Usage.CacheReadTokens != 200 {
-		t.Fatalf("cache read tokens = %d, want 200", report.Runs[0].Usage.CacheReadTokens)
+	if report.Runs[0].Usage.CacheReadTokens != 200 || report.Runs[0].Usage.CacheWriteTokens != 100 {
+		t.Fatalf("cache usage = %+v", report.Runs[0].Usage)
+	}
+	if report.Summary.CacheReadTokens != 400 || report.Summary.CacheWriteTokens != 200 {
+		t.Fatalf("cache summary = %+v", report.Summary)
+	}
+	if report.Summary.CacheHitRate <= 0 || report.Summary.CacheHitRate >= 1 {
+		t.Fatalf("cache hit rate = %v", report.Summary.CacheHitRate)
+	}
+	if report.Summary.CacheSavingsKnownRuns != 2 || report.Summary.CacheSavingsUSD <= 0 {
+		t.Fatalf("cache savings = %#v", report.Summary)
 	}
 
 	data, err := os.ReadFile(reportPath)
@@ -114,7 +123,8 @@ func TestRunSuitePassesAndWritesReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(markdown), "smoke") || !strings.Contains(string(markdown), "pass rate") {
+	if !strings.Contains(string(markdown), "smoke") || !strings.Contains(string(markdown), "pass rate") ||
+		!strings.Contains(string(markdown), "Cache:") || !strings.Contains(string(markdown), "Cache hit") {
 		t.Fatalf("markdown report missing expected content:\n%s", markdown)
 	}
 }

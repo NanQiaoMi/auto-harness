@@ -39,14 +39,31 @@ func NewAnthropicProvider(apiKey, baseURL string) *AnthropicProvider {
 func (p *AnthropicProvider) Name() string { return "anthropic" }
 
 // anthropicRequest is the Messages API wire format.
+//
+// System is any because the API accepts either a string or an array of
+// text blocks. The array form is only used when caching is enabled: it
+// is the only way to attach cache_control to the static prompt.
 type anthropicRequest struct {
 	Model     string             `json:"model"`
-	System    string             `json:"system,omitempty"`
+	System    any                `json:"system,omitempty"`
 	Messages  []anthropicMessage `json:"messages"`
 	Tools     []anthropicTool    `json:"tools,omitempty"`
 	MaxTokens int                `json:"max_tokens"`
 	Stream    bool               `json:"stream"`
 	Thinking  *anthropicThinking `json:"thinking,omitempty"`
+}
+
+type anthropicSystemBlock struct {
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+	// TTL is empty for the default 5-minute cache and "1h" for the
+	// extended cache. The API rejects unknown values.
+	TTL string `json:"ttl,omitempty"`
 }
 
 type anthropicThinking struct {
@@ -66,21 +83,30 @@ type anthropicImageSource struct {
 }
 
 type anthropicBlock struct {
-	Type      string                `json:"type"`
-	Text      string                `json:"text,omitempty"`
-	Source    *anthropicImageSource `json:"source,omitempty"`
-	ID        string                `json:"id,omitempty"`
-	Name      string                `json:"name,omitempty"`
-	Input     json.RawMessage       `json:"input,omitempty"`
-	ToolUseID string                `json:"tool_use_id,omitempty"`
-	Content   any                   `json:"content,omitempty"`
-	IsError   bool                  `json:"is_error,omitempty"`
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text,omitempty"`
+	Source       *anthropicImageSource  `json:"source,omitempty"`
+	ID           string                 `json:"id,omitempty"`
+	Name         string                 `json:"name,omitempty"`
+	Input        json.RawMessage        `json:"input,omitempty"`
+	ToolUseID    string                 `json:"tool_use_id,omitempty"`
+	Content      any                    `json:"content,omitempty"`
+	IsError      bool                   `json:"is_error,omitempty"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
 }
 
 type anthropicTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"input_schema"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	InputSchema  map[string]any         `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+type anthropicUsage struct {
+	InputTokens              int `json:"input_tokens"`
+	OutputTokens             int `json:"output_tokens"`
+	CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 }
 
 // anthropicEvent is the SSE event payload shape.
@@ -103,15 +129,9 @@ type anthropicEvent struct {
 		Input    json.RawMessage `json:"input,omitempty"`
 	} `json:"content_block,omitempty"`
 	Message *struct {
-		Usage struct {
-			InputTokens  int `json:"input_tokens"`
-			OutputTokens int `json:"output_tokens"`
-		} `json:"usage"`
+		Usage anthropicUsage `json:"usage"`
 	} `json:"message,omitempty"`
-	Usage *struct {
-		InputTokens  int `json:"input_tokens"`
-		OutputTokens int `json:"output_tokens"`
-	} `json:"usage,omitempty"`
+	Usage *anthropicUsage `json:"usage,omitempty"`
 }
 
 // Chat implements Provider.
@@ -123,76 +143,70 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (Stream, 
 	if maxTokens <= 0 {
 		maxTokens = 8192
 	}
+	cache := req.PromptCache
+	cacheEnabled := cache.IsEnabled()
 	wire := anthropicRequest{
 		Model:     req.Model,
-		System:    req.System,
 		MaxTokens: maxTokens,
 		Stream:    true,
+	}
+	if req.System != "" {
+		if cacheEnabled {
+			wire.System = []anthropicSystemBlock{{
+				Type:         "text",
+				Text:         req.System,
+				CacheControl: anthropicCacheControlFor(cache),
+			}}
+		} else {
+			wire.System = req.System
+		}
 	}
 	if req.Thinking {
 		wire.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: 4096}
 	}
+
 	// Anthropic requires messages to alternate starting with "user"; we
 	// fold consecutive same-role messages by merging their blocks.
-	for _, m := range req.Messages {
-		switch m.Role {
-		case RoleUser:
-			if len(m.Images) == 0 || m.Content != "" {
-				wire.Messages = appendMessage(wire.Messages, "user", anthropicBlock{Type: "text", Text: m.Content})
-			}
-			for _, img := range m.Images {
-				raw, err := img.Bytes()
-				if err != nil {
-					return nil, err
-				}
-				wire.Messages = appendMessage(wire.Messages, "user", anthropicImageBlock(img, raw))
-			}
-		case RoleAssistant:
-			blocks := []anthropicBlock{}
-			if m.Content != "" {
-				blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
-			}
-			for _, tc := range m.ToolCalls {
-				blocks = append(blocks, anthropicBlock{
-					Type:  "tool_use",
-					ID:    tc.ID,
-					Name:  tc.Name,
-					Input: tc.Arguments,
-				})
-			}
-			for _, b := range blocks {
-				wire.Messages = appendMessage(wire.Messages, "assistant", b)
-			}
-		case RoleTool:
-			var content any = m.Content
-			if len(m.Images) > 0 {
-				blocks := make([]anthropicBlock, 0, len(m.Images)+1)
-				if m.Content != "" {
-					blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
-				}
-				for _, img := range m.Images {
-					raw, err := img.Bytes()
-					if err != nil {
-						return nil, err
-					}
-					blocks = append(blocks, anthropicImageBlock(img, raw))
-				}
-				content = blocks
-			}
-			wire.Messages = appendMessage(wire.Messages, "user", anthropicBlock{
-				Type:      "tool_result",
-				ToolUseID: m.ToolCallID,
-				Content:   content,
-				IsError:   m.IsError,
-			})
+	//
+	// The message breakpoint goes on the last block of the last stable
+	// source message, not on the last message of the request: the agent
+	// appends the transient todo block after the stable history, and a
+	// marker on that block would rewrite the cache entry every turn.
+	stableCount := 0
+	if cacheEnabled {
+		stableCount = cache.StableMessages
+		if stableCount > len(req.Messages) {
+			stableCount = len(req.Messages)
 		}
 	}
-	for _, t := range req.Tools {
-		wire.Tools = append(wire.Tools, anthropicTool{
+	stableMessage, stableBlock := -1, -1
+	for i, m := range req.Messages {
+		role, blocks, err := anthropicMessageBlocks(m)
+		if err != nil {
+			return nil, err
+		}
+		for _, block := range blocks {
+			wire.Messages = appendMessage(wire.Messages, role, block)
+		}
+		if cacheEnabled && i < stableCount && len(blocks) > 0 {
+			stableMessage = len(wire.Messages) - 1
+			stableBlock = len(wire.Messages[stableMessage].Content) - 1
+		}
+	}
+	if cacheEnabled && stableMessage >= 0 {
+		wire.Messages[stableMessage].Content[stableBlock].CacheControl = anthropicCacheControlFor(cache)
+	}
+
+	for i, t := range req.Tools {
+		tool := anthropicTool{
 			Name:        t.Name,
 			Description: t.Description,
 			InputSchema: t.Parameters,
-		})
+		}
+		if cacheEnabled && i == len(req.Tools)-1 {
+			tool.CacheControl = anthropicCacheControlFor(cache)
+		}
+		wire.Tools = append(wire.Tools, tool)
 	}
 
 	body, err := json.Marshal(wire)
@@ -247,6 +261,73 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (Stream, 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	return &anthropicStream{body: resp.Body, scanner: scanner}, nil
+}
+
+func anthropicCacheControlFor(opts *PromptCacheOptions) *anthropicCacheControl {
+	if !opts.IsEnabled() {
+		return nil
+	}
+	return &anthropicCacheControl{Type: "ephemeral", TTL: opts.WireTTL()}
+}
+
+// anthropicMessageBlocks converts one neutral message into the blocks
+// Anthropic accepts. Keeping the blocks together lets the caller place a
+// cache breakpoint on the last block of a specific source message even
+// after consecutive same-role messages have been folded together.
+func anthropicMessageBlocks(m Message) (string, []anthropicBlock, error) {
+	switch m.Role {
+	case RoleUser:
+		blocks := make([]anthropicBlock, 0, 1+len(m.Images))
+		if len(m.Images) == 0 || m.Content != "" {
+			blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
+		}
+		for _, img := range m.Images {
+			raw, err := img.Bytes()
+			if err != nil {
+				return "", nil, err
+			}
+			blocks = append(blocks, anthropicImageBlock(img, raw))
+		}
+		return "user", blocks, nil
+	case RoleAssistant:
+		blocks := make([]anthropicBlock, 0, 1+len(m.ToolCalls))
+		if m.Content != "" {
+			blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
+		}
+		for _, tc := range m.ToolCalls {
+			blocks = append(blocks, anthropicBlock{
+				Type:  "tool_use",
+				ID:    tc.ID,
+				Name:  tc.Name,
+				Input: tc.Arguments,
+			})
+		}
+		return "assistant", blocks, nil
+	case RoleTool:
+		var content any = m.Content
+		if len(m.Images) > 0 {
+			blocks := make([]anthropicBlock, 0, len(m.Images)+1)
+			if m.Content != "" {
+				blocks = append(blocks, anthropicBlock{Type: "text", Text: m.Content})
+			}
+			for _, img := range m.Images {
+				raw, err := img.Bytes()
+				if err != nil {
+					return "", nil, err
+				}
+				blocks = append(blocks, anthropicImageBlock(img, raw))
+			}
+			content = blocks
+		}
+		return "user", []anthropicBlock{{
+			Type:      "tool_result",
+			ToolUseID: m.ToolCallID,
+			Content:   content,
+			IsError:   m.IsError,
+		}}, nil
+	default:
+		return "", nil, nil
+	}
 }
 
 func anthropicImageBlock(img Image, raw []byte) anthropicBlock {
@@ -320,7 +401,12 @@ func (s *anthropicStream) Recv() (StreamEvent, error) {
 		switch ev.Type {
 		case "message_start":
 			if ev.Message != nil {
-				s.usage.InputTokens = ev.Message.Usage.InputTokens
+				s.usage = Usage{
+					InputTokens:      ev.Message.Usage.InputTokens,
+					OutputTokens:     ev.Message.Usage.OutputTokens,
+					CacheReadTokens:  ev.Message.Usage.CacheReadInputTokens,
+					CacheWriteTokens: ev.Message.Usage.CacheCreationInputTokens,
+				}
 			}
 		case "content_block_start":
 			if ev.ContentBlock == nil {
@@ -367,7 +453,20 @@ func (s *anthropicStream) Recv() (StreamEvent, error) {
 				s.reason = ev.Delta.StopReason
 			}
 			if ev.Usage != nil {
+				// message_delta normally carries only output tokens. Some
+				// compatible gateways repeat the whole usage block, so
+				// update the cache fields when they are present rather
+				// than overwriting a message_start value with zero.
 				s.usage.OutputTokens = ev.Usage.OutputTokens
+				if ev.Usage.InputTokens != 0 {
+					s.usage.InputTokens = ev.Usage.InputTokens
+				}
+				if ev.Usage.CacheCreationInputTokens != 0 {
+					s.usage.CacheWriteTokens = ev.Usage.CacheCreationInputTokens
+				}
+				if ev.Usage.CacheReadInputTokens != 0 {
+					s.usage.CacheReadTokens = ev.Usage.CacheReadInputTokens
+				}
 			}
 		case "message_stop":
 			return s.finish()

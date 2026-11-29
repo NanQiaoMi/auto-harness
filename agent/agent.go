@@ -98,6 +98,9 @@ type Config struct {
 	// Artifacts saves the full output of a tool result that exceeds the
 	// tool's MaxResultBytes. Nil truncates without keeping a copy.
 	Artifacts contextmgr.ArtifactStore
+	// PromptCache asks providers to reuse the stable prefix. Nil disables
+	// explicit caching; the runtime supplies the production default.
+	PromptCache *llm.PromptCacheOptions
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -847,6 +850,11 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		}
 	}
 
+	// The cache boundary is the history before any transient tail block.
+	// The todo state changes every turn; putting a breakpoint after it
+	// would write a fresh cache entry instead of reading the old one.
+	stableMessages := len(messages)
+
 	// The current plan is transient context: it belongs to this request,
 	// not to the transcript. Injecting it after the context builder
 	// means a compaction cannot summarize it away, and it is never
@@ -858,6 +866,12 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		}
 	}
 
+	var promptCache *llm.PromptCacheOptions
+	if cfg.PromptCache.IsEnabled() {
+		options := *cfg.PromptCache
+		options.StableMessages = stableMessages
+		promptCache = &options
+	}
 	req := llm.ChatRequest{
 		Model:       cfg.Model,
 		System:      systemPrompt,
@@ -866,6 +880,7 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		MaxTokens:   cfg.MaxTokens,
 		Temperature: cfg.Temperature,
 		Thinking:    cfg.Thinking,
+		PromptCache: promptCache,
 	}
 	if hasMessageImages(req.Messages) && !modelSupportsImages(cfg) {
 		return llm.Message{}, llm.Usage{}, ext.Request{},
