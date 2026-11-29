@@ -168,8 +168,10 @@ type ToolResult struct {
 
 // Usage is the token accounting.
 type Usage struct {
-	InputTokens  int `json:"inputTokens"`
-	OutputTokens int `json:"outputTokens"`
+	InputTokens      int `json:"inputTokens"`
+	OutputTokens     int `json:"outputTokens"`
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
 }
 
 // Request describes one model request.
@@ -340,8 +342,10 @@ func (w *Writer) emit(e *ext.Event) {
 		}
 	case ext.EventAgentEnd:
 		record.Usage = &Usage{
-			InputTokens:  e.Usage.InputTokens,
-			OutputTokens: e.Usage.OutputTokens,
+			InputTokens:      e.Usage.InputTokens,
+			OutputTokens:     e.Usage.OutputTokens,
+			CacheReadTokens:  e.Usage.CacheReadTokens,
+			CacheWriteTokens: e.Usage.CacheWriteTokens,
 		}
 	case ext.EventAgentSettled:
 		record.Aborted = e.Aborted

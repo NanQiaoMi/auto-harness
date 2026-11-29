@@ -35,6 +35,10 @@ type Registry struct {
 	factory func(ProviderConfig) (Provider, error)
 	// protocols are wire protocols registered by extensions.
 	protocols map[string]func(ProviderConfig) (Provider, error)
+	// wrapper, when set, wraps every provider this registry builds.
+	// Recording and replay use it so the summarizer and delegated
+	// agents are covered too, not just the first provider.
+	wrapper func(Provider) Provider
 }
 
 // NewRegistry returns a registry seeded with the built-in catalog.
@@ -284,6 +288,12 @@ func (r *Registry) ProviderFor(modelID, preferredProvider string) (Provider, err
 			prov.ExtraHeaders = mergeHeaders(prov.ExtraHeaders, extra)
 		}
 	}
+	r.mu.RLock()
+	wrapper := r.wrapper
+	r.mu.RUnlock()
+	if wrapper != nil {
+		p = wrapper(p)
+	}
 	return p, nil
 }
 
@@ -314,6 +324,17 @@ func (r *Registry) SetFactory(f func(ProviderConfig) (Provider, error)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.factory = f
+}
+
+// SetProviderWrapper wraps every provider the registry builds.
+//
+// It is the recording/replay seam: both need to see the requests and
+// responses of every provider, including the ones built later for the
+// summarizer and delegated agents.
+func (r *Registry) SetProviderWrapper(w func(Provider) Provider) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.wrapper = w
 }
 
 // EnvKeyFor returns the conventional environment variable for a protocol.

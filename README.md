@@ -7,7 +7,10 @@
 ## 架构总览
 
 ```
-cmd/harness/          CLI 入口（REPL + one-shot + RPC），UI 只是事件总线的一个消费者
+cmd/harness/          CLI 入口（REPL + one-shot + RPC + JSON/eval），只解析参数并驱动 Runtime
+runtime/              统一装配：config / provider / profile / session / tools / extensions / MCP / 权限 / agent
+  runtime.go            Build / Start / Close，CLI、RPC、JSON、eval 共用同一套装配
+  commands.go           内置斜杠命令（REPL 与 RPC 共用）与内容命令安装
 tui/                  差分渲染终端 UI（对齐 pi-tui）                    ← pi-tui
   diff.go               帧差分：只重写变化的行
   components.go         Component 体系（Text/Container/VStack/HStack）+ 样式 + 宽度计算
@@ -334,6 +337,16 @@ export OPENAI_API_KEY=oc_sk-...
 # 会话管理
 ./bin/harness -list-sessions
 ./bin/harness -session 20261111-153000.123456789   # 恢复会话
+
+# 环境自检（配置、密钥是否存在、沙箱、MCP、插件、会话目录）
+./bin/harness -doctor
+
+# 跑评测套件，产出 success/cost/token 报表
+./bin/harness -eval ./evals -eval-parallel 2 -eval-markdown eval-report.md
+
+# 录制/回放 provider 交换（回放要求请求完全一致）
+./bin/harness -record run.jsonl -print "fix the failing tests"
+./bin/harness -replay run.jsonl -print "fix the failing tests"
 ```
 
 REPL 内置命令：`/help` `/tools` `/profile` `/plugins` `/model <id>` `/models` `/sessions` `/context` `/compact` `/checkpoints` `/rewind` `/undo` `/quiet` `/extensions` `/reload` `/tree` `/fork` `/clone` `/mcp` `/telemetry` `/prompts` `/skills` `/exit`。
@@ -641,6 +654,9 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
       "protocol": "anthropic"       // openai | anthropic | gemini
     }
   ],
+  "model_prices": {                 // 覆盖内置费用估算（USD / 1M token）
+    "my-gateway-model": { "input_per_mtok": 0.5, "output_per_mtok": 1.5 }
+  },
   "permissions": {                  // 权限规则（排在用户级/项目级/内置之前）
     "default": "ask",
     "rules": [
@@ -668,11 +684,11 @@ Ctrl+C 之后不该再有扩展把活接着干下去。
 
 多 provider 的效果：`/models` 列出全部已知模型及其协议，`/model <id>` 切换时自动路由到能服务该模型的 provider（同一 harness 内可混用 OpenAI 兼容 / Anthropic / Gemini 三种协议）。
 
-环境变量：`HARNESS_PROVIDER` / `HARNESS_MODEL` / `HARNESS_BASE_URL` / `HARNESS_SESSION_DIR` / `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`。
+环境变量：`HARNESS_PROVIDER` / `HARNESS_MODEL` / `HARNESS_BASE_URL` / `HARNESS_SESSION_DIR` / `HARNESS_CONFIG`（覆盖配置文件路径，评测用它隔离用户配置）/ `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`。
 
 ## 扩展开发
 
-扩展 = 一个实现 `ext.Extension` 的单元（或用 `ext.Named` 包一个函数），在 `Setup(api)` 里注册 hooks、工具和命令。内置的 `stats` 扩展（[cmd/harness/ext_stats.go](cmd/harness/ext_stats.go)）是完整示例：
+扩展 = 一个实现 `ext.Extension` 的单元（或用 `ext.Named` 包一个函数），在 `Setup(api)` 里注册 hooks、工具和命令。内置的 `stats` 扩展（[runtime/ext_stats.go](runtime/ext_stats.go)）是完整示例：
 
 ```go
 ext.Named("my-ext", func(api *ext.API) error {
@@ -1465,7 +1481,7 @@ SSE 传输不支持。
 ./bin/harness -mcp-list   # 用 ~/.harness/mcp.json 里的配置连接
 ```
 
-## 项目信任（[cmd/harness/trust.go](cmd/harness/trust.go)）
+## 项目信任（[runtime/trust.go](runtime/trust.go)）
 
 一个克隆下来的仓库可以自带可执行扩展、`plugin.json` 目录插件、agent profile、MCP
 server、权限规则、prompt 模板和 skill。这些都是项目级资源，**在信任判定之前一个都
@@ -1798,6 +1814,28 @@ SHA-256 与树摘要、升级/卸载事务、lockfile v1→v2 兼容和来源校
 - **sdk-contract**：编译真实 `harness` 与 `mockllm` 二进制，分别跑 Python 与 TypeScript SDK 的跨语言黑盒契约测试（覆盖 RPC 文本/多模态问答与进程扩展工具/命令/`event.consult`）。
 - **e2e**：真实模型的端到端测试。key 从仓库 secret `OPENCODE_API_KEY` 读，**没有 key 时这一步跳过而不是失败**（`if: env.OPENCODE_API_KEY != ''`）——所以公开仓库克隆下来也不会红。模型固定 `deepseek-v4.1-flash`，和测试源码里写死的一致。
 
+### 评测与自检（[eval/](eval/)、[docs/eval.md](docs/eval.md)）
+
+`-eval` 用真实 `harness` 二进制跑一组 `task.json`，每个任务在独立临时工作区里执行，跑完用命令退出码、文件内容或模型 rubric 检查结果，最后产出 JSON/Markdown 报表：成功率、pass@k、轮数、token（含缓存读/写）、估算费用、耗时和失败详情。
+
+```bash
+go build -o bin/harness ./cmd/harness
+HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals -eval-parallel 2
+```
+
+隔离规则：每次运行复制 fixture、使用独立会话目录、默认写一份临时配置，显式放行 `bash` / `write` / `edit` / `git` / `checkpoint`（内置 deny 底线仍优先判定），父进程的 key/base URL 通过环境传给子进程。`-eval-user-config` 复用用户完整配置。任务格式、检查类型、`judge`、`-record`/`-replay`、报表字段和已知边界见 [docs/eval.md](docs/eval.md)。
+
+`-doctor` 是只读自检：Go 版本、配置文件、密钥是否存在（只报告存在性，不打印值）、会话目录可写性、沙箱后端、MCP 配置、托管插件、当前工作区是否为 Git 仓库。`-doctor-json` 输出机器可读结果（同时隐含 `-doctor`，不会误入 REPL）。
+
+关键路径的基准与解析器模糊测试：
+
+```bash
+go test -run '^$' -bench . -benchmem ./contextmgr ./eval ./rpc ./plugins ./telemetrybackend/snappy ./telemetrybackend/prompb
+go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime=30s ./telemetrybackend/snappy
+```
+
+benchmark 覆盖上下文估算、压缩、JSONL 事件流解析、RPC 分帧、插件归档解包、snappy 与 prompb；fuzz 覆盖 RPC 命令、会话 JSONL、frontmatter、envsubst、插件归档、snappy 与 prompb。CI 的 `go test ./...` 会跑种子语料，完整 fuzz 由每周定时任务执行（[.github/workflows/fuzz.yml](.github/workflows/fuzz.yml)）。
+
 ## Roadmap（深度拓展方向）
 
 按 pi 的演进路径，预留的深化方向：
@@ -1809,7 +1847,7 @@ SHA-256 与树摘要、升级/卸载事务、lockfile v1→v2 兼容和来源校
 - **跨平台插件进程沙箱与按插件最小权限策略**（[sandbox/](sandbox/)、[plugins/plugins.go](plugins/plugins.go)、[ext/supervisor.go](ext/supervisor.go)、[ext/process.go](ext/process.go)）：能力声明管的是协议表面，管不了进程——一个只拿到 `tools` 的插件仍然以同一个用户身份跑，读得到 harness 读得到的一切。`sandbox` 包抽出了可插拔 `Backend` 接口，同时支持 macOS Seatbelt (`sandbox-exec`) 与 Linux 原生无特权 Landlock + seccomp BPF（纯 Go syscall，零第三方依赖）；`sandbox_plugins` / `-sandbox-plugins` 把插件子进程放进同一套沙箱策略，默认插件目录可写、凭据目录不可读、网络拒绝（`sandbox_plugins_network` 单独打开）。`plugin.json` 还支持通过 `sandbox` 字段声明单插件最小权限策略（支持只读 `write_paths: []`、追加 `deny_read_paths` 与受宿主上限约束的 `allow_network`），由宿主取交集并在 `/plugins` 展示实际后端与 profile。`sandbox_plugins_require` 让「平台没有沙箱」变成加载失败而不是警告后照跑。`sandbox.Command` 是这一层的入口：它返回一个把任意 argv 包进当前平台沙箱的 `exec.Cmd`，所以需要自己接管 stdin/stdout 的调用方（JSON-RPC 扩展就是）也能用同一套策略。
 - **工具级重试与运行级预算闸门**（[agent/agent.go](agent/agent.go)、[agent/retry.go](agent/retry.go)、[tools/tools.go](tools/tools.go)）：重试从「只针对模型请求」扩到工具调用。工具用 `Retryable` 声明失败是暂时的、调用幂等，agent 用同一套退避（`base * 2^(attempt-1)`，默认 500ms 起、`tool_max_retries` 默认 1、负数关闭）重跑这次调用，省掉模型自己再发一遍的往返。边界是**只有 `error` 返回才重试**：`Result{IsError:true}` 是工具的答案（命令退出码非零、文件不存在），重跑只会得到同一句话，模型该看到的是它而不是一次重试。进程扩展的 `tool.execute` 传输失败返回 `error`，所以子进程重启后能再试；manifest 的 `"retryable": true` 会搬到注册的工具上。重试前发 `retry` 事件（`e.Data["tool"]` 指明工具），运行被中止时退避立即中断。**预算闸门**给一次运行一个 token 上限：`max_run_tokens` / `-max-run-tokens`，计数是 `input + output + cacheRead + cacheWrite`（缓存命中的 token 也是 provider 处理过的，漏算会让高缓存命中率的运行看起来免费）；检查在每轮之间，所以最多超支一个请求——下一个请求多大只有构造出来才知道。到点后历史保留、`Result.BudgetExceeded` 置位、返回 `ErrBudgetExceeded`，`agent_settled{aborted:false}` 照常发出：按预算停下不是用户中止
 - **可替换的内核层与并行工具调用**（[ext/ext.go](ext/ext.go)、[llm/registry.go](llm/registry.go)、[agent/agent.go](agent/agent.go)）：从「扩展能加东西」走到「扩展能换掉内核的一层」。`api.RegisterProtocol` + `api.RegisterModel` 让一种内核不认识的线上协议像内置的一样路由——注册协议名和 builder，模型声明该协议，`/model` 切过去就由扩展服务；`api.UseContextPolicy` 把内核的预算/自动压缩/artifact 外置变成最内层，扩展注册的策略包在它外面，可以改写输入、改结果或整个接管（不调 `next` 就是不压缩），多策略按注册顺序从外到内，热重载撤销注册所以 `/reload` 不会叠两层；进程扩展补上 `commands` 能力和 `command.execute` 方法，任何语言的插件都能提供斜杠命令，不再只有 Go 扩展可以。工具循环也补了并行：一次助手消息里**连续的只读调用**并行执行（上限 4），有副作用的调用保持串行且顺序不变（写和它后面的读必须看到写的效果），结果按调用顺序而不是完成顺序回填。只读由工具的 `ReadOnly` 声明决定，未知工具按有副作用处理；并行也让工具通知、TUI 流式标志和示例扩展的计数器变成多 goroutine 共享，三处都加了锁，权限层则改成一次只问一个问题。委托出去的子代理沿用父代理的上下文策略——否则一条注入项目规则或替换压缩的策略会在一层之下悄悄失效
-- **委派子代理与独立上下文**（[orchestrator/](orchestrator/)、[cmd/harness/subagents.go](cmd/harness/subagents.go)、[docs/subagents.md](docs/subagents.md)）：父模型用 `agent` 工具启动后台任务，每个任务拥有独立 session、上下文预算、摘要器、artifact 目录和工作区绑定工具；父上下文只收有界摘要，完整转录留在子会话。默认在 Git 仓库内创建 detached worktree，非 Git 目录回退 shared；成功 worktree 保留，需要人工检查或合入，不会自动丢弃用户改动。`max_concurrent` / `max_depth` / 单次超时 / 取消级联 / 原子 JSON 任务记录均已落地；重启将未完成任务标记为 `interrupted` 而不假装续跑。权限层按子代理 workspace 解析路径，后台无法弹父终端，未预批准的 ask 调用 fail-closed。REPL `/agents` 和 RPC `get_agents` / `get_agent` / `cancel_agent` 提供检查与控制
+- **委派子代理与独立上下文**（[orchestrator/](orchestrator/)、[runtime/subagents.go](runtime/subagents.go)、[docs/subagents.md](docs/subagents.md)）：父模型用 `agent` 工具启动后台任务，每个任务拥有独立 session、上下文预算、摘要器、artifact 目录和工作区绑定工具；父上下文只收有界摘要，完整转录留在子会话。默认在 Git 仓库内创建 detached worktree，非 Git 目录回退 shared；成功 worktree 保留，需要人工检查或合入，不会自动丢弃用户改动。`max_concurrent` / `max_depth` / 单次超时 / 取消级联 / 原子 JSON 任务记录均已落地；重启将未完成任务标记为 `interrupted` 而不假装续跑。权限层按子代理 workspace 解析路径，后台无法弹父终端，未预批准的 ask 调用 fail-closed。REPL `/agents` 和 RPC `get_agents` / `get_agent` / `cancel_agent` 提供检查与控制
 - **内置 Git、逐步工作区回退与整回合撤销**（[gitkit/](gitkit/)、[docs/git-checkpoints.md](docs/git-checkpoints.md)）：Git 从“让模型跑 shell”变成内核工具。`git` 用参数数组直接执行，不经过 shell，支持 stdin、仓库内 workdir 和非交互环境；`checkpoint` 保存非忽略工作树、精确 index（含 merge 冲突 stage）、HEAD/分支/detached、普通 refs、stash 栈与 reflog。默认在每个修改型工具和用户 `!` / RPC `bash` 前自动快照，快照失败则拒绝执行；只读工具和只读 Git 子命令跳过。检查点记录所属 session、回合 ID 和会话锚点：`/rewind` 只恢复工作区，`/undo` 选择当前回合最早的快照，把工作区和会话 leaf 一起退回第一次修改之前，旧 assistant tool call 不会悬空；同一锚点下的不同分支靠回合 ID 区分，只读回合则只移动会话并明确警告。`restoreContext:true` 在 RPC 中提供同样语义，运行中的 prompt 结束前拒绝恢复与 `new_session`。恢复前先建独立 safety 检查点，所以 `/undo` 本身也能撤回，`/undo <safety-id>` 就是 redo；空选择器不会被 safety 快照带着向前跳。跨分支恢复会做 worktree 占用检查；恢复失败会尝试回滚到 safety，会话移动失败也会回滚工作区。边界明确：忽略文件、`.git/config`、hooks、`FETCH_HEAD`、非 stash reflog、submodule 工作树、未验证的 LFS 行为、进程内存、运行中的请求和工作区外副作用不在恢复范围；快照可能包含未跟踪文件里的密钥，镜像推送 `refs/harness/*` 会带走它们
 - **插件 registry、依赖解析与托管安装**（[plugins/](plugins/)、[cmd/harness/plugins_cli.go](cmd/harness/plugins_cli.go)）：插件从“手工拷贝目录”升级为可审计分发单元。registry 文档声明版本、artifact SHA-256 和依赖约束；解析器选最高兼容版本并支持回溯，安装器先把完整依赖图下载/校验/解包到 stage，再原子替换 `~/.harness/plugins/<name>`，最后写 `plugins.lock.json`。lock 记录版本、artifact digest、完整目录树 digest、来源、publisher、签名 key ID 和依赖；`-plugin-verify` 重算目录树、检查依赖版本并找出未入锁的托管插件，`-plugin-remove` 拒绝破坏仍被依赖的包。tar 解包拒绝绝对路径、目录穿越、链接、设备、重复路径和资源超限；远程 registry 仅 HTTPS（明文 HTTP 只给 loopback 开发），本地 registry 可离线使用
 - **Ed25519 registry 签名与发布者信任根**（[plugins/signing.go](plugins/signing.go)、[plugins/keys.go](plugins/keys.go)、[cmd/plugin-registry-sign/](cmd/plugin-registry-sign/)）：registry 用 `ed25519` + 公钥 SHA-256 `key_id` 声明 publisher，签名覆盖带协议域的规范化元数据、artifact URL 和 artifact 摘要，因此无法只替换下载地址或版本说明绕过认证。信任根默认是 `~/.harness/plugin_publishers.json`（可用 `HARNESS_PLUGIN_TRUST_FILE` 覆盖），只保存原始 Ed25519 公钥；`-plugin-trust` / `-plugin-untrust` / `-plugin-trust-list` 管理它。远程 registry 默认拒绝未签名文档，本地未签名 registry 仍可用于离线开发，`-plugin-allow-unsigned` 是显式且带警告的远程降级。lockfile schema 2 保存 publisher / key ID，兼容旧 schema 1；lockfile 本身不是签名账本，吊销、过期、anti-rollback/freshness 和自动更新仍未实现。签名解决发布者认证，不替代运行时沙箱或权限模型
@@ -1826,7 +1864,7 @@ SHA-256 与树摘要、升级/卸载事务、lockfile v1→v2 兼容和来源校
 - **遥测契约**（[telemetry/](telemetry/)、[telemetryext/](telemetryext/)）：对齐 `pi-telemetry` 的厂商中立契约——`Context.StartSpan` 围绕回调开 span（回调同步、恰好一次、错误原样返回，契约里没有公开的 `end()`，Go 用 `telemetry.Deferred` 在自己的 goroutine 上表达 pi 的 promise 语义）、`Metrics`/`Propagation` 作为适配器的可选能力挂在每个 context 上、`Store` 读回 trace 与 metric 行；`NoopContext` 是没有遥测时的惰性实现，`MemoryContext` 是内存参考适配器；schema 是纯数据（span / event / metric / 属性类型 / 基数 / 敏感标记），harness 自带 `pi.harness.*` 词汇表（session / request / tool / compaction + 四个 metric）；采集器是又一个扩展，挂在事件总线上，靠事件开/关 span；JSONL 导出器按 schema 脱敏；隐私策略由测试守住——prompt、工具参数、工具输出、文件路径一律不进属性，只有名字、计数、耗时、token 数成为属性；`config.json` 的 `telemetry` / `telemetry_path` 开关与 `/telemetry` 命令
 
 - **权限与沙箱**（[perm/](perm/)、[sandbox/](sandbox/)）：权限守卫作为扩展挂在 `tool_call` 钩子上（内核仍无内置权限，遵循 pi 的设计）；规则按「内置 deny 底线 → 首个命中即决定」判定，来源顺序为 config.json → 用户级 → 项目级 → 内置默认；allow/ask/deny 三态，ask 在无交互会话时默认拒绝（fail-safe）；`permissions.json` 用户级/项目级配置、`/permissions` 查看与 `/permissions allow <path>`；沙箱用 macOS Seatbelt 限制 shell（写白名单 + 读黑名单 + 网络开关），不可用时明确标注未受控
-- **项目信任**（[cmd/harness/trust.go](cmd/harness/trust.go)）：项目自己的扩展、MCP server、权限规则、prompt 模板和 skill 在信任判定之前一个都不加载——克隆一个陌生仓库不该等于运行它的代码。判定顺序对齐 pi 的 `project_trust`：信任范围内的扩展先决定（`e.Trusted` + `e.Remember`）→ `~/.harness/trust.json` 里保存的决定 → config 的 `trust_project: true`（总是信任）→ 问用户；非交互会话没有人可问，**不加载**并在 stderr 说明，和权限层"无人可问就拒绝"同一条规则。`/trust` 查看、`/trust yes|no` 保存、`/trust reset` 忘掉；决定按绝对工作目录记录，和 pi 一样在下次启动生效。项目上下文文件（`AGENTS.md` / `SYSTEM.md`）不算项目资源：它们是给模型的指示，不会自己运行
+- **项目信任**（[runtime/trust.go](runtime/trust.go)）：项目自己的扩展、MCP server、权限规则、prompt 模板和 skill 在信任判定之前一个都不加载——克隆一个陌生仓库不该等于运行它的代码。判定顺序对齐 pi 的 `project_trust`：信任范围内的扩展先决定（`e.Trusted` + `e.Remember`）→ `~/.harness/trust.json` 里保存的决定 → config 的 `trust_project: true`（总是信任）→ 问用户；非交互会话没有人可问，**不加载**并在 stderr 说明，和权限层"无人可问就拒绝"同一条规则。`/trust` 查看、`/trust yes|no` 保存、`/trust reset` 忘掉；决定按绝对工作目录记录，和 pi 一样在下次启动生效。项目上下文文件（`AGENTS.md` / `SYSTEM.md`）不算项目资源：它们是给模型的指示，不会自己运行
 - **MCP 工具接入**（[mcp/](mcp/)）：Model Context Protocol 客户端——stdio 子进程与 streamable HTTP 两种传输、`initialize` 握手与能力协商、`tools/list` 分页发现、`tools/call` 调用、工具以 `mcp__<server>__<tool>` 命名桥接进 `tools.Registry`；`mcp.json` 配置读取与用户级/项目级合并、`-mcp-list` 与 `/mcp` 命令；一个 server 失败不影响其他
 - **会话树与分叉**（[session/tree.go](session/tree.go)、[session/fork.go](session/fork.go)）：会话文件升级为树格式（entry 带 `id`/`parentId`），`/tree` 列出并切换分支（模型上下文随分支切换），`/fork` 从指定用户消息分叉出独立会话文件、`/clone` 复制当前分支；当前位置（`leaf_pointer`）持久化，重载会话能回到正在走的分支；压缩写成 `compaction` entry（摘要替代被压缩的消息，原文保留在文件里）；旧 v1 线性格式加载时自动迁移
 - **扩展动态加载与热重载**（[ext/protocol.go](ext/protocol.go)、[ext/process.go](ext/process.go)、[ext/scope.go](ext/scope.go)）：进程扩展协议（stdio 上的 JSON-RPC，扩展可用任何语言写）、manifest 握手、工具桥接、事件转发、扩展发现（`~/.harness/extensions`、项目目录、`config.json` 的 `extension_dirs`）；`/reload` 按 pi 语义重载（`session_shutdown` → 撤销注册 → 重新 `Setup` → `session_start`），注册项由 harness 自动记录并撤销，扩展只需实现 `ext.Teardown` 释放子进程等资源

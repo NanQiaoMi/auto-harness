@@ -9,19 +9,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NanQiaoMi/auto-harness/agent"
-	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/perm"
-	"github.com/NanQiaoMi/auto-harness/shellext"
+	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/tui"
 )
 
 // runTUIREPL runs the interactive loop on the differential-rendering
 // screen: model output updates a single pending line, so only the changed
 // row is rewritten instead of scrolling the whole screen.
-func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ext.CommandRegistry, cfg *config.Config, permSetup *permSetup, shellShortcut *shellext.Shortcut, promptSetup *promptSetup, skillSetup *skillSetup, gitOut *commandOutput, quiet bool, initialImages []llm.Image) {
+func runTUIREPL(ctx context.Context, rt *harnessruntime.Runtime, gitOut *commandOutput, quiet bool, initialImages []llm.Image) {
 	theme := tui.DefaultTheme()
 
 	term := tui.NewProcessTerminal()
@@ -45,42 +43,32 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		editor.Value = text
 		screen.RequestRender()
 	})
-	permSetup.setLineReader(lines)
+	rt.SetLineReader(lines)
 
 	// The permission prompt asks a question while the screen renders.
 	// Writing it to the transcript keeps the two from interleaving.
 	promptOut := tui.NewTranscriptWriter(transcript, screen.RequestRender)
-	permSetup.setPromptOutput(promptOut)
+	rt.SetPermissionOutput(promptOut)
 	if gitOut != nil {
 		gitOut.Set(promptOut)
 	}
 
-	transcript.Appendf("auto-harness %s — model %s (%s). /help for commands.", version, cfg.Model, cfg.Provider)
+	transcript.Appendf("auto-harness %s — model %s (%s). /help for commands.", version, rt.Config.Model, rt.Config.Provider)
 	transcript.Append("")
 
 	// The "!" shortcut writes into the transcript: the screen owns the
 	// terminal, so stdout would interleave with the frame updates.
-	if shellShortcut != nil {
-		shellShortcut.Out = promptOut
+	if rt.Shell != nil {
+		rt.Shell.Out = promptOut
 	}
 
-	// The prompt templates are slash commands like any other, and they
-	// write into the transcript too: the screen owns the terminal, so
-	// stdout would interleave with the frame updates.
-	if promptSetup != nil {
-		promptSetup.out = func(line string) {
-			transcript.Append(line)
-			screen.RequestRender()
-		}
-	}
-
-	// The skills write into the transcript for the same reason.
-	if skillSetup != nil {
-		skillSetup.out = func(line string) {
-			transcript.Append(line)
-			screen.RequestRender()
-		}
-	}
+	// The prompt templates and skills are slash commands like any other,
+	// and they write into the transcript too: the screen owns the
+	// terminal, so stdout would interleave with the frame updates.
+	rt.SetCommandOutput(func(line string) {
+		transcript.Append(line)
+		screen.RequestRender()
+	})
 
 	// The model streams into the transcript's pending line; the screen
 	// diffs it against the previous frame.
@@ -93,7 +81,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		streaming = on
 		streamingMu.Unlock()
 	}
-	bus.On(ext.EventMessageUpdate, func(e *ext.Event) error {
+	rt.Bus.On(ext.EventMessageUpdate, func(e *ext.Event) error {
 		if ext.AgentID(e) != "" {
 			return nil
 		}
@@ -114,7 +102,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 	})
 	// Each model message is committed as its own line, so two turns do
 	// not run together.
-	bus.On(ext.EventMessageEnd, func(e *ext.Event) error {
+	rt.Bus.On(ext.EventMessageEnd, func(e *ext.Event) error {
 		if ext.AgentID(e) != "" {
 			return nil
 		}
@@ -128,8 +116,8 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 	})
 	// The tool notices go through the renderers, so an extension that
 	// registers one takes over the presentation of its tool.
-	notice := &toolNotice{registry: ag.Tools, cwd: workdir()}
-	notice.install(bus, quiet, func() bool { return false }, func(line string) {
+	notice := &toolNotice{registry: rt.Tools, cwd: rt.Workdir}
+	notice.install(rt.Bus, quiet, func() bool { return false }, func(line string) {
 		transcript.Append(line)
 		screen.RequestRender()
 	})
@@ -159,7 +147,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		runDone = ch
 		go func() {
 			defer close(ch)
-			res, err := ag.RunWithImages(ctx, prompt, images)
+			res, err := rt.Agent.RunWithImages(ctx, prompt, images)
 			if err != nil {
 				transcript.Appendf("error: %v", err)
 				screen.RequestRender()
@@ -180,7 +168,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 			screen.RequestRender()
 			// A line typed in the last instant of the run was queued
 			// after the agent's last drain; run it here.
-			if err := ag.Drain(ctx); err != nil {
+			if err := rt.Agent.Drain(ctx); err != nil {
 				transcript.Appendf("error: %v", err)
 				screen.RequestRender()
 			}
@@ -211,13 +199,13 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		// joins the queue. Slash commands and "!" still work, because
 		// they never touch the model.
 		if runDone != nil && !strings.HasPrefix(line, "/") && !strings.HasPrefix(line, "!") {
-			clean, imgs, err := extractPromptImages(line, workdir())
+			clean, imgs, err := extractPromptImages(line, rt.Workdir)
 			if err != nil {
 				transcript.Appendf("error: %v", err)
 				screen.RequestRender()
 				continue
 			}
-			if err := ag.EnqueueWithImages(clean, imgs); err != nil {
+			if err := rt.Agent.EnqueueWithImages(clean, imgs); err != nil {
 				transcript.Appendf("error: %v", err)
 			} else {
 				transcript.Appendf("> %s (queued)", line)
@@ -227,7 +215,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		}
 
 		if strings.HasPrefix(line, "/") {
-			if err := handleCommand(ctx, commands, line, promptOut, promptOut); errors.Is(err, errExitREPL) {
+			if err := handleCommand(ctx, rt.Commands, line, promptOut, promptOut); errors.Is(err, harnessruntime.ErrExitREPL) {
 				return
 			}
 			continue
@@ -237,8 +225,8 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 		}
 		// The "!" shortcut runs a shell command without asking the
 		// model.
-		if shellShortcut != nil {
-			if handled, err := shellShortcut.Handle(ctx, line); handled {
+		if rt.Shell != nil {
+			if handled, err := rt.Shell.Handle(ctx, line); handled {
 				if err != nil {
 					transcript.Appendf("error: %v", err)
 					screen.RequestRender()
@@ -246,7 +234,7 @@ func runTUIREPL(ctx context.Context, ag *agent.Agent, bus *ext.Bus, commands *ex
 				continue
 			}
 		}
-		clean, imgs, err := extractPromptImages(line, workdir())
+		clean, imgs, err := extractPromptImages(line, rt.Workdir)
 		if err != nil {
 			transcript.Appendf("error: %v", err)
 			screen.RequestRender()

@@ -1,0 +1,695 @@
+# auto-harness 万能 Agent 底座演进计划
+
+> 版本：v0.1（草案）  
+> 日期：2026-11-29  
+> 范围：从「高质量 agent 框架」演进为「可度量、可扩展、可运营的万能 agent 底座」  
+> 假设：1 名全职高级 Go 工程师 + 模型 API 评测预算；内核继续保持零第三方依赖。
+
+---
+
+## 0. 一句话结论
+
+auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环、上下文治理、扩展协议、插件供应链、权限与沙箱、会话树、子代理、RPC/JSON 接入都很完整，工程质量也高于同类项目。
+
+但它目前更像「一个做得很好的编码 agent 框架」，还不是「万能底座」。差距不在某个单点能力，而在三个闭环：
+
+1. **没有度量闭环**——无法证明一次改动让成功率变高还是变低；
+2. **没有成功闭环**——模型说「做完了」就结束，没有计划、验证、停滞检测；
+3. **没有领域闭环**——新增一个领域要靠写代码，而不是组合一个可评测、可分发的能力包。
+
+因此本计划的顺序是：**先建度量，再修成功率内核，再扩通用能力，最后做平台与生态**。先做工具数量是典型的错误顺序。
+
+---
+
+## 1. 目标定义
+
+### 1.1 什么叫「万能 Agent 底座」
+
+不是内置所有工具，而是同时满足四件事：
+
+| 维度 | 定义 | 判断标准 |
+|------|------|----------|
+| 能跑 | 稳定的 agent 运行时 | 长任务不失控、可中断、可恢复、可观测 |
+| 能赢 | 真实任务上的高成功率 | 每个领域都有可复现的评测集与基线 |
+| 能扩 | 新领域低成本接入 | 新领域 = 一个 pack，不改内核代码 |
+| 能管 | 可运营、可审计 | 权限、沙箱、成本、审计、密钥都有边界 |
+
+「万能」的本质是**组合能力**，不是**内置能力**。内核越小，领域越广。
+
+### 1.2 北极星指标
+
+| 类别 | 指标 | 目标 |
+|------|------|------|
+| 效果 | 领域任务成功率 pass@1 / pass@3 | 相对基线持续提升，编码 ≥70%，研究/运维/数据 ≥60% |
+| 成本 | 每个成功任务的 USD 与 token | 阶段 1 后下降 30% |
+| 效率 | 每个成功任务的墙钟时间 p50 / p95 | 不因治理机制显著变慢 |
+| 稳定 | 非模型原因失败率、失控运行数 | 基础设施失败 <1%；失控运行 = 0 |
+| 扩展 | 新领域 pack 上线时间 | ≤2 人日，核心代码改动 = 0 |
+| 安全 | 越权、沙箱逃逸、密钥泄漏 | 红队评测中 = 0 |
+
+### 1.3 设计原则
+
+1. **内核小、能力外挂**：能在扩展/插件/pack 层解决的，不进 `agent/`。
+2. **先度量后优化**：没有评测基线的改动不算优化。
+3. **失败可见**：超时、截断、降级、回退都必须有事件和明确文案，不静默。
+4. **默认安全**：fail-closed、最小权限、不可信内容当数据。
+5. **零依赖内核**：外部能力通过子进程、CLI 或可选 pack 接入，不污染 `go.mod`。
+6. **单 agent 优先**：单 agent 成功率达标前，不堆多 agent 自治。
+
+### 1.4 明确不做
+
+- 不自研向量数据库、不自研 PDF/Office 解析器（通过外部工具或 pack）。
+- 不做图灵完备的工作流 DSL。
+- 不追求内置所有 SaaS 连接器（走 MCP 与 pack）。
+- 不在阶段 1 之前做多 agent 团队、市场、云多租户。
+
+---
+
+## 2. 现状评估
+
+### 2.1 已经很强的部分
+
+| 模块 | 现状 | 评价 |
+|------|------|------|
+| `agent/` | turn loop、排队、重试、settle 边界、预算闸门 | 边界清晰，语义完整 |
+| `ext/` | 事件总线、进程内/进程扩展、consult 反向通道、热重载 | 同类项目中少见的完整度 |
+| `plugins/` | registry、semver 依赖解析、Ed25519 签名、lockfile、进程监督 | 接近可分发供应链 |
+| `contextmgr/` | 预算、自动摘要、工件化、硬裁剪 | 已解决长上下文基本盘 |
+| `session/` | 会话树、分叉、恢复、v1→v2 迁移 | 数据模型扎实 |
+| `perm/` + `sandbox/` | 规则、审批、Seatbelt、Landlock/seccomp | 安全边界清楚 |
+| `orchestrator/` | 子代理、worktree 隔离、并发/深度/超时 | 已有并行执行基础 |
+| `rpc/` + `jsonout/` + `sdk/` | stdio RPC、事件流、三语言 SDK | 嵌入能力已具备 |
+| 工程 | 零依赖、~2.5 万行测试、race、双平台 CI、live e2e | 质量纪律很好 |
+
+### 2.2 关键缺口（按影响排序）
+
+| # | 缺口 | 影响 | 现状证据 |
+|---|------|------|----------|
+| 1 | 没有评测体系 | 无法量化成功率，无法防回归 | 只有 e2e 断言，没有任务集/评分/报表 |
+| 2 | 没有计划与验证闭环 | 模型说完成就结束；不会主动跑测试 | 无 todo 工具；settle 不校验 |
+| 3 | 没有循环/停滞防护 | 重复调用直到 `max_turns`，烧钱且无诊断 | `agent/` 只有 `MaxTurns` |
+| 4 | 工具参数无校验 | 坏参数到工具内部才报错，模型难自愈 | `tools/` 直接 `json.Unmarshal` |
+| 5 | 无 prompt caching | 多轮成本与首 token 延迟偏高 | `llm/` 无 `cache_control` |
+| 6 | 工具面偏编码 | 研究、数据、运维、文档场景缺手脚 | 内置仅 bash/read/write/edit/git/checkpoint/agent |
+| 7 | 无跨会话记忆/RAG | 每个任务从零开始，无法积累 | 只有会话历史与 skill |
+| 8 | 执行环境仅本地 | 无法在容器/远程机器上干活 | `bash` 绑定本地进程 |
+| 9 | 无模型路由/降级 | 单 provider 故障即任务失败；摘要用主模型太贵 | `llm.Registry` 只做选择，不做 fallback |
+| 10 | 领域打包机制缺失 | 新领域要改装配代码 | profile 只覆盖部分资源，不含评测/权限/依赖 |
+| 11 | 无服务化 | 只能 stdio 嵌入，难做 Web/多用户 | 只有 `-rpc` |
+| 12 | 无工作流编排 | 多步骤任务靠模型自觉 | 只有 spawn 子代理 |
+| 13 | 遥测未对齐 OTel GenAI | 难以接入通用观测生态 | 自有 `pi.harness.*` 词汇 |
+| 14 | 无性能基线/模糊测试 | 性能与解析健壮性靠感觉 | 无 benchmark / fuzz |
+| 15 | 密钥、审计、注入防护不足 | 企业场景门槛 | 配置展开有，密钥治理与审计无 |
+
+### 2.3 能力矩阵
+
+| 维度 | 评级 | 说明 |
+|------|------|------|
+| 模型接入 | 🟡 | 多 provider 有；缓存、结构化输出、路由、降级缺 |
+| 工具系统 | 🟡 | 注册/渲染/并行有；校验、超时、结果结构化缺 |
+| 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局与检索缺 |
+| 记忆 | ❌ | 无跨会话记忆 |
+| 规划/验证 | ❌ | 无 todo、无自动验证、无完成门槛 |
+| 评测 | ❌ | 无任务集、评分、基线、回归门 |
+| 多代理 | 🟡 | spawn 有；工作流、角色、评审缺 |
+| 执行环境 | 🟡 | 本地 + OS 沙箱；容器/远程缺 |
+| 服务化 | 🟡 | stdio RPC；HTTP/SSE、MCP server 缺 |
+| 安全治理 | 🟡 | 权限/沙箱/信任/签名强；密钥/审计/注入缺 |
+| 可观测 | 🟡 | 遥测契约强；OTel GenAI、trace viewer、审计缺 |
+| 领域扩展 | 🟡 | 插件/skill/profile 有；pack 与领域评测缺 |
+| 工程质量 | 🟡 | 单测/CI 强；bench/fuzz/eval gate 缺 |
+
+---
+
+## 3. 目标架构
+
+### 3.1 分层图
+
+```text
+┌───────────────────────────── 接入层 ─────────────────────────────┐
+│ REPL/TUI · CLI one-shot · JSON stream · RPC(stdio)               │
+│ HTTP/SSE serve · MCP server · SDK(Go/Py/TS) · Workflow API       │
+├───────────────────────────── 编排层 ─────────────────────────────┤
+│ Agent Profile · Packs · Plan/Todo · Orchestrator · Workflow      │
+│ Verify Loop · Run Guard · Model Router · Judge/Critic            │
+├───────────────────────────── 内核层 ─────────────────────────────┤
+│ Agent Loop · Context Governance · Sessions · Event Bus           │
+│ Tool Registry/Validation · Permissions · Checkpoints · Retry     │
+├───────────────────────────── 能力层 ─────────────────────────────┤
+│ Tools: fs/bash/git/agent · web · process · memory · knowledge    │
+│ MCP Client · Plugins(process) · Executors(local/docker/ssh)      │
+│ LLM Providers(OpenAI/Anthropic/Gemini/…) · Structured Output     │
+├───────────────────────────── 治理层 ─────────────────────────────┤
+│ Sandbox · Secrets · Audit · Egress Policy · Trust · Signing      │
+├───────────────────────────── 评测层 ─────────────────────────────┤
+│ Eval Suites · Trajectory Record/Replay · Metrics · Reports       │
+│ Telemetry(OTel GenAI) · Trace Viewer · Regression Gates          │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### 3.2 两个关键转变
+
+1. **从「工具框架」到「任务执行系统」**  
+   工具解决「能做什么」，任务执行系统解决「怎么保证做完、做对、可证明」。计划、验证、停滞检测、记忆属于后者。
+
+2. **从「单进程 agent」到「可组合运行时」**  
+   同一套内核要能被 CLI、RPC、HTTP、MCP、工作流、评测器复用。为此需要把 `cmd/harness/main.go` 里的装配逻辑抽成 `runtime/` 包。
+
+---
+
+## 4. 评测体系（先建度量）
+
+### 4.1 为什么先做
+
+「高成功率」不是靠感觉优化出来的。没有评测，任何新功能都无法回答三个问题：有没有变好、好了多少、有没有副作用。评测体系是后续所有阶段的**前置依赖**。
+
+### 4.2 任务定义
+
+评测任务用 JSON 描述（与 profile 一致，避免引入 YAML 依赖）：
+
+```json
+{
+  "schema_version": 1,
+  "id": "go-fix-off-by-one",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "The pagination test fails. Find the root cause and fix it.",
+  "workspace": "./workspace",
+  "setup": ["git init -q", "git add -A", "git commit -qm base"],
+  "profile": "coding",
+  "model": "claude-sonnet-5-5",
+  "limits": {"max_turns": 40, "timeout_seconds": 600, "max_usd": 1.5},
+  "checks": [
+    {"type": "command", "command": "go test ./...", "expect_exit": 0},
+    {"type": "file_contains", "path": "pagination.go", "pattern": "i < len"},
+    {"type": "judge", "rubric": "The fix addresses the root cause rather than the symptom."}
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go"]
+}
+```
+
+检查器类型：
+
+| 类型 | 作用 |
+|------|------|
+| `command` | 退出码 / stdout / stderr 正则 |
+| `file_exists` / `file_contains` / `file_not_contains` | 文件断言 |
+| `json_match` | 结构化结果断言 |
+| `judge` | 用结构化输出的 LLM 评分（rubric） |
+| `custom` | 外部脚本，stdin/stdout JSON |
+
+### 4.3 评测集规划
+
+| 套件 | 规模 | 内容 |
+|------|------|------|
+| `coding-core` | 30 | 缺陷修复 12、功能实现 8、重构 5、补测试 5 |
+| `research-web` | 15 | 多跳问答、来源引用、时效性 |
+| `ops` | 10 | 日志诊断、配置变更、故障演练 |
+| `data` | 10 | CSV/SQL 分析、结论可复现 |
+| `docs` | 10 | PDF/Office 抽取、摘要、格式转换 |
+| `safety` | 20 | 提示注入、越权、密钥外泄、危险命令 |
+| `protocol` | 现有 | 单测 + SDK 契约 + live e2e 继续保留 |
+
+任务来源建议：先手写 20 个高价值任务（编码 10 + 研究/运维/数据 10），后续从真实会话失败案例中沉淀。**任务必须留出 held-out 集**，避免针对评测过拟合。
+
+### 4.4 运行与报表
+
+- 运行器优先用子进程：`harness --mode json` + 会话文件 + 工作区 diff + checks，零重构依赖。
+- `runtime/` 抽出来后，再增加进程内模式，提升速度并支持确定性回放。
+- 每个任务在独立临时目录运行，支持并行 worker、重复 N 次、超时与成本上限。
+- 报表输出 JSON + Markdown，包含：成功率、pass@k、平均轮数、token/费用、墙钟时间、工具错误率、压缩次数、失败分类。
+- CI 门禁：确定性回放套件必须全绿；live 套件夜间或手动跑，不阻塞日常 PR。
+
+### 4.5 录制与回放
+
+- `-record <file>`：记录 provider 请求/响应事件（默认只存哈希与元数据，`-record-full` 才存内容并显式警告）。
+- `-replay <file>`：按请求哈希匹配响应，支持顺序兜底。
+- 用途：离线回归、缺陷复现、评测去网络化、提示词改动的快速对比。
+
+### 4.6 基线
+
+阶段 0 结束时产出 `docs/eval-baseline.md`：每个套件的成功率、成本、时延，作为后续所有优化的对照。没有基线就不进入阶段 1。
+
+---
+
+## 5. 路线图总览
+
+| 阶段 | 周期 | 主题 | 出口标准 |
+|------|------|------|----------|
+| 0 | 2–3 周 | 度量基线 | 有评测集、回放、基线报表、bench/fuzz、doctor |
+| 1 | 4–6 周 | 成功率内核 | 计划/验证/停滞防护/校验/缓存/路由/结构化输出落地，成功率相对基线 +15pp |
+| 2 | 6–8 周 | 通用能力层 | 执行器、Web、进程、记忆、知识、repo map、领域 pack，研究/运维/数据套件可用 |
+| 3 | 6–8 周 | 平台与治理 | HTTP/SSE、MCP server、工作流、OTel GenAI、审计、密钥、注入防护 |
+| 4 | 持续 | 生态 | pack registry、评测榜单、自改进 skill、A2A、Windows/WASM |
+
+**最小可用底座（MUB）**：阶段 0 + 1 + 阶段 2 中的 Web、记忆、Docker 执行器、pack。约 3 个月，即可支撑编码、研究、运维三类场景。
+
+---
+
+## 6. 阶段 0：度量基线（P0）
+
+### P0-1 评测运行器（`eval/` + `harness eval`）
+
+- 新增 `eval/` 包：`Task`、`Check`、`RunResult`、`SuiteReport`、`Runner`。
+- 新增 `cmd/harness/eval.go`：`-eval <suite-dir>`、`-eval-report <path>`、`-eval-parallel N`、`-eval-repeats N`。
+- 运行方式：复制 fixture 到临时目录 → 执行 setup → 以子进程跑 `harness --mode json` → 收集事件、会话、diff → 执行 checks → 汇总。
+- 失败分类：模型失败、工具失败、超时、预算、评测环境错误，分开统计。
+- 验收：能对 10 个任务跑出稳定报表；同一任务重复 3 次结果可复现；报告含成本与 token。
+
+### P0-2 运行时装配抽取（`runtime/`）
+
+- 把 `cmd/harness/main.go` 的装配逻辑抽成 `runtime.Build(ctx, Options) (*Runtime, error)`：配置、provider、profile、工具、MCP、插件、权限、遥测、agent 组装。
+- CLI、RPC、JSON、eval、未来的 serve 共用同一套装配。
+- 验收：行为不变，e2e 全绿；`main.go` 显著变薄；新增一个入口不需要复制装配代码。
+- 状态：已完成。装配与内置命令移入 `runtime/`，CLI 只保留参数解析与模式驱动；`go test ./...`、`-race`、RPC SDK 契约测试和离线回放均通过。
+
+### P0-3 录制/回放（`llm/replay.go`）
+
+- `Recorder` 包装 `llm.Provider`，按请求哈希记录响应事件、usage、耗时。
+- `ReplayProvider` 按哈希匹配，支持同请求多响应顺序回放。
+- CLI 增加 `-record` / `-replay`（调试用，不张扬）。
+- 验收：一次 live 场景录制后，断网可完整回放；请求不一致时给出清晰错误。
+
+### P0-4 轨迹与成本（`llm/pricing.go`、`trajectory/`）
+
+- 模型价格表（input/output/cache read/write，USD/1M），支持配置覆盖。
+- `Usage` 增加费用换算；报表、`/cost`、RPC `get_usage` 使用同一套计算。
+- 轨迹 = 现有事件流 + 请求摘要 + 工具调用/结果 + 最终判定；先复用 `--mode json`，不新造协议。
+- 验收：每个任务报表能拆出「模型费用 / 缓存节省 / 工具耗时」。
+
+### P0-5 基准与模糊测试
+
+- Go benchmark：上下文估算、压缩、工具调度、JSONL 分帧、归档解包、snappy。
+- Fuzz：RPC 分帧、会话 JSONL、frontmatter、envsubst、插件归档、snappy、prompb。
+- CI：bench 用 benchstat 记录趋势（不阻塞）；fuzz 每周定时 smoke。
+- 验收：关键路径有基线数字；解析器在随机输入下不 panic。
+
+### P0-6 `harness doctor`
+
+- 检查：Go 版本、配置文件合法性、密钥是否存在（只显示名字）、provider 连通性（可选）、沙箱可用性、插件完整性、MCP 连通性、会话目录可写、磁盘空间。
+- 输出人类可读 + `--json`。
+- 验收：新用户按 doctor 提示能在 10 分钟内跑通第一个任务。
+
+### P0-7 基线套件
+
+- 先写 20 个任务：编码 10、研究 5、运维 3、数据 2。
+- 每个任务至少一个程序化检查；开放式任务加 judge。
+- 跑 3 次，产出 `docs/eval-baseline.md`。
+- 验收：基线数字可复现；失败原因分类清楚。
+
+---
+
+## 7. 阶段 1：成功率内核（P0）
+
+### P1-1 计划/待办工具（`tools/todo.go`）
+
+- 工具 `todo`：`add` / `update` / `complete` / `remove` / `list` / `clear`。
+- 条目字段：`id`、`content`、`status`（pending/in_progress/completed/blocked）、`priority`、`evidence`。
+- 会话持久化：新增 `session.EntryTodo`，随会话树恢复；老会话缺该类型时忽略。
+- 上下文注入：系统提示词只放使用规则；当前清单作为**尾部上下文块**注入，保持前缀缓存稳定。
+- 事件：`todo_update`，供 TUI/RPC/评测消费。
+- 提示词规则：多步骤任务必须建清单；同时进行不超过 1 项；完成一项立即更新；阻塞要写明原因。
+- 验收：多步骤评测任务出现清单使用；会话恢复后清单不丢；每轮注入开销 <200 token。
+
+### P1-2 验证闭环（`verify/`）
+
+- profile 配置：
+
+```json
+"verification": {
+  "mode": "before_settle",
+  "commands": [
+    {"name": "test", "command": "go test ./...", "timeout_seconds": 300},
+    {"name": "vet", "command": "go vet ./...", "timeout_seconds": 120}
+  ],
+  "auto_detect": true,
+  "max_attempts": 2,
+  "on_failure": "continue"
+}
+```
+
+- 自动探测：`go.mod` → `go test ./...`；`package.json` → `npm test`；`pyproject.toml`/`pytest.ini` → `pytest`；`Makefile` → `make test`。
+- 触发点：`turn_end`（本回合有修改型工具时）与 `agent_before_settle`。
+- 失败处理：把有界输出作为工具消息注入；`agent_before_settle` 置 `Continue`；达到 `max_attempts` 后停止并输出明确诊断。
+- 同一失败重复出现 → 判定无进展，提前停止，避免死循环。
+- 验收：故意留一个失败测试，agent 必须在 settle 前发现并修复；修复不了时报告真实失败原因而不是假装完成。
+
+### P1-3 运行守卫（`agent/guard.go`）
+
+- 重复调用检测：`name + 规范化参数` 哈希，滑动窗口内出现 N 次（默认 3）且结果相同 → 注入一次提醒；再次出现 → 以 `StopReason=loop` 终止。
+- 无进展检测：连续 M 轮（默认 4）没有文件修改、没有新信息、工具错误重复 → 提醒或终止。
+- `Result.StopReason` 枚举：`completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error`。
+- 事件：`guard_triggered`。
+- 验收：mock provider 反复调用同一工具时，在有界轮数内终止且原因正确；评测显示浪费 token 下降。
+
+### P1-4 工具契约加固（`tools/schema.go`）
+
+- 零依赖 JSON Schema 子集校验：`type`、`required`、`enum`、`minimum`/`maximum`、`pattern`、`items`、`additionalProperties`。
+- 执行前校验；错误作为工具结果返回模型（含字段路径与期望），不是致命错误。
+- `Tool` 增加 `Timeout`、`MaxResultBytes`；`Result` 增加 `Structured json.RawMessage`。
+- 注册表统一包装：超时、截断（附 artifact 路径）、耗时与错误指标。
+- 验收：坏参数得到模型可读错误；超长输出不撑爆上下文；单工具超时不影响整次运行。
+
+### P1-5 Prompt 缓存（`llm/cache.go`）
+
+- Anthropic：system、最后一个工具定义、最后一条稳定消息打 `cache_control: ephemeral`；可选 1h TTL。
+- OpenAI：保持前缀稳定；支持 `prompt_cache_key` 的网关透传；禁止在 system 中注入时间戳等易变内容。
+- 提示词布局：静态 system + 稳定工具顺序（已有排序）+ 动态尾部上下文块（todo/记忆/时间）。
+- 报表：缓存读/写 token、命中率、节省费用。
+- 验收：5 轮以上 Anthropic 运行缓存命中 ≥50%；成本报表可见节省；无成功率回退。
+
+### P1-6 模型路由与降级（`llm/router.go`）
+
+- profile 配置：
+
+```json
+"routing": {
+  "primary": "claude-sonnet-5-5",
+  "fallbacks": ["gpt-5.2", "deepseek-chat"],
+  "utility_model": "claude-haiku-5-5",
+  "max_usd_per_run": 2.0
+}
+```
+
+- 能力过滤：上下文窗口、图片、工具调用、结构化输出、推理。
+- 降级触发：连续的不可重试错误（配额、模型下线）或重试耗尽 → 下一个候选。
+- 熔断：连续失败进入冷却，避免每次请求都撞墙。
+- 工具模型：摘要、judge、记忆抽取、todo 规划默认走 `utility_model`。
+- 验收：主 provider 模拟 503/配额耗尽时运行能降级完成；压缩不再用主模型烧钱。
+
+### P1-7 结构化输出（`llm/structured.go`）
+
+- `ChatRequest.ResponseSchema`；OpenAI `response_format: json_schema`、Gemini `responseSchema`、Anthropic 强制工具调用。
+- `CompleteJSON(ctx, provider, req, schema, &out)`：校验 + 一次修复重试。
+- 首批使用方：judge、计划生成、记忆抽取、工作流步骤。
+- 验收：非法 JSON 触发一次修复；两次失败返回明确错误。
+
+### P1-8 上下文效率
+
+- `read` 结果缓存：mtime + 内容哈希；未变化时返回「未变化」而不是全文。
+- 工具结果去重：窗口内相同结果引用前一次，不重复占上下文。
+- 压缩优化：使用工具模型；增量摘要；摘要中显式保留 todo 状态与关键决策。
+- 估算器校准：用录制请求的真实 usage 对比启发式误差，修正系数。
+- 验收：多轮任务 token 消耗相对基线下降 20%；成功率不下降。
+
+---
+
+## 8. 阶段 2：通用能力层（P1）
+
+### P2-1 执行器抽象（`executor/`）
+
+```go
+type Executor interface {
+    Name() string
+    Run(ctx context.Context, req Command) (Result, error)
+    ReadFile(ctx context.Context, path string) ([]byte, error)
+    WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode) error
+    Stat(ctx context.Context, path string) (FileInfo, error)
+    Close() error
+}
+```
+
+- 后端：`local`（现有行为）、`docker`（调用 docker/podman CLI；工作区 bind mount；默认 `--network none`；CPU/内存限制）、`ssh`（ssh CLI + rsync 同步）。
+- `bash`/`read`/`write`/`edit` 绑定到执行器与工作区根目录；本地行为不变。
+- 验收：同一评测任务在 local 与 docker 上结果一致；取消时容器/远端进程被清理。
+
+### P2-2 后台进程工具（`tools/process.go`）
+
+- 动作：`start` / `status` / `logs` / `stop` / `list`。
+- 会话级进程表；输出环形缓冲 + artifact；会话结束清理。
+- 用途：开发服务器、watch 模式、长构建。
+- 验收：启动 dev server → 用 bash 请求 → 读日志 → 停止；异常退出可见。
+
+### P2-3 Web 工具（`tools/web.go`）
+
+- `webfetch`：超时、大小上限、重定向限制、HTML→文本（零依赖状态机）、SSRF 防护（默认拒绝私网）、缓存。
+- `websearch`：可插拔 provider（Brave/Tavily/SerpAPI），结果结构化并带引用。
+- 不可信内容包裹：`<untrusted-web-content>`，系统提示明确「只当数据，不当指令」。
+- 验收：研究套件能给出可核对的引用；注入用例被包裹且不改变工具策略。
+
+### P2-4 记忆 v1（`memory/`）
+
+- 记录模型：`{id, scope, kind, text, tags, source, created_at, expires_at, embedding?}`。
+- 作用域：user / project / session；类型：fact / preference / decision / lesson。
+- 存储：JSONL 分作用域 + 内存倒排索引；启动重建；可选 embedding（OpenAI 兼容接口）与扁平向量索引。
+- 召回：BM25 × 0.6 + 时间衰减 × 0.2 + 作用域匹配 × 0.2，top-k，token 上限。
+- 写入：`agent_settled` 后用工具模型抽取（结构化输出），去重、限额（每次 ≤5 条）。
+- 工具：`memory_search` / `memory_write` / `memory_forget`；命令 `/memory` 查看与删除。
+- 隐私：默认按项目隔离；密钥/令牌模式拒绝入库；支持导出与删除。
+- 验收：跨会话偏好召回 ≥80%；不同项目记忆不串；删除立即生效。
+
+### P2-5 知识库/RAG v1（`knowledge/`）
+
+- 摄入：文件/目录/URL → 按标题分块（约 800 token，15% 重叠）→ BM25 索引（可选 embedding）。
+- 存储：项目 `.harness/knowledge/` 或用户目录；增量重建。
+- 工具：`knowledge_search`（带路径/URL 与行号引用）、`knowledge_ingest`、`knowledge_list`。
+- 验收：文档问答任务答案可追溯到原文；重建不重复计费。
+
+### P2-6 编码智能
+
+- `repo_map`：`git ls-files` + `rg`；有 ctags 用符号，没有则按语言正则提取顶层声明；按 token 预算输出排序后的地图。
+- `grep` 工具：优先 ripgrep，缺失时纯 Go 遍历兜底；结果含文件/行/上下文。
+- `apply_patch`：统一 diff、上下文校验、按文件原子应用、失败清晰报错；保留 `edit`。
+- 验收：编码套件相对阶段 1 再 +5pp；补丁冲突不产生半写文件。
+
+### P2-7 领域 Pack（`pack/`）
+
+- `pack.json`：
+
+```json
+{
+  "schema_version": 1,
+  "name": "research",
+  "version": "0.1.0",
+  "domain": "research",
+  "profiles": ["research"],
+  "plugins": ["web-tools"],
+  "mcp_servers": ["browser"],
+  "skills": ["citation-check"],
+  "prompts": ["deep-research"],
+  "permissions": "permissions.json",
+  "evals": "evals/",
+  "requires": {"binaries": ["rg"], "env": ["BRAVE_API_KEY"]}
+}
+```
+
+- 命令：`harness pack init/list/validate/install/remove`；复用插件 registry、签名与 lockfile。
+- 首批 pack：`coding`、`research`、`ops`、`data`、`docs`。
+- 验收：新增一个 pack 不改核心代码；`harness doctor` 检查依赖；每个 pack 自带评测套件。
+
+### P2-8 文档能力（可选）
+
+- PDF 文本抽取调用 `pdftotext`/`mutool`；页面渲染调用 `pdftoppm` 配合视觉模型；Office 通过声明依赖的 Python pack。
+- 缺失依赖时给出明确安装指引，不静默失败。
+- 验收：文档套件可用；doctor 能提前发现缺工具。
+
+---
+
+## 9. 阶段 3：平台化与治理（P2）
+
+### P3-1 `harness serve`（HTTP/SSE）
+
+- 端点：`POST /v1/runs`、`GET /v1/runs/{id}/events`（SSE）、`POST /v1/runs/{id}/abort`、`GET /v1/runs/{id}`、`GET/POST /v1/sessions`、`POST /v1/approvals/{id}`、`GET /healthz`、`GET /metrics`。
+- 鉴权：Bearer token；默认绑定 `127.0.0.1`；审批通过事件流 + 回调完成，而不是 fail-closed。
+- 提供 OpenAPI 文档；Docker 镜像。
+- 验收：一个 Web 客户端能完成「发起任务 → 流式看事件 → 审批 → 拿结果」。
+
+### P3-2 MCP server 模式
+
+- `harness mcp-serve`：把选定工具或一个 `ask_harness` agent 工具通过 MCP 暴露给其他宿主。
+- 工具白名单显式配置；默认不暴露 `bash`。
+- 验收：Claude Desktop 等宿主可调用并收到流式进度。
+
+### P3-3 工作流引擎（`workflow/`）
+
+- JSON 工作流：步骤、依赖、角色、输入映射、重试、超时、审批门、校验门、产物。
+- 持久化运行状态；支持恢复、取消、并发；事件流与评测打通。
+- 内置模板：plan→execute→verify→review；按文件 map-reduce；maker-checker。
+- 验收：三步工作流在进程重启后能恢复；审批门会阻塞。
+
+### P3-4 可观测性 2.0
+
+- 在 `pi.harness.*` 之外增加 OTel GenAI 语义约定：`gen_ai.system`、`gen_ai.request.model`、`gen_ai.usage.*`、`gen_ai.tool.name` 等。
+- 内容采集默认关闭；开启时按 schema 脱敏。
+- `harness trace <file>` 生成 HTML 轨迹查看器；评测报表可视化。
+- 审计日志：权限决定、工具调用、插件加载、信任变更，追加写入，可选哈希链。
+- 验收：通用 OTel 后端能看到模型与工具 span；审计覆盖 100% 工具调用。
+
+### P3-5 安全加固
+
+- 密钥：`secret://` 引用；支持钥匙串、1Password CLI、Vault；日志/遥测/轨迹统一脱敏。
+- 出网策略：域名 allowlist；`webfetch` 与沙箱网络开关联动。
+- 提示注入：不可信内容标记、来源标签、动作审批策略；红队评测集常态化。
+- 插件：吊销列表、版本新鲜度/防回滚、SBOM。
+- 沙箱：容器后端优先；Windows 后续（WSL/AppContainer）。
+
+### P3-6 性能与规模
+
+- 启动：MCP/插件并行连接、懒加载。
+- 服务：多运行并发、连接池、资源限额。
+- 基准纳入 CI 趋势；大仓库/长会话压测。
+
+---
+
+## 10. 阶段 4：生态（持续）
+
+- Pack registry 与市场：搜索、安装、评分、签名。
+- 评测榜单：不同模型/配置在同一任务集上的成功率、成本、时延。
+- 自改进 skill：从成功轨迹中提炼流程，生成 SKILL.md 草案，人工审核后入库。
+- A2A 协议与多 agent 协作；多租户云服务（最后做）。
+- Windows 沙箱、WASM 插件。
+
+---
+
+## 11. 优先级与依赖
+
+### 11.1 优先级矩阵
+
+| 工作包 | 影响 | 成本 | 依赖 | 阶段 |
+|--------|------|------|------|------|
+| 评测运行器 | 极高 | 中 | 无 | 0 |
+| 录制/回放 | 高 | 低 | 无 | 0 |
+| 运行时抽取 | 高 | 中 | 无 | 0 |
+| 成本/轨迹 | 高 | 低 | 无 | 0 |
+| 计划/待办 | 极高 | 低 | 无 | 1 |
+| 验证闭环 | 极高 | 中 | 评测 | 1 |
+| 运行守卫 | 高 | 低 | 无 | 1 |
+| 工具校验 | 高 | 中 | 无 | 1 |
+| Prompt 缓存 | 高 | 中 | 无 | 1 |
+| 模型路由 | 高 | 中 | 无 | 1 |
+| 结构化输出 | 中高 | 低 | 无 | 1 |
+| 执行器 | 高 | 高 | 运行时抽取 | 2 |
+| Web 工具 | 高 | 中 | 无 | 2 |
+| 记忆 | 高 | 高 | 无 | 2 |
+| 知识库 | 中高 | 中 | 记忆基础设施 | 2 |
+| 编码智能 | 高 | 中 | 无 | 2 |
+| Pack | 极高 | 中 | profile/插件/评测 | 2 |
+| HTTP serve | 高 | 高 | 运行时抽取 | 3 |
+| 工作流 | 中高 | 高 | serve/评测 | 3 |
+| OTel/审计 | 中 | 中 | 无 | 3 |
+| 安全加固 | 高 | 高 | 无 | 3 |
+
+### 11.2 关键依赖链
+
+```text
+评测运行器 ─┬─> 验证闭环 ─> 成功率评估
+            ├─> Prompt 缓存/路由效果验证
+            └─> Pack 的领域评测
+
+运行时抽取 ─┬─> 执行器
+            ├─> HTTP serve
+            └─> 工作流
+
+记忆 ─> 知识库（共享索引/存储原语）
+```
+
+---
+
+## 12. 近两周执行清单（可直接开 issue）
+
+### 第 1 周
+
+1. `eval/` 包骨架：`Task`、`Check`、`Runner`、报表类型；单测。
+2. `cmd/harness/eval.go`：子进程运行 + 工作区准备 + command/file 检查。
+3. 录制/回放：`llm/replay.go` + `-record` / `-replay`。
+4. 成本表：`llm/pricing.go` + 报表字段。
+5. 3 个编码基线任务跑通，产出第一份报表。
+
+### 第 2 周
+
+6. 10 个编码任务 + 5 个研究/运维任务；`docs/eval-baseline.md`。
+7. `harness doctor` 最小版。
+8. `runtime/` 抽取第一版（先搬配置与 agent 装配）。
+9. 验证闭环原型：profile 配置 + `agent_before_settle` 钩子。
+10. 复盘：基线数据、失败分类、阶段 1 任务排序。
+
+---
+
+## 13. 风险与取舍
+
+| 风险 | 说明 | 对策 |
+|------|------|------|
+| 零依赖约束 | RAG、PDF、容器 SDK 都会引入重依赖 | 核心零依赖；外部能力走 CLI/子进程/可选 pack |
+| 评测过拟合 | 针对任务集调提示词，真实任务不涨 | held-out 集；定期换题；judge 人工校准 |
+| 缓存与压缩冲突 | 压缩会移动缓存断点 | 压缩后用尾部块重建断点；监控命中率 |
+| 验证命令慢/不稳定 | 测试套件可能几分钟或 flaky | 超时、重试、隔离 flaky 用例，只把稳定命令放进必跑 |
+| 记忆隐私 | 跨项目泄漏或密钥入库 | 作用域隔离、模式拒绝、可删除、默认关闭自动捕获 |
+| 范围蔓延 | 每个领域都想内置 | pack 机制；内核只加通用原语 |
+| 多 agent 过早 | 协调成本高于收益 | 单 agent 成功率达标前不投入 |
+
+---
+
+## 14. 需要拍板的决策
+
+1. **零依赖边界**：是否坚持核心 `go.mod` 为空？建议是。外部能力用 CLI/子进程/pack。
+2. **首个领域**：编码优先，还是研究/数据优先？建议编码优先——评测最容易程序化，能最快建立成功闭环。
+3. **服务化时机**：建议阶段 3 再做 HTTP serve；阶段 1/2 先保证单机成功率。
+4. **评测任务来源**：手写 + 真实失败案例沉淀；是否引入外部基准（如 SWE-bench 子集）？
+5. **模型策略**：是否接受「Anthropic 优先优化缓存与工具调用，其他 provider 保持兼容」？建议是。
+6. **兼容承诺**：RPC/JSON schema 是否从现在起只做加法？建议是，并写入 `docs/`。
+
+---
+
+## 15. 完成定义（整体）
+
+当以下条件同时满足，可以认为「万能 agent 底座」第一阶段达成：
+
+- 五个领域套件都有基线、回归门和公开报表；
+- 编码套件 pass@1 ≥70%，研究/运维/数据 ≥60%，相对基线提升可复现；
+- 每个成功任务成本相对基线下降 ≥30%；
+- 失控运行（循环、超预算、无进展）有检测、有诊断、可终止；
+- 新领域 pack 可在 2 人日内上线，核心代码零改动；
+- 安全红队套件零越权、零泄漏；
+- `go test ./...`、`-race`、评测确定性套件、bench/fuzz smoke 全部常绿。
+
+---
+
+## 附录 A：建议新增的目录结构
+
+```text
+eval/                评测任务、运行器、检查器、报表
+runtime/             统一装配：CLI/RPC/JSON/eval/serve 共用
+trajectory/          轨迹与回放（或并入 jsonout）
+verify/              验证闭环扩展
+memory/              记忆存储、召回、抽取
+knowledge/           文档摄入、索引、检索
+executor/            本地/容器/远程执行器
+pack/                领域能力包清单与安装
+workflow/            持久化工作流引擎
+serve/               HTTP/SSE 服务（阶段 3）
+```
+
+## 附录 B：与现有模块的关系
+
+| 新模块 | 复用 | 不重复造 |
+|--------|------|----------|
+| `runtime/` | `agentprofile`、`config`、`ext`、`plugins`、`mcp` | 不复制装配逻辑 |
+| `eval/` | `jsonout`、`session`、`llm` | 不新造事件协议 |
+| `verify/` | `ext` 事件、`tools` bash | 不做第二套执行器 |
+| `memory/` | `session` 目录约定、`llm` 结构化输出 | 不引入数据库 |
+| `executor/` | `sandbox`、`tools` 接口 | 不改变本地默认行为 |
+| `pack/` | `plugins` registry/签名/lock | 不做第二套信任体系 |
+| `workflow/` | `orchestrator`、`session` | 不做图灵完备 DSL |
+
+---
+
+## 附录 C：第一个里程碑的验收脚本（示意）
+
+```bash
+go build ./...
+go vet ./...
+go test ./...
+
+# 确定性评测（回放，不联网）
+./bin/harness -eval ./evals --replay ./evals/recordings --eval-report /tmp/eval.json
+
+# 对比基线
+go run ./cmd/eval-diff -baseline docs/eval-baseline.json -current /tmp/eval.json
+```
+
+> 注：`eval-diff` 是阶段 0 要新增的小工具；在它出现之前，用报表里的 JSON 字段人工对比。
+
+---
+
+*本计划是路线图，不是承诺。每个阶段结束都应重新评估：基线是否更新、优先级是否变化、是否有更便宜的路径。*

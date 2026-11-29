@@ -9,6 +9,15 @@ import (
 // It is the inverse of Encode. The harness needs it to verify what it
 // sends: the bytes that leave the process are the bytes the collector
 // decodes.
+// maxDecodeExpansion bounds the decoded size relative to the encoded
+// block.
+//
+// The most a copy tag can produce is 64 bytes from 3 input bytes, so a
+// valid block expands by less than 22x. The declared length comes from
+// the input, and using it to size an allocation before checking it
+// would let a five-byte block ask for a four-gigabyte buffer.
+const maxDecodeExpansion = 22
+
 func Decode(src []byte) ([]byte, error) {
 	length, headerLen := binary.Uvarint(src)
 	if headerLen <= 0 {
@@ -17,9 +26,13 @@ func Decode(src []byte) ([]byte, error) {
 	if length > 0xffffffff {
 		return nil, ErrCorrupt
 	}
-	dst := make([]byte, 0, length)
+	body := src[headerLen:]
+	if length > uint64(len(body))*maxDecodeExpansion+64 {
+		return nil, ErrCorrupt
+	}
+	dst := make([]byte, 0, int(length))
 
-	src = src[headerLen:]
+	src = body
 	for len(src) > 0 {
 		tag := src[0]
 		switch tag & 0x03 {
@@ -90,6 +103,11 @@ func Decode(src []byte) ([]byte, error) {
 				return nil, err
 			}
 		}
+	}
+	// The block's declared length is part of the format: a stream that
+	// disagrees with it is corrupt, not merely shorter or longer.
+	if uint64(len(dst)) != length {
+		return nil, ErrCorrupt
 	}
 	return dst, nil
 }

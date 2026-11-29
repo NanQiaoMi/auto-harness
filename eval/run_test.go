@@ -1,0 +1,196 @@
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const fakeHarness = `#!/bin/sh
+cat <<'JSON'
+{"schema_version":"1.0","type":"session","id":"fake","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"turn_end"}
+{"type":"agent_end","usage":{"inputTokens":1000,"outputTokens":500,"cacheReadTokens":200}}
+{"type":"agent_settled"}
+JSON
+exit 0
+`
+
+func writeFakeHarness(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fake-harness")
+	if err := os.WriteFile(path, []byte(fakeHarness), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func writeSuite(t *testing.T, task map[string]any, fixture map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	taskDir := filepath.Join(root, "task")
+	workspace := filepath.Join(taskDir, "workspace")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range fixture {
+		path := filepath.Join(workspace, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := json.MarshalIndent(task, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(taskDir, "task.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func TestRunSuitePassesAndWritesReports(t *testing.T) {
+	root := writeSuite(t, map[string]any{
+		"schema_version": 1,
+		"id":             "smoke",
+		"suite":          "unit",
+		"prompt":         "check the file",
+		"model":          "claude-haiku-5-5",
+		"repeats":        2,
+		"checks": []any{
+			map[string]any{"type": "file_exists", "path": "hello.txt"},
+			map[string]any{"type": "command", "command": "test -f hello.txt"},
+		},
+	}, map[string]string{"hello.txt": "hi"})
+
+	reportPath := filepath.Join(t.TempDir(), "report.json")
+	markdownPath := filepath.Join(t.TempDir(), "report.md")
+	report, err := RunSuite(context.Background(), Options{
+		Dir:            root,
+		ReportPath:     reportPath,
+		MarkdownPath:   markdownPath,
+		HarnessPath:    writeFakeHarness(t),
+		HarnessVersion: "test",
+		Out:            io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.Runs != 2 || report.Summary.Passed != 2 || report.Summary.Failed != 0 {
+		t.Fatalf("summary = %+v", report.Summary)
+	}
+	if report.Summary.PassRate != 1 {
+		t.Fatalf("pass rate = %v, want 1", report.Summary.PassRate)
+	}
+	if report.Summary.CostKnownRuns != 2 || report.Summary.TotalCostUSD <= 0 {
+		t.Fatalf("cost summary = %+v", report.Summary)
+	}
+	if len(report.Runs) != 2 || !report.Runs[0].Settled || report.Runs[0].Turns != 1 {
+		t.Fatalf("runs = %+v", report.Runs)
+	}
+	if report.Runs[0].Usage.CacheReadTokens != 200 {
+		t.Fatalf("cache read tokens = %d, want 200", report.Runs[0].Usage.CacheReadTokens)
+	}
+
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded Report
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Summary.Passed != 2 {
+		t.Fatalf("decoded report = %+v", decoded.Summary)
+	}
+	markdown, err := os.ReadFile(markdownPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(markdown), "smoke") || !strings.Contains(string(markdown), "pass rate") {
+		t.Fatalf("markdown report missing expected content:\n%s", markdown)
+	}
+}
+
+func TestRunSuiteReportsFailedCheck(t *testing.T) {
+	root := writeSuite(t, map[string]any{
+		"schema_version": 1,
+		"id":             "failing",
+		"prompt":         "this will fail",
+		"checks": []any{
+			map[string]any{"type": "file_exists", "path": "missing.txt"},
+		},
+	}, map[string]string{"hello.txt": "hi"})
+
+	report, err := RunSuite(context.Background(), Options{
+		Dir:         root,
+		ReportPath:  filepath.Join(t.TempDir(), "report.json"),
+		HarnessPath: writeFakeHarness(t),
+		Out:         io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.Failed != 1 || report.Summary.Passed != 0 {
+		t.Fatalf("summary = %+v", report.Summary)
+	}
+	if report.Runs[0].Success {
+		t.Fatal("run marked successful despite a failing check")
+	}
+	if len(report.Runs[0].Checks) != 1 || report.Runs[0].Checks[0].Passed {
+		t.Fatalf("checks = %+v", report.Runs[0].Checks)
+	}
+}
+
+func TestRunSuiteFilter(t *testing.T) {
+	root := writeSuite(t, map[string]any{
+		"schema_version": 1,
+		"id":             "smoke",
+		"suite":          "unit",
+		"prompt":         "check",
+		"checks": []any{
+			map[string]any{"type": "file_exists", "path": "hello.txt"},
+		},
+	}, map[string]string{"hello.txt": "hi"})
+	if _, err := RunSuite(context.Background(), Options{
+		Dir:         root,
+		Filter:      "no-such-task",
+		HarnessPath: writeFakeHarness(t),
+		Out:         io.Discard,
+	}); err == nil {
+		t.Fatal("want an error when the filter matches nothing")
+	}
+}
+
+func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
+	stats := parseStream([]byte(strings.Join([]string{
+		`{"type":"session"}`,
+		`{"type":"turn_end"}`,
+		`{"type":"tool_execution_start","toolCall":{"id":"1","name":"bash"}}`,
+		`{"type":"tool_execution_end","toolCall":{"id":"1","name":"bash"},"result":{"content":"bad","isError":true}}`,
+		`{"type":"retry"}`,
+		`{"type":"agent_end","usage":{"inputTokens":10,"outputTokens":4,"cacheReadTokens":3,"cacheWriteTokens":2}}`,
+		`{"type":"message_end","message":{"role":"assistant","content":"done"}}`,
+		`{"type":"agent_settled"}`,
+		`not json`,
+	}, "\n")))
+	if !stats.Header || !stats.Settled || stats.Turns != 1 || stats.ToolCalls != 1 || stats.ToolErrors != 1 || stats.Retries != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if stats.Usage.InputTokens != 10 || stats.Usage.CacheReadTokens != 3 || stats.Usage.CacheWriteTokens != 2 {
+		t.Fatalf("usage = %+v", stats.Usage)
+	}
+	if stats.FinalText != "done" {
+		t.Fatalf("final text = %q", stats.FinalText)
+	}
+	if stats.Malformed != 1 {
+		t.Fatalf("malformed = %d, want 1", stats.Malformed)
+	}
+}

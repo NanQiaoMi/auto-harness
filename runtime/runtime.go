@@ -1,0 +1,789 @@
+// Package runtime assembles a harness.
+//
+// Everything that is not a choice of interface lives here: the config,
+// the provider registry, the session, the tools, extensions, project
+// trust, permissions, MCP servers, context management, the agent and its
+// delegated-agent manager. The CLI, the RPC and JSON modes and a future
+// serve mode build the same Runtime and then choose how to drive it, so
+// a new entry point does not copy the assembly.
+package runtime
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/NanQiaoMi/auto-harness/agent"
+	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/contextmgr"
+	"github.com/NanQiaoMi/auto-harness/ext"
+	"github.com/NanQiaoMi/auto-harness/gitkit"
+	"github.com/NanQiaoMi/auto-harness/llm"
+	"github.com/NanQiaoMi/auto-harness/orchestrator"
+	"github.com/NanQiaoMi/auto-harness/perm"
+	"github.com/NanQiaoMi/auto-harness/session"
+	"github.com/NanQiaoMi/auto-harness/shellext"
+	"github.com/NanQiaoMi/auto-harness/tools"
+)
+
+// Options describes one harness assembly.
+//
+// The zero value is not useful: Config, Workdir and Interactive describe
+// the environment. The remaining fields are the CLI's overrides; a
+// library entry point can leave them zero.
+type Options struct {
+	// Config is the loaded configuration. When nil, Build loads it.
+	Config *config.Config
+	// Workdir is the project root. When empty, Build uses the current
+	// directory.
+	Workdir string
+	// Interactive says whether a user is present to answer permission
+	// and trust prompts. A one-shot run sets it to false so such calls
+	// fail closed.
+	Interactive bool
+	// Lines is the reader shared by the REPL, the permission prompt and
+	// the trust prompt. It is used only when Interactive is true.
+	Lines perm.LineReader
+	// Quiet suppresses tool/hook notices.
+	Quiet bool
+
+	// SessionID resumes a saved session. Empty starts a new one.
+	SessionID string
+
+	// Model, Provider, BaseURL and SystemPrompt override the config.
+	Model        string
+	Provider     string
+	BaseURL      string
+	SystemPrompt string
+	// MaxTurns, MaxTokens and MaxRunTokens override the config when
+	// positive.
+	MaxTurns     int
+	MaxTokens    int
+	MaxRunTokens int
+	// Profile selects an agent profile (a name or a JSON path).
+	Profile string
+
+	// NoMCP disables MCP servers.
+	NoMCP bool
+	// NoSubagents disables delegated background agents.
+	NoSubagents bool
+	// NoGitCheckpoints disables automatic workspace checkpoints.
+	NoGitCheckpoints bool
+	// CheckpointLimit is the number of workspace checkpoints retained.
+	CheckpointLimit int
+	// SandboxPlugins confines plugin child processes with the OS
+	// sandbox.
+	SandboxPlugins bool
+
+	// RecordPath records provider exchanges to a JSONL file.
+	RecordPath string
+	// ReplayPath replays provider exchanges from a JSONL file.
+	ReplayPath string
+
+	// ListMCP makes Build stop after connecting MCP servers, so the
+	// caller can print their state and exit.
+	ListMCP bool
+}
+
+// Runtime is one assembled harness.
+//
+// The exported fields are the handles an entry point drives. The
+// components that only the built-in commands need stay private.
+type Runtime struct {
+	Config      *config.Config
+	Workdir     string
+	Interactive bool
+	Quiet       bool
+
+	Session     *session.Session
+	Bus         *ext.Bus
+	LLM         *llm.Registry
+	Tools       *tools.Registry
+	Commands    *ext.CommandRegistry
+	Extensions  *ext.Manager
+	Agent       *agent.Agent
+	Checkpoints *gitkit.Manager
+	Subagents   *orchestrator.Manager
+	Shell       *shellext.Shortcut
+	Lines       perm.LineReader
+
+	// MCPListed says Build stopped at the -mcp-list point.
+	MCPListed bool
+	// MCPListFailed says at least one server failed to connect or a
+	// profile selection was missing.
+	MCPListFailed bool
+
+	loader     *extensionLoader
+	mcp        *mcpSetup
+	perms      *permSetup
+	telemetry  *telemetrySetup
+	profile    *profileSetup
+	skills     *skillSetup
+	prompts    *promptSetup
+	trust      *trustSetup
+	subagentRT *subagentRuntime
+	recorder   *llm.Recorder
+	resumed    bool
+
+	closeOnce sync.Once
+	closeErr  error
+}
+
+// Build assembles a Runtime.
+//
+// Resources are closed if assembly fails; the caller only has to close a
+// Runtime that Build returned successfully.
+func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
+	cfg := opts.Config
+	if cfg == nil {
+		cfg, err = config.Load()
+		if err != nil {
+			return nil, err
+		}
+	}
+	workdir := opts.Workdir
+	if workdir == "" {
+		workdir = currentDir()
+	}
+	checkpointLimit := opts.CheckpointLimit
+	if checkpointLimit <= 0 {
+		checkpointLimit = gitkit.DefaultCheckpointLimit
+	}
+
+	// Prices are local estimates; configuration may replace them with
+	// the deployment's real numbers.
+	for model, price := range cfg.ModelPrices {
+		llm.SetPrice(model, price)
+	}
+
+	profile, err := resolveProfile(profileSelector(opts.Profile), workdir,
+		projectTrustedAtStartup(cfg, workdir))
+	if err != nil {
+		return nil, err
+	}
+	if profile.profile() != nil {
+		profile.resolved.ApplyToConfig(cfg)
+	}
+	if opts.Model != "" {
+		cfg.Model = opts.Model
+	}
+	if opts.Provider != "" {
+		cfg.Provider = opts.Provider
+	} else if opts.Model != "" {
+		cfg.Provider = llm.GuessProvider(opts.Model)
+	}
+	if opts.BaseURL != "" {
+		cfg.BaseURL = opts.BaseURL
+	}
+	if opts.SystemPrompt != "" {
+		cfg.SystemPrompt = opts.SystemPrompt
+	}
+	if opts.MaxTurns > 0 {
+		cfg.MaxTurns = opts.MaxTurns
+	}
+	if opts.MaxTokens > 0 {
+		cfg.MaxTokens = opts.MaxTokens
+	}
+	if opts.MaxRunTokens > 0 {
+		cfg.MaxRunTokens = opts.MaxRunTokens
+	}
+	if opts.NoMCP {
+		cfg.NoMCP = true
+	}
+	if opts.SandboxPlugins {
+		cfg.SandboxPlugins = true
+	}
+	cfg.ResolveProviderEnvironment()
+
+	r := &Runtime{
+		Config:      cfg,
+		Workdir:     workdir,
+		Interactive: opts.Interactive,
+		Quiet:       opts.Quiet,
+		Lines:       opts.Lines,
+		profile:     profile,
+		resumed:     opts.SessionID != "",
+	}
+	// A failed assembly must not leak a session, extension or server.
+	defer func() {
+		if err != nil {
+			_ = r.Close()
+			rt = nil
+		}
+	}()
+
+	// --- model registry: one harness, many providers ------------------
+	llmReg := llm.NewRegistry()
+	// The configured provider is registered under both its own name and
+	// its protocol, so protocol-based routing (a catalog that says a
+	// model speaks the Anthropic API) finds the right endpoint.
+	primary := llm.ProviderConfig{
+		Name:     cfg.Provider,
+		BaseURL:  cfg.BaseURL,
+		APIKey:   cfg.APIKey,
+		Protocol: cfg.Provider,
+	}
+	if err := llmReg.RegisterProvider(primary); err != nil {
+		return nil, err
+	}
+	if cfg.Provider == "openai" || cfg.Provider == "anthropic" {
+		if err := llmReg.RegisterProvider(llm.ProviderConfig{
+			Name:     cfg.Provider + "-proto",
+			BaseURL:  cfg.BaseURL,
+			APIKey:   cfg.APIKey,
+			Protocol: cfg.Provider,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	// The default model is served by the configured provider unless the
+	// catalog says otherwise.
+	if m, ok := llmReg.Model(cfg.Model); ok {
+		m.Provider = cfg.Provider
+		llmReg.RegisterModel(m)
+	} else {
+		llmReg.RegisterModel(llm.Model{
+			ID: cfg.Model, Name: cfg.Model,
+			Provider: cfg.Provider, Protocol: cfg.Provider,
+		})
+	}
+	// Extra provider endpoints from the config file (multi-provider
+	// setups): each entry is a full provider config.
+	for _, pc := range cfg.Providers {
+		if err := llmReg.RegisterProvider(pc); err != nil {
+			return nil, err
+		}
+	}
+	// Remote catalog sync is opt-in via the config file.
+	if cfg.CatalogURL != "" {
+		if err := llmReg.SyncCatalog(cfg.Provider, cfg.CatalogURL, cfg.APIKey); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] catalog sync: %v\n", err)
+		}
+	}
+	r.LLM = llmReg
+
+	// --- session ---------------------------------------------------
+	// The session is created first: gateways route on a stable session
+	// header, which is derived from the session id.
+	if opts.SessionID != "" {
+		r.Session, err = session.Load(cfg.SessionDir, opts.SessionID)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		r.Session, err = session.New(cfg.SessionDir, cfg.Model)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Gateways like OpenCode Go use a stable session header for routing
+	// and prompt caching; identify the conversation up front. The registry
+	// applies it to every provider it builds, so switching models across
+	// providers keeps the header.
+	llmReg.SetHeaders(map[string]string{"x-opencode-session": r.Session.Meta.ID})
+
+	if opts.RecordPath != "" && opts.ReplayPath != "" {
+		return nil, fmt.Errorf("-record and -replay cannot be combined")
+	}
+	if opts.ReplayPath != "" {
+		replay, err := llm.LoadReplay(opts.ReplayPath)
+		if err != nil {
+			return nil, err
+		}
+		llmReg.SetProviderWrapper(func(llm.Provider) llm.Provider { return replay })
+		fmt.Fprintf(os.Stderr, "[replay] %d exchange(s) from %s\n", replay.Records(), opts.ReplayPath)
+	}
+	if opts.RecordPath != "" {
+		recorder, err := llm.NewRecorder(opts.RecordPath)
+		if err != nil {
+			return nil, err
+		}
+		r.recorder = recorder
+		llmReg.SetProviderWrapper(func(p llm.Provider) llm.Provider { return recorder.Wrap(p) })
+		// The recording contains prompts and completions, like a
+		// session file. Say so rather than let someone commit it.
+		fmt.Fprintf(os.Stderr, "[record] provider exchanges -> %s (contains prompts and completions)\n", opts.RecordPath)
+	}
+
+	provider, err := llmReg.ProviderFor(cfg.Model, cfg.Provider)
+	if err != nil {
+		return nil, err
+	}
+
+	// --- wiring: bus, tools, commands, extensions -------------------
+	bus := ext.NewBus()
+	registry := tools.NewRegistry()
+	commands := ext.NewCommandRegistry()
+	api := ext.NewAPI(bus, registry, commands)
+	// The extension API can register wire protocols and models, so a
+	// protocol the kernel does not compile in still routes like any
+	// built-in one.
+	api.Models = llmReg
+	r.Bus = bus
+	r.Tools = registry
+	r.Commands = commands
+
+	// --- extensions: the trusted scope first -----------------------
+	// The user's extensions load before the trust decision: they are
+	// trusted by definition, and they are the ones that can decide
+	// whether to trust the project.
+	extMgr := ext.NewManager(api)
+	r.Extensions = extMgr
+	loader := &extensionLoader{
+		projectRoot:    workdir,
+		cfg:            cfg,
+		sandboxPlugins: cfg.SandboxPlugins,
+		requireSandbox: cfg.SandboxPluginsRequire,
+		sandboxNetwork: cfg.SandboxPluginsNetwork,
+	}
+	loader.configure(profile.profile(), profile.fromProject())
+	r.loader = loader
+	if err := loadExtensionSet(extMgr, loader.build()); err != nil {
+		// A broken extension must not stop the harness from starting.
+		fmt.Fprintf(os.Stderr, "[warn] %v\n", err)
+	}
+
+	// --- project trust ---------------------------------------------
+	// Nothing the project ships runs or loads before this decision: its
+	// extensions, MCP servers, permission rules, skills and prompt
+	// templates all wait for it.
+	trust := resolveProjectTrust(cfg, workdir, bus, opts.Interactive, trustPrompter(opts.Lines))
+	r.trust = trust
+	if profile.fromProject() && !trust.decision.Trusted {
+		return nil, fmt.Errorf("agent profile %q belongs to a project that was not trusted for this run",
+			profile.resolved.Profile.Name)
+	}
+	loader.trusted = trust.decision.Trusted
+	if err := loadExtensionSet(extMgr, loader.buildProject()); err != nil {
+		fmt.Fprintf(os.Stderr, "[warn] %v\n", err)
+	}
+	if err := loader.missingPluginError(); err != nil {
+		return nil, err
+	}
+	if err := loader.selectedPluginError(extMgr); err != nil {
+		return nil, err
+	}
+
+	// --- permissions and sandbox ----------------------------------
+	perms := loadPermissions(ctx, cfg, workdir, registry, opts.Interactive, trust.decision.Trusted)
+	r.perms = perms
+
+	checkpoints := gitkit.NewCheckpointManager(workdir)
+	checkpoints.Limit = checkpointLimit
+	checkpoints.BindSession = func(kind gitkit.CheckpointKind, tool string) gitkit.SessionBinding {
+		return checkpointSessionBinding(r.Session, kind, tool)
+	}
+	r.Checkpoints = checkpoints
+
+	// The bash tool runs inside the sandbox when one is configured.
+	bashTool := tools.NewBashTool()
+	if runner := perms.sandboxRunner(); runner != nil {
+		bashTool = tools.NewSandboxedBashTool(runner)
+	}
+	for _, t := range []*tools.Tool{
+		bashTool,
+		tools.NewReadTool(),
+		tools.NewWriteTool(),
+		tools.NewEditTool(),
+		gitkit.NewGitTool(workdir),
+		gitkit.NewCheckpointTool(checkpoints),
+	} {
+		if err := registry.Register(t); err != nil {
+			return nil, err
+		}
+	}
+
+	// The permission guard joins the extension set last, so it sees
+	// what every other handler decided about a call, and survives a
+	// reload like everything else.
+	if !cfg.NoPermissions {
+		if err := extMgr.Load(perms.guard); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] %v\n", err)
+		}
+	}
+
+	// --- telemetry -------------------------------------------------
+	// Opt-in local diagnostics. The collector is an extension like any
+	// other; the kernel does not know telemetry exists.
+	teles := loadTelemetry(cfg, cfg.Provider, cfg.Model)
+	r.telemetry = teles
+	teles.load(extMgr)
+
+	// --- MCP servers ---------------------------------------------
+	// The servers' tools are registered like any other tool, so the
+	// model can call them without knowing about MCP.
+	activeProfile := profile.profile()
+	var mcpSelection []string
+	var childEnv map[string]string
+	if activeProfile != nil {
+		mcpSelection = activeProfile.MCPServers
+		childEnv = activeProfile.Env
+	}
+	mcpSetup := loadMCPServers(ctx, cfg, workdir, registry, trust.decision.Trusted,
+		mcpSelection, childEnv)
+	r.mcp = mcpSetup
+	for name, err := range mcpSetup.errors {
+		fmt.Fprintf(os.Stderr, "[warn] mcp %s: %v\n", name, err)
+	}
+
+	// -mcp-list connects to every server, prints the state and exits.
+	if opts.ListMCP {
+		mcpSetup.listCommand()
+		r.MCPListed = true
+		r.MCPListFailed = len(mcpSetup.errors) > 0 || len(mcpSetup.missing) > 0
+		return r, nil
+	}
+	if len(mcpSetup.missing) > 0 {
+		return nil, fmt.Errorf("agent profile selected MCP servers that are not configured: %s",
+			strings.Join(mcpSetup.missing, ", "))
+	}
+	if failed := mcpSetup.selectedFailures(); len(failed) > 0 {
+		return nil, fmt.Errorf("agent profile selected MCP servers that failed to connect: %s",
+			strings.Join(failed, ", "))
+	}
+
+	// --- prompt templates, project context and skills ---------------
+	// The templates are markdown files that become slash commands; the
+	// context files are the project's instructions; the skills are the
+	// instructions the model loads when a task matches. All three are
+	// optional and all three are data, not code.
+	promptDirs, promptNames := profilePrompts(activeProfile)
+	prompts := loadPrompts(cfg, workdir, trust.decision.Trusted, promptDirs, promptNames)
+	r.prompts = prompts
+	skillDirs, skillNames := profileSkills(activeProfile)
+	skills := loadSkills(cfg, workdir, trust.decision.Trusted, skillDirs, skillNames)
+	r.skills = skills
+	var missingContent []string
+	for _, name := range skills.missing {
+		missingContent = append(missingContent, "skill:"+name)
+	}
+	for _, name := range prompts.missing {
+		missingContent = append(missingContent, "prompt:"+name)
+	}
+	if len(missingContent) > 0 {
+		return nil, fmt.Errorf("agent profile selections were not found: %s", strings.Join(missingContent, ", "))
+	}
+	contextOpts := contextmgr.Options{}
+	configuredWindow := 0
+	if cfg.Context != nil {
+		configuredWindow = cfg.Context.Window
+		contextOpts.ContextWindow = configuredWindow
+		contextOpts.ReserveTokens = cfg.Context.ReserveTokens
+		contextOpts.CompactAt = cfg.Context.CompactAt
+		contextOpts.KeepRecentTokens = cfg.Context.KeepRecentTokens
+		contextOpts.KeepRecentMessages = cfg.Context.KeepRecentMessages
+		contextOpts.SummaryMaxTokens = cfg.Context.SummaryMaxTokens
+		contextOpts.SummaryChunkTokens = cfg.Context.SummaryChunkTokens
+		contextOpts.ArtifactThreshold = cfg.Context.ArtifactThreshold
+		contextOpts.ArtifactPreview = cfg.Context.ArtifactPreview
+	}
+	if cfg.MaxTokens > 0 {
+		contextOpts.MaxOutputTokens = cfg.MaxTokens
+	}
+
+	ag := agent.New(agent.Config{
+		Provider: provider,
+		Model:    cfg.Model,
+		// The project context files fold into the system prompt, and
+		// the skills are advertised in it.
+		SystemPrompt:   skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt)),
+		MaxTokens:      cfg.MaxTokens,
+		ContextWindow:  configuredWindow,
+		MaxTurns:       cfg.MaxTurns,
+		MaxRetries:     cfg.MaxRetries,
+		RetryBaseDelay: time.Duration(cfg.RetryBaseDelayMs) * time.Millisecond,
+		RetryMaxDelay:  time.Duration(cfg.RetryMaxDelayMs) * time.Millisecond,
+		ToolMaxRetries: cfg.ToolMaxRetries,
+		ToolRetryDelay: time.Duration(cfg.ToolRetryDelayMs) * time.Millisecond,
+		MaxRunTokens:   cfg.MaxRunTokens,
+		ContextBudget: func(modelID string) (int, int) {
+			if info, ok := llmReg.Model(modelID); ok {
+				return info.ContextWindow, info.MaxOutput
+			}
+			return 0, 0
+		},
+		// Resolve the provider per model so /model can cross providers.
+		Resolver: func(modelID string) (llm.Provider, error) {
+			return llmReg.ProviderFor(modelID, "")
+		},
+		ModelLookup: llmReg.Model,
+	}, bus, registry)
+	r.Agent = ag
+	ag.Session = r.Session
+	// Extension-registered context policies wrap the kernel's builder.
+	// The hook is read on every request, so a hot reload takes effect
+	// without rebuilding the agent.
+	ag.ContextPolicy = api.ContextBuilder
+	if !opts.NoGitCheckpoints {
+		ag.Checkpointer = checkpoints
+		if _, created, err := checkpoints.Create(ctx, "session start",
+			gitkit.CheckpointManual, "session"); err != nil {
+			if !errors.Is(err, gitkit.ErrNotRepository) {
+				fmt.Fprintf(os.Stderr, "[warn] workspace checkpoint: %v\n", err)
+			}
+		} else if created && !opts.Quiet {
+			fmt.Fprintln(os.Stderr, "[checkpoint] created initial workspace snapshot")
+		}
+	}
+	ag.Compactor = func(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
+		model := ag.Config().Model
+		current, err := llmReg.ProviderFor(model, "")
+		if err != nil {
+			return nil, err
+		}
+		return agent.NewSummarizer(current, model)(ctx, messages)
+	}
+	ag.Logf = func(format string, args ...any) {
+		if !opts.Quiet {
+			fmt.Fprintf(os.Stderr, "[hook] "+format+"\n", args...)
+		}
+	}
+	ag.SetHistory(r.Session.Messages)
+
+	// Context budgeting and automatic compression are part of the
+	// runtime, not a one-off command. The manager estimates each
+	// provider request, summarizes old units, and moves oversized tool
+	// output into the session's artifact store when needed.
+	artifactDir := ""
+	if cfg.Context != nil {
+		artifactDir = cfg.Context.ArtifactDir
+	}
+	if artifactDir == "" {
+		sessionDir := cfg.SessionDir
+		if sessionDir == "" {
+			sessionDir = filepath.Dir(r.Session.Path)
+		}
+		artifactDir = filepath.Join(sessionDir, "artifacts", r.Session.Meta.ID)
+	}
+	contextMgr := contextmgr.NewManager(
+		contextOpts,
+		nil,
+		contextmgr.SummarizerFunc(func(ctx context.Context, messages []llm.Message, maxTokens int) (string, error) {
+			model := ag.Config().Model
+			p, err := llmReg.ProviderFor(model, "")
+			if err != nil {
+				return "", err
+			}
+			return contextmgr.SummarizeOnce(ctx, p, model, messages, maxTokens)
+		}),
+		contextmgr.NewFileArtifactStore(artifactDir),
+	)
+	ag.SetContextManager(contextMgr)
+
+	// Delegated agents reuse the provider registry and extension bus but
+	// receive fresh sessions, context managers and workspace-bound tools.
+	if !opts.NoSubagents {
+		maxConcurrent := orchestrator.DefaultMaxConcurrent
+		maxDepth := orchestrator.DefaultMaxDepth
+		timeout := orchestrator.DefaultTimeout
+		resultLimit := orchestrator.DefaultResultLimit
+		if cfg.Subagents != nil {
+			if cfg.Subagents.MaxConcurrent > 0 {
+				maxConcurrent = cfg.Subagents.MaxConcurrent
+			}
+			if cfg.Subagents.MaxDepth > 0 {
+				maxDepth = cfg.Subagents.MaxDepth
+			}
+			if cfg.Subagents.TimeoutSeconds > 0 {
+				timeout = time.Duration(cfg.Subagents.TimeoutSeconds) * time.Second
+			}
+			if cfg.Subagents.ResultBytes > 0 {
+				resultLimit = cfg.Subagents.ResultBytes
+			}
+		}
+		storeDir := filepath.Join(filepath.Dir(r.Session.Path), "subagents", r.Session.Meta.ID)
+		subagentRT := &subagentRuntime{
+			parent:             ag,
+			cfg:                cfg,
+			bus:                bus,
+			registry:           registry,
+			llmReg:             llmReg,
+			contextOpts:        contextOpts,
+			checkpointLimit:    checkpointLimit,
+			checkpointsEnabled: !opts.NoGitCheckpoints,
+			maxDepth:           maxDepth,
+			parentWorkdir:      workdir,
+			storeDir:           storeDir,
+			sessionDir:         filepath.Dir(r.Session.Path),
+			quiet:              opts.Quiet,
+		}
+		subagentRT.parentSessionPath.set(r.Session.Path)
+		r.subagentRT = subagentRT
+		subagents, err := orchestrator.New(ctx, orchestrator.Config{
+			MaxConcurrent: maxConcurrent,
+			MaxDepth:      maxDepth,
+			Timeout:       timeout,
+			ResultLimit:   resultLimit,
+			StoreDir:      storeDir,
+			Factory:       subagentRT.factory,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("delegated agents: %w", err)
+		}
+		r.Subagents = subagents
+		if err := registry.Register(orchestrator.NewAgentTool(subagents)); err != nil {
+			return nil, fmt.Errorf("delegated agent tool: %w", err)
+		}
+	}
+	if activeProfile != nil && activeProfile.Tools != nil {
+		if err := registry.SetActiveToolsExact(activeProfile.Tools); err != nil {
+			return nil, fmt.Errorf("agent profile tools: %w", err)
+		}
+	}
+
+	// The "!" shortcut runs the user's own shell commands, through the
+	// same bash tool, so the sandbox applies to them too.
+	var userShellRunner shellext.Runner = &shellext.ToolRunner{Tool: bashTool}
+	if !opts.NoGitCheckpoints {
+		userShellRunner = &workspaceCheckpointRunner{
+			checkpointer: checkpoints,
+			runner:       userShellRunner,
+		}
+	}
+	r.Shell = &shellext.Shortcut{
+		Runner:       userShellRunner,
+		Conversation: ag,
+		Bus:          bus,
+		Out:          os.Stdout,
+	}
+	return r, nil
+}
+
+// Start emits the session-start event.
+//
+// The entry point calls it after installing its own display handlers, so
+// the UI sees the event in the same order it did before the runtime was
+// extracted.
+func (r *Runtime) Start(ctx context.Context) error {
+	return r.Bus.Emit(&ext.Event{Type: ext.EventSessionStart, Reason: sessionReason(r.resumed)})
+}
+
+// Close releases every resource the Runtime owns.
+//
+// It is idempotent, so a deferred Close and an explicit one on an error
+// path are both safe.
+func (r *Runtime) Close() error {
+	r.closeOnce.Do(func() {
+		if r.Subagents != nil {
+			r.closeErr = errors.Join(r.closeErr, r.Subagents.Close())
+		}
+		if r.mcp != nil && r.mcp.manager != nil {
+			r.mcp.manager.Close()
+		}
+		if r.Extensions != nil {
+			r.Extensions.Shutdown()
+		}
+		if r.telemetry != nil {
+			r.telemetry.Close()
+		}
+		if r.recorder != nil {
+			r.closeErr = errors.Join(r.closeErr, r.recorder.Close())
+		}
+		if r.Session != nil {
+			r.closeErr = errors.Join(r.closeErr, r.Session.Close())
+		}
+	})
+	return r.closeErr
+}
+
+// SetLineReader shares one input reader between the REPL, the permission
+// prompt and the trust prompt.
+func (r *Runtime) SetLineReader(lines perm.LineReader) {
+	r.Lines = lines
+	if r.perms != nil {
+		r.perms.setLineReader(lines)
+	}
+}
+
+// SetPermissionOutput redirects the permission prompt.
+func (r *Runtime) SetPermissionOutput(out io.Writer) {
+	if r.perms != nil {
+		r.perms.setPromptOutput(out)
+	}
+}
+
+// SetCommandOutput redirects the prompt-template and skill output. The
+// TUI uses it to write into its transcript instead of stdout.
+func (r *Runtime) SetCommandOutput(out func(string)) {
+	if r.prompts != nil {
+		r.prompts.out = out
+	}
+	if r.skills != nil {
+		r.skills.out = out
+	}
+}
+
+// ExpandSkill turns a skill command in an input line into the block the
+// model reads.
+func (r *Runtime) ExpandSkill(line string) (string, bool) {
+	if r.skills == nil {
+		return line, false
+	}
+	return r.skills.expand(line)
+}
+
+// NotifySessionChange keeps the delegated-agent manager pointed at the
+// session the RPC server is currently on.
+func (r *Runtime) NotifySessionChange(sess *session.Session) {
+	if r.subagentRT != nil && sess != nil {
+		r.subagentRT.parentSessionPath.set(sess.Path)
+	}
+}
+
+// ProfilePayload is the RPC view of the assembled profile.
+func (r *Runtime) ProfilePayload() any {
+	provider := ""
+	if r.Agent != nil && r.Agent.Provider() != nil {
+		provider = r.Agent.Provider().Name()
+	}
+	payload := r.profile.rpcPayload(r.Config, r.Agent.Tools, r.loader,
+		r.Agent.Config().Model, provider)
+	payload.MaxTurns = r.Agent.Config().MaxTurns
+	payload.MaxTokens = r.Agent.Config().MaxTokens
+	return payload
+}
+
+// PluginsPayload is the RPC view of the plugin loader.
+func (r *Runtime) PluginsPayload() any {
+	return pluginsPayload(r.loader, r.Extensions)
+}
+
+// UndoTurn restores the workspace and conversation of one turn.
+func (r *Runtime) UndoTurn(ctx context.Context, current *session.Session, selector string) (gitkit.TurnRewindResult, error) {
+	if current == nil {
+		return gitkit.TurnRewindResult{}, fmt.Errorf("turn undo requires a session")
+	}
+	return undoTurnWithConversation(ctx, r.Checkpoints, r.Agent, current, selector)
+}
+
+// CheckpointSessionBinding binds a checkpoint to the session that was
+// current when the action started.
+func CheckpointSessionBinding(current *session.Session, kind gitkit.CheckpointKind, tool string) gitkit.SessionBinding {
+	return checkpointSessionBinding(current, kind, tool)
+}
+
+// ListProfiles prints the available agent profiles.
+func ListProfiles(workdir string) error {
+	return listProfiles(workdir)
+}
+
+func currentDir() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return dir
+}
+
+func sessionReason(resumed bool) string {
+	if resumed {
+		return "resume"
+	}
+	return "new"
+}

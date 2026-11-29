@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "add-name-flag",
+  "name": "Add a -name flag to the greeting CLI",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "Add a string flag `-name` with default value `world` to this Go program. `go run . -name Ada` must print `Hello, Ada!`, and `go run .` must keep printing `Hello, world!`. Use only the standard library, and run `go vet ./...` before you finish.",
+  "workspace": "workspace",
+  "limits": {
+    "max_turns": 30,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go run . -name Ada",
+      "expect_exit": 0,
+      "pattern": "Hello, Ada!"
+    },
+    {
+      "type": "command",
+      "command": "go run .",
+      "expect_exit": 0,
+      "pattern": "Hello, world!"
+    },
+    {
+      "type": "command",
+      "command": "go vet ./...",
+      "expect_exit": 0
+    }
+  ],
+  "repeats": 3,
+  "tags": ["feature", "cli", "go"]
+}
