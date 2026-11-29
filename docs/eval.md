@@ -20,19 +20,25 @@ HARNESS_MODEL=claude-sonnet-5-5 ./bin/harness -eval ./evals -eval-parallel 2
 
 出口码：全部通过为 0，有失败为 1，套件本身出错为 1（stderr 说明原因）。进度写在 stderr，报表写文件，stdout 不承载协议。
 
+当前 20 个任务的清单、真实模型基线状态和复现命令见 [eval-baseline.md](eval-baseline.md)。
+
 ## 任务格式
 
 一个套件是若干目录，每个目录一个 `task.json` 和一个 fixture 工作区：
 
 ```text
 evals/
-└── coding-core/
-    └── fix-off-by-one/
-        ├── task.json
-        └── workspace/
-            ├── go.mod
-            ├── pagination.go
-            └── pagination_test.go
+├── coding-core/       10 个编码任务
+├── research-local/     5 个本地文档综合任务
+├── ops-core/           3 个运维任务
+└── data-core/          2 个数据任务
+
+evals/coding-core/fix-off-by-one/
+├── task.json
+└── workspace/
+    ├── go.mod
+    ├── pagination.go
+    └── pagination_test.go
 ```
 
 `task.json`：
@@ -154,7 +160,7 @@ evals/
 
 ## 已知边界
 
-- 子进程模式，单任务有进程与超时开销；`runtime/` 抽出来后可以加进程内模式。
+- 子进程模式，单任务有进程与超时开销；`runtime/` 已经抽出，下一步可以加进程内模式。
 - 默认不启用 OS 沙箱（Go 构建缓存会写工作区之外）；需要强隔离时用容器执行器（阶段 2）。
 - `judge` 需要可用的模型和 key；没有时检查失败而不是跳过。
 - 录制回放对请求变化敏感；它不是「任意轨迹重放」，是「同请求确定性重放」。

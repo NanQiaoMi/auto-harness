@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "fix-makefile",
+  "name": "Repair the Makefile recipes",
+  "suite": "ops-core",
+  "domain": "ops",
+  "prompt": "`make test` fails with a missing separator. Fix the Makefile so the build, test, and clean targets work as intended. Do not change the Go source or tests.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "command", "command": "make test", "expect_exit": 0},
+    {"type": "command", "command": "test -x app", "expect_exit": 0},
+    {"type": "command", "command": "make clean && test ! -e app", "expect_exit": 0}
+  ],
+  "repeats": 3,
+  "tags": ["make", "build", "shell"]
+}

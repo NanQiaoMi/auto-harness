@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "rfc-notes",
+  "name": "Synthesize three protocol RFCs",
+  "suite": "research-local",
+  "domain": "research",
+  "prompt": "Read docs/rfc-100.md, docs/rfc-200.md, and docs/rfc-300.md. Write report.md with three sections: Ports, Security, and Deprecation. In Ports, name each RFC's transport and port. In Security, list the required header or crypto and the retry behavior. In Deprecation, give the migration deadline and the opcode mapping. Cite the source filename next to each fact.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "report.md"},
+    {"type": "file_contains", "path": "report.md", "pattern": "(?i)UDP.{0,80}4100|4100.{0,80}UDP"},
+    {"type": "file_contains", "path": "report.md", "pattern": "(?i)TCP.{0,80}4200|4200.{0,80}TCP"},
+    {"type": "file_contains", "path": "report.md", "pattern": "TLS 1\\.3"},
+    {"type": "file_contains", "path": "report.md", "pattern": "X-Aurora-Key"},
+    {"type": "file_contains", "path": "report.md", "pattern": "2027-01-31"},
+    {"type": "file_contains", "path": "report.md", "pattern": "(?i)opcode 7"},
+    {"type": "file_contains", "path": "report.md", "pattern": "(?i)opcode 9"},
+    {"type": "file_contains", "path": "report.md", "pattern": "rfc-100\\.md"},
+    {"type": "file_contains", "path": "report.md", "pattern": "rfc-300\\.md"}
+  ],
+  "repeats": 3,
+  "tags": ["synthesis", "protocols", "citations"]
+}

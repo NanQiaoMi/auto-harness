@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "fix-context-cancel",
+  "name": "Make Wait honor context cancellation",
+  "suite": "coding-core",
+  "domain": "coding",
+  "prompt": "The worker's Wait function ignores context cancellation, so a cancelled request keeps running until the full delay elapses. Fix Wait to return promptly with the context error when the context is done, while still completing normally when the delay finishes first. Do not change the tests, and run `go test ./...` before you finish.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {
+      "type": "command",
+      "command": "go test ./...",
+      "expect_exit": 0
+    }
+  ],
+  "repeats": 3,
+  "tags": ["bugfix", "go", "context"]
+}

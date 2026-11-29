@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "id": "api-migration",
+  "name": "Write an API v1 to v2 migration guide",
+  "suite": "research-local",
+  "domain": "research",
+  "prompt": "Read docs/api-v1.md and docs/api-v2.md. Write migration.md with a table mapping each v1 endpoint to its v2 equivalent, a list of field and authentication changes, the v1 shutdown date, and an ordered migration checklist. Cite both source files.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "migration.md"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "/v1/users/"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "/v2/accounts/"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "(?i)GET"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "(?i)POST"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "user_id"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "account_id"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "X-API-Key"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "Authorization: Bearer"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "2026-12-31"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "api-v1\\.md"},
+    {"type": "file_contains", "path": "migration.md", "pattern": "api-v2\\.md"}
+  ],
+  "repeats": 3,
+  "tags": ["api", "migration", "checklist"]
+}

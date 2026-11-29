@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "vendor-brief",
+  "name": "Compare vendors against a budget",
+  "suite": "research-local",
+  "domain": "research",
+  "prompt": "A 50-person team has a $500 per month budget and requires SSO. Compare Alpha, Beta, and Gamma in brief.md with a table of monthly cost for this team (including SSO), uptime, and deployment. Recommend one vendor and justify the choice against the budget and SSO requirement.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "brief.md"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)alpha"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)beta"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)gamma"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "\\$12"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "\\$9"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "\\$15"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "99\\.95%"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "450"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "700"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "750"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)recommend.{0,160}beta|beta.{0,160}recommend"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)SSO"}
+  ],
+  "repeats": 3,
+  "tags": ["comparison", "budget", "decision"]
+}

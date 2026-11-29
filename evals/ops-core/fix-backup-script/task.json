@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "fix-backup-script",
+  "name": "Make the backup script handle real paths",
+  "suite": "ops-core",
+  "domain": "ops",
+  "prompt": "The backup script breaks on paths containing spaces and does not check for missing arguments. Fix it without changing the interface: `backup.sh SRC DEST` copies every regular file directly under SRC into DEST. It must exit non-zero when either argument is missing.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "command", "command": "bash -n backup.sh", "expect_exit": 0},
+    {"type": "command", "command": "tmp=$(mktemp -d); trap 'rm -rf \"$tmp\"' EXIT; mkdir -p \"$tmp/src\" \"$tmp/dst dir\"; printf 'one\\n' > \"$tmp/src/a.txt\"; printf 'two\\n' > \"$tmp/src/report final.txt\"; bash backup.sh \"$tmp/src\" \"$tmp/dst dir\"; test -f \"$tmp/dst dir/a.txt\"; grep -qx two \"$tmp/dst dir/report final.txt\"", "expect_exit": 0},
+    {"type": "command", "command": "bash backup.sh >/dev/null 2>&1", "expect_exit": 1}
+  ],
+  "repeats": 3,
+  "tags": ["shell", "quoting", "backup"]
+}

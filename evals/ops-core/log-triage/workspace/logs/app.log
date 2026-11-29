@@ -1,0 +1,5 @@
+2026-11-28T02:41:12Z WARN retrying cache connection: dial tcp redis:6379: connect: connection refused
+2026-11-28T02:41:15Z ERROR cache unavailable after 3 attempts: dial tcp redis:6379: connect: connection refused
+2026-11-28T02:41:16Z ERROR request failed status=500 route=/checkout error="cache unavailable"
+2026-11-28T02:42:03Z ERROR request failed status=500 route=/checkout error="cache unavailable"
+2026-11-28T02:44:02Z INFO cache connection restored

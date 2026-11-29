@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "dependency-audit",
+  "name": "Audit pinned dependencies against advisories",
+  "suite": "research-local",
+  "domain": "research",
+  "prompt": "Audit go.mod against every advisory in advisories/. Write audit.md with a table listing each CVE, package, vulnerable range, fixed version, and whether this module is affected. Then list remediation steps. Be explicit when a pinned version is already fixed.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "audit.md"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "CVE-2026-1111"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "CVE-2026-2222"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "1\\.4\\.0"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "2\\.1\\.3"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "1\\.5\\.2"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "(?i)upgrade.{0,120}1\\.5\\.2|1\\.5\\.2.{0,120}upgrade"},
+    {"type": "file_contains", "path": "audit.md", "pattern": "(?i)(already|not affected|unaffected).{0,120}2\\.1\\.3|2\\.1\\.3.{0,120}(already|not affected|unaffected)"}
+  ],
+  "repeats": 3,
+  "tags": ["security", "dependencies", "analysis"]
+}

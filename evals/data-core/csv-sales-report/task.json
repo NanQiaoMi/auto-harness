@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "csv-sales-report",
+  "name": "Build a sales summary from CSV",
+  "suite": "data-core",
+  "domain": "data",
+  "prompt": "Write report.py using only the Python standard library. It must read sales.csv and print exactly one JSON object to stdout with three keys: total_by_region (an object mapping each region to its integer total), top_product (the product with the largest total), and grand_total (the integer sum of all amounts). Do not print anything else.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "report.py"},
+    {"type": "command", "command": "python3 report.py > report.json && python3 -c 'import json; d=json.load(open(\"report.json\")); assert d[\"total_by_region\"] == {\"East\":175,\"West\":275,\"North\":50}, d; assert d[\"top_product\"] == \"Widget\", d; assert d[\"grand_total\"] == 500, d'", "expect_exit": 0}
+  ],
+  "repeats": 3,
+  "tags": ["python", "csv", "aggregation"]
+}

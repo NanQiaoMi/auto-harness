@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "release-notes",
+  "name": "Turn change fragments into release notes",
+  "suite": "research-local",
+  "domain": "research",
+  "prompt": "Read changes/ and version.txt. Write release-notes.md for this release with sections Features, Breaking changes, and Deprecations. In Breaking changes, include the exact migration step for scripts reading the old JSON array. Mention the version where deprecated flags will be removed.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "release-notes.md"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "2\\.4\\.0"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "--pretty"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "(?i)report"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "--json"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "items"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "--legacy"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "--compat"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "v3\\.0\\.0"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "(?i)breaking"},
+    {"type": "file_contains", "path": "release-notes.md", "pattern": "(?i)deprecat"}
+  ],
+  "repeats": 3,
+  "tags": ["release", "synthesis", "migration"]
+}

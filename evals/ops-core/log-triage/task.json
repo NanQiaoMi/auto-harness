@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "log-triage",
+  "name": "Triage a checkout outage from logs",
+  "suite": "ops-core",
+  "domain": "ops",
+  "prompt": "Read logs/app.log, logs/deploy.log, and runbook.md. Write triage.md with four sections: Impact, Timeline, Root cause, and Immediate action. Use the exact first error timestamp and the failing dependency address as evidence, and follow the runbook for the immediate action.",
+  "limits": {
+    "max_turns": 25,
+    "timeout_seconds": 600,
+    "max_usd": 1.0
+  },
+  "checks": [
+    {"type": "file_exists", "path": "triage.md"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "2026-11-28T02:41:12Z"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "redis:6379"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "REDIS_HOST"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "(?i)root cause"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "kubectl rollout undo deployment/api"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "(?i)checkout"},
+    {"type": "file_contains", "path": "triage.md", "pattern": "500"}
+  ],
+  "repeats": 3,
+  "tags": ["incident", "logs", "runbook"]
+}
