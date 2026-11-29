@@ -199,6 +199,56 @@ func TestCollectorRecordsTheToolCall(t *testing.T) {
 	}
 }
 
+// TestCollectorRecordsToolMetrics verifies the span and the histogram
+// carry the execution metrics without recording the tool's output.
+func TestCollectorRecordsToolMetrics(t *testing.T) {
+	recorder, collector := session(t)
+	bus := ext.NewBus()
+	api := ext.NewAPI(bus, tools.NewRegistry(), ext.NewCommandRegistry())
+	_ = collector.Setup(api)
+
+	call := &llm.ToolCall{ID: "c1", Name: "bash"}
+	_ = bus.Emit(&ext.Event{Type: ext.EventSessionStart})
+	_ = bus.Emit(&ext.Event{Type: ext.EventToolCall, ToolCall: call})
+	_ = bus.Emit(&ext.Event{Type: ext.EventToolExecutionEnd, ToolCall: call,
+		ToolResult: &tools.Result{
+			Content:       "short output",
+			DurationMS:    42,
+			OriginalBytes: 1024,
+			Truncated:     true,
+		}})
+
+	s := spanByName(t, recorder, "pi.harness.tool")
+	if s.Attributes["pi.harness.tool_duration_ms"] != int64(42) {
+		t.Errorf("duration = %v", s.Attributes["pi.harness.tool_duration_ms"])
+	}
+	if s.Attributes["pi.harness.tool_original_bytes"] != 1024 {
+		t.Errorf("original bytes = %v", s.Attributes["pi.harness.tool_original_bytes"])
+	}
+	if s.Attributes["pi.harness.tool_result_bytes"] != len("short output") {
+		t.Errorf("result bytes = %v", s.Attributes["pi.harness.tool_result_bytes"])
+	}
+	if s.Attributes["pi.harness.tool_truncated"] != true {
+		t.Errorf("truncated = %v", s.Attributes["pi.harness.tool_truncated"])
+	}
+
+	var sawDuration bool
+	for _, m := range recorder.GetMeasurements() {
+		if m.Name == "pi.harness.tool.duration" {
+			sawDuration = true
+			if m.Value != 42 {
+				t.Errorf("duration measurement = %v, want 42", m.Value)
+			}
+			if m.Attributes["pi.harness.tool"] != "bash" {
+				t.Errorf("tool attribute = %v", m.Attributes["pi.harness.tool"])
+			}
+		}
+	}
+	if !sawDuration {
+		t.Error("the tool duration was not recorded")
+	}
+}
+
 // TestCollectorRecordsAFailedTool verifies a failing tool settles its
 // span with an error status.
 func TestCollectorRecordsAFailedTool(t *testing.T) {

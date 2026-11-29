@@ -131,12 +131,21 @@ type ManifestTool struct {
 	// The extension promises the call is idempotent, because the agent
 	// re-sends it with the same arguments.
 	Retryable bool `json:"retryable,omitempty"`
+	// TimeoutMS bounds one execution attempt. Zero disables the generic
+	// timeout; the extension's own transport still applies.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// MaxResultBytes caps the textual result. Zero uses the harness
+	// default; a negative value disables the cap.
+	MaxResultBytes int `json:"max_result_bytes,omitempty"`
 }
 
 // ToolResult is the outcome of a remote tool execution.
 type ToolResult struct {
 	Content string `json:"content"`
 	IsError bool   `json:"is_error,omitempty"`
+	// Structured is the machine-readable result. It travels beside the
+	// text so a caller can use it without parsing prose.
+	Structured json.RawMessage `json:"structured,omitempty"`
 }
 
 // ExecParams are the arguments of tool.execute.

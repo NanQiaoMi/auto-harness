@@ -519,9 +519,27 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		contextOpts.MaxOutputTokens = cfg.MaxTokens
 	}
 
+	// The artifact store is shared by context management and the tool
+	// result cap: both keep oversized output in the same session
+	// directory, so a truncated tool result and a compacted conversation
+	// point at readable files rather than losing content.
+	artifactDir := ""
+	if cfg.Context != nil {
+		artifactDir = cfg.Context.ArtifactDir
+	}
+	if artifactDir == "" {
+		sessionDir := cfg.SessionDir
+		if sessionDir == "" {
+			sessionDir = filepath.Dir(r.Session.Path)
+		}
+		artifactDir = filepath.Join(sessionDir, "artifacts", r.Session.Meta.ID)
+	}
+	artifactStore := contextmgr.NewFileArtifactStore(artifactDir)
+
 	ag := agent.New(agent.Config{
-		Provider: provider,
-		Model:    cfg.Model,
+		Provider:  provider,
+		Model:     cfg.Model,
+		Artifacts: artifactStore,
 		// The project context files fold into the system prompt, and
 		// the skills are advertised in it.
 		SystemPrompt:   skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt)),
@@ -580,17 +598,6 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	// runtime, not a one-off command. The manager estimates each
 	// provider request, summarizes old units, and moves oversized tool
 	// output into the session's artifact store when needed.
-	artifactDir := ""
-	if cfg.Context != nil {
-		artifactDir = cfg.Context.ArtifactDir
-	}
-	if artifactDir == "" {
-		sessionDir := cfg.SessionDir
-		if sessionDir == "" {
-			sessionDir = filepath.Dir(r.Session.Path)
-		}
-		artifactDir = filepath.Join(sessionDir, "artifacts", r.Session.Meta.ID)
-	}
 	contextMgr := contextmgr.NewManager(
 		contextOpts,
 		nil,
@@ -602,7 +609,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			}
 			return contextmgr.SummarizeOnce(ctx, p, model, messages, maxTokens)
 		}),
-		contextmgr.NewFileArtifactStore(artifactDir),
+		artifactStore,
 	)
 	ag.SetContextManager(contextMgr)
 

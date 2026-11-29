@@ -95,6 +95,9 @@ type Config struct {
 	// Guard enables duplicate-call and no-progress detection. Nil
 	// disables the guard; the runtime supplies the production default.
 	Guard *GuardOptions
+	// Artifacts saves the full output of a tool result that exceeds the
+	// tool's MaxResultBytes. Nil truncates without keeping a copy.
+	Artifacts contextmgr.ArtifactStore
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -1058,7 +1061,7 @@ func (a *Agent) executeWithRetry(ctx context.Context, t *tools.Tool, call *llm.T
 	var err error
 	for attempt := 0; ; attempt++ {
 		var result tools.Result
-		result, err = t.Execute(ctx, call.ID, call.Arguments, onUpdate)
+		result, err = a.callTool(ctx, t, call, onUpdate)
 		if err == nil {
 			return result
 		}
@@ -1083,8 +1086,41 @@ func (a *Agent) executeWithRetry(ctx context.Context, t *tools.Tool, call *llm.T
 	return tools.Result{Content: fmt.Sprintf("tool %s failed: %v", call.Name, err), IsError: true}
 }
 
+// callTool runs one attempt with the tool's optional timeout.
+//
+// A timeout is the tool's answer for this call, not an infrastructure
+// failure: it becomes an IsError result and is not retried. The parent
+// context's cancellation still wins, so a user abort is not reported as
+// a tool timeout.
+func (a *Agent) callTool(ctx context.Context, t *tools.Tool, call *llm.ToolCall, onUpdate func(tools.Update)) (tools.Result, error) {
+	if t.Timeout <= 0 {
+		return t.Execute(ctx, call.ID, call.Arguments, onUpdate)
+	}
+	callCtx, cancel := context.WithTimeout(ctx, t.Timeout)
+	defer cancel()
+
+	result, err := t.Execute(callCtx, call.ID, call.Arguments, onUpdate)
+	if callCtx.Err() != context.DeadlineExceeded || ctx.Err() != nil {
+		return result, err
+	}
+
+	content := result.Content
+	if content != "" {
+		content += "\n\n"
+	}
+	content += fmt.Sprintf("[tool timed out after %s; the output above may be partial]", t.Timeout)
+	return tools.Result{
+		Content:    content,
+		Images:     result.Images,
+		IsError:    true,
+		ExitCode:   result.ExitCode,
+		Structured: result.Structured,
+	}, nil
+}
+
 // executeTool runs one tool call and returns the tool-result message.
 func (a *Agent) executeTool(ctx context.Context, call *llm.ToolCall) llm.Message {
+	started := time.Now()
 	a.emit(&ext.Event{Type: ext.EventToolExecutionStart, ToolCall: call})
 
 	// tool_call: extensions may patch the arguments or block the call
@@ -1096,6 +1132,8 @@ func (a *Agent) executeTool(ctx context.Context, call *llm.ToolCall) llm.Message
 			Content: fmt.Sprintf("tool call blocked: %s", callEv.BlockReason),
 			IsError: true,
 		}
+		result.OriginalBytes = len(result.Content)
+		result.DurationMS = time.Since(started).Milliseconds()
 		resCopy := result
 		a.emit(&ext.Event{Type: ext.EventToolResult, ToolCall: call, ToolResult: &resCopy})
 		a.emit(&ext.Event{Type: ext.EventToolExecutionEnd, ToolCall: call, ToolResult: &result})
@@ -1118,6 +1156,11 @@ func (a *Agent) executeTool(ctx context.Context, call *llm.ToolCall) llm.Message
 			Content: fmt.Sprintf("unknown tool %q", call.Name),
 			IsError: true,
 		}
+	} else if err := tools.ValidateArguments(t.Parameters, call.Arguments); err != nil {
+		result = tools.Result{
+			Content: fmt.Sprintf("invalid arguments for %s: %v", call.Name, err),
+			IsError: true,
+		}
 	} else {
 		onUpdate := func(u tools.Update) {
 			a.emit(&ext.Event{Type: ext.EventToolExecutionUpdate, ToolCall: call, Text: u.Content})
@@ -1138,6 +1181,13 @@ func (a *Agent) executeTool(ctx context.Context, call *llm.ToolCall) llm.Message
 			result = a.executeWithRetry(ctx, t, call, onUpdate)
 		}
 	}
+
+	if t != nil {
+		result = a.finalizeToolResult(ctx, t, call, result)
+	} else {
+		result.OriginalBytes = len(result.Content)
+	}
+	result.DurationMS = time.Since(started).Milliseconds()
 
 	resCopy := result
 	a.emit(&ext.Event{Type: ext.EventToolResult, ToolCall: call, ToolResult: &resCopy})

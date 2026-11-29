@@ -144,7 +144,12 @@ func (m *Manager) registerTool(server string, client *Client, t Tool) error {
 				}
 				text += strings.Join(warnings, "\n")
 			}
-			return tools.Result{Content: text, Images: images, IsError: res.IsError}, nil
+			return tools.Result{
+				Content:    text,
+				Images:     images,
+				IsError:    res.IsError,
+				Structured: res.StructuredContent,
+			}, nil
 		},
 	}
 	return m.registry.Register(tool)

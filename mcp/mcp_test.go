@@ -73,6 +73,7 @@ while True:
         text = (params.get("arguments") or {}).get("text", "")
         send({"jsonrpc": "2.0", "id": mid, "result": {
             "content": [{"type": "text", "text": "echo: " + text}],
+            "structuredContent": {"echo": text},
             "isError": False,
         }})
     elif mid is not None:
@@ -178,6 +179,13 @@ func TestManagerBridgesToolsToRegistry(t *testing.T) {
 	}
 	if res.IsError {
 		t.Error("the bridged tool reported an error")
+	}
+	var structured map[string]any
+	if err := json.Unmarshal(res.Structured, &structured); err != nil {
+		t.Fatalf("structured result: %v", err)
+	}
+	if structured["echo"] != "hi" {
+		t.Errorf("structured result = %s", res.Structured)
 	}
 
 	// The manager knows the server and its tool count.

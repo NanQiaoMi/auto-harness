@@ -15,11 +15,14 @@ SCHEMA_VERSION = "1.0"
 class ToolResult:
     content: str
     is_error: bool = False
+    structured: Optional[Any] = None
 
     def to_wire(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {"content": self.content}
         if self.is_error:
             out["is_error"] = True
+        if self.structured is not None:
+            out["structured"] = self.structured
         return out
 
 
@@ -73,6 +76,8 @@ class ExtensionServer:
         parameters: Optional[Dict[str, Any]] = None,
         label: str = "",
         retryable: bool = False,
+        timeout_ms: int = 0,
+        max_result_bytes: int = 0,
     ) -> Callable[[Callable[[Dict[str, Any], str], Any]], Callable[[Dict[str, Any], str], Any]]:
         def decorator(fn: Callable[[Dict[str, Any], str], Any]) -> Callable[[Dict[str, Any], str], Any]:
             spec: Dict[str, Any] = {
@@ -84,6 +89,10 @@ class ExtensionServer:
                 spec["label"] = label
             if retryable:
                 spec["retryable"] = True
+            if timeout_ms:
+                spec["timeout_ms"] = timeout_ms
+            if max_result_bytes:
+                spec["max_result_bytes"] = max_result_bytes
             self._tools.append(spec)
             self._tool_handlers[name] = fn
             return fn

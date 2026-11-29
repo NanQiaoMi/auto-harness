@@ -194,9 +194,17 @@ func TestToolEventsCarryTheCall(t *testing.T) {
 	call := &llm.ToolCall{ID: "call-1", Name: "bash", Arguments: []byte(`{"command":"ls"}`)}
 	mustEmit(t, bus, &ext.Event{Type: ext.EventToolExecutionStart, ToolCall: call})
 	mustEmit(t, bus, &ext.Event{
-		Type:       ext.EventToolExecutionEnd,
-		ToolCall:   call,
-		ToolResult: &tools.Result{Content: "file.txt", IsError: true},
+		Type:     ext.EventToolExecutionEnd,
+		ToolCall: call,
+		ToolResult: &tools.Result{
+			Content:       "file.txt",
+			IsError:       true,
+			Structured:    json.RawMessage(`{"path":"file.txt"}`),
+			DurationMS:    12,
+			Truncated:     true,
+			OriginalBytes: 4096,
+			ArtifactPath:  "/tmp/artifact.txt",
+		},
 	})
 
 	parsed := records(t, &out)
@@ -216,6 +224,19 @@ func TestToolEventsCarryTheCall(t *testing.T) {
 	}
 	if result["isError"] != true {
 		t.Errorf("the result is %v", result)
+	}
+	if result["durationMs"] != float64(12) {
+		t.Errorf("the duration is %v", result["durationMs"])
+	}
+	if result["truncated"] != true || result["originalBytes"] != float64(4096) {
+		t.Errorf("the truncation metrics are %v", result)
+	}
+	if result["artifactPath"] != "/tmp/artifact.txt" {
+		t.Errorf("the artifact path is %v", result["artifactPath"])
+	}
+	structured, _ := result["structured"].(map[string]any)
+	if structured["path"] != "file.txt" {
+		t.Errorf("the structured result is %v", result["structured"])
 	}
 }
 

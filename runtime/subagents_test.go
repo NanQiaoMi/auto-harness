@@ -128,6 +128,13 @@ func TestSubagentFactoryCreatesIsolatedWorktreeAndSession(t *testing.T) {
 	if prepared.Worker == nil || prepared.SessionPath == "" || prepared.Workspace == "" {
 		t.Fatalf("prepared = %+v", prepared)
 	}
+	worker, ok := prepared.Worker.(*delegatedWorker)
+	if !ok {
+		t.Fatalf("worker type = %T", prepared.Worker)
+	}
+	if worker.agent.Config().Artifacts == nil {
+		t.Error("the delegated agent has no artifact store for capped tool output")
+	}
 	if prepared.Isolation != orchestrator.IsolationWorktree {
 		t.Fatalf("isolation = %q", prepared.Isolation)
 	}

@@ -306,10 +306,17 @@ func (c *Collector) endTool(e *ext.Event) {
 		return
 	}
 	failed := e.ToolResult != nil && e.ToolResult.IsError
-	span.SetAttributes(telemetry.SpanAttributes{
+	attributes := telemetry.SpanAttributes{
 		"pi.harness.tool_error":   failed,
 		"pi.harness.tool_blocked": held.blocked,
-	})
+	}
+	if e.ToolResult != nil {
+		attributes["pi.harness.tool_duration_ms"] = e.ToolResult.DurationMS
+		attributes["pi.harness.tool_original_bytes"] = e.ToolResult.OriginalBytes
+		attributes["pi.harness.tool_result_bytes"] = len(e.ToolResult.Content)
+		attributes["pi.harness.tool_truncated"] = e.ToolResult.Truncated
+	}
+	span.SetAttributes(attributes)
 	if failed {
 		span.SetStatus(telemetry.SpanStatus{
 			Code:  telemetry.StatusError,
@@ -323,6 +330,10 @@ func (c *Collector) endTool(e *ext.Event) {
 	}
 	if e.ToolCall != nil {
 		c.RecordToolCallBlocked(e.ToolCall.Name, failed, held.blocked)
+		if e.ToolResult != nil {
+			c.RecordToolDuration(e.ToolCall.Name, failed,
+				time.Duration(e.ToolResult.DurationMS)*time.Millisecond)
+		}
 	}
 }
 
@@ -482,6 +493,19 @@ func (c *Collector) RecordDuration(provider, model string, elapsed time.Duration
 // RecordToolCall counts one tool call.
 func (c *Collector) RecordToolCall(tool string, failed bool) {
 	c.RecordToolCallBlocked(tool, failed, false)
+}
+
+// RecordToolDuration records how long one tool execution took.
+func (c *Collector) RecordToolDuration(tool string, failed bool, elapsed time.Duration) {
+	if c.Context == nil {
+		return
+	}
+	metrics := telemetry.NewTypedMetrics(c.Context.Metrics(), telemetry.Schema)
+	duration := metrics.Histogram("pi.harness.tool.duration")
+	duration.Record(float64(elapsed.Milliseconds()), telemetry.SpanAttributes{
+		"pi.harness.tool":       tool,
+		"pi.harness.tool_error": failed,
+	}, nil)
 }
 
 // RecordToolCallBlocked counts one tool call and whether a permission

@@ -120,12 +120,14 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 
 	parentCfg := r.parent.Config()
 	systemPrompt := parentCfg.SystemPrompt + subagentPrompt(task, workspace, isolation)
+	artifactStore := contextmgr.NewFileArtifactStore(r.artifactDir(sess))
 	ag := agent.New(agent.Config{
 		Model:         model,
 		SystemPrompt:  systemPrompt,
 		AgentID:       task.ID,
 		ParentAgentID: task.ParentID,
 		Workspace:     workspace,
+		Artifacts:     artifactStore,
 		MaxTokens:     parentCfg.MaxTokens,
 		ContextWindow: r.contextOpts.ContextWindow,
 		MaxTurns:      parentCfg.MaxTurns,
@@ -183,7 +185,7 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 			}
 			return contextmgr.SummarizeOnce(ctx, p, model, messages, maxTokens)
 		}),
-		contextmgr.NewFileArtifactStore(r.artifactDir(sess)),
+		artifactStore,
 	)
 	ag.SetContextManager(contextMgr)
 

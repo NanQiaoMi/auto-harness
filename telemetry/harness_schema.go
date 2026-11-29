@@ -162,6 +162,22 @@ var Schema = SchemaDefinition{
 					Type:        AttributeBoolean,
 					Description: "Whether a permission rule blocked the call.",
 				},
+				"pi.harness.tool_duration_ms": {
+					Type:        AttributeNumber,
+					Description: "How long the tool execution took.",
+				},
+				"pi.harness.tool_original_bytes": {
+					Type:        AttributeNumber,
+					Description: "The uncapped size of the tool's textual result.",
+				},
+				"pi.harness.tool_result_bytes": {
+					Type:        AttributeNumber,
+					Description: "The size of the tool result the model received.",
+				},
+				"pi.harness.tool_truncated": {
+					Type:        AttributeBoolean,
+					Description: "Whether the result was capped before it reached the model.",
+				},
 			},
 			Status: StatusDefinition{
 				Default:   StatusOK,
@@ -240,6 +256,26 @@ var Schema = SchemaDefinition{
 				"pi.harness.model": {
 					Type:        AttributeString,
 					Description: "The requested model.",
+					Required:    true,
+					Cardinality: CardinalityLow,
+				},
+			},
+		},
+		"pi.harness.tool.duration": {
+			Kind:        MetricHistogram,
+			Description: "The duration of one tool execution.",
+			Unit:        "ms",
+			Boundaries:  []float64{10, 50, 100, 500, 1000, 5000, 30000, 120000},
+			Attributes: map[string]AttributeDefinition{
+				"pi.harness.tool": {
+					Type:        AttributeString,
+					Description: "The tool's name.",
+					Required:    true,
+					Cardinality: CardinalityLow,
+				},
+				"pi.harness.tool_error": {
+					Type:        AttributeBoolean,
+					Description: "Whether the call failed.",
 					Required:    true,
 					Cardinality: CardinalityLow,
 				},
