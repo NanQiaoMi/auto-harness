@@ -405,7 +405,9 @@ func parseCatalog(body []byte) ([]Model, error) {
 				Output  int `json:"output"`
 			} `json:"limit"`
 			Capabilities struct {
-				Tools struct {
+				// Pointers keep "not declared" distinct from an explicit
+				// false, which is what capability filtering needs.
+				Tools *struct {
 					Supported bool `json:"supported"`
 				} `json:"tools"`
 				Reasoning struct {
@@ -430,14 +432,19 @@ func parseCatalog(body []byte) ([]Model, error) {
 		if name == "" {
 			name = strings.ToUpper(d.ID[:1]) + d.ID[1:]
 		}
-		out = append(out, Model{
+		model := Model{
 			ID:            d.ID,
 			Name:          name,
 			Protocol:      protocolFromAPI(d.API),
 			ContextWindow: d.Limit.Context,
 			MaxOutput:     d.Limit.Output,
 			Reasoning:     d.Capabilities.Reasoning.Supported,
-		})
+		}
+		if d.Capabilities.Tools != nil {
+			supported := d.Capabilities.Tools.Supported
+			model.Tools = &supported
+		}
+		out = append(out, model)
 	}
 	return out, nil
 }

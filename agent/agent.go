@@ -101,6 +101,18 @@ type Config struct {
 	// PromptCache asks providers to reuse the stable prefix. Nil disables
 	// explicit caching; the runtime supplies the production default.
 	PromptCache *llm.PromptCacheOptions
+	// Fallbacks lists models tried in order when the configured model
+	// cannot serve a request. Empty disables fallback.
+	Fallbacks []string
+	// Health tracks model cooldowns across runs. Nil disables circuit
+	// breaking; the runtime shares one tracker between its agents.
+	Health *llm.Health
+	// MaxRunUSD bounds the estimated cost of one run. Zero means no
+	// limit; CostOf must be set to enforce it.
+	MaxRunUSD float64
+	// CostOf prices one completion for a model. Nil means costs are
+	// unknown, so the USD budget cannot be enforced.
+	CostOf func(model string, usage llm.Usage) (float64, bool)
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -127,8 +139,14 @@ type Result struct {
 	// Continued reports that a settle handler asked for another run.
 	Continued bool
 	// BudgetExceeded reports that the run stopped because MaxRunTokens
-	// was spent. The history up to that point is kept.
+	// or MaxRunUSD was spent. The history up to that point is kept.
 	BudgetExceeded bool
+	// CostUSD is the estimated cost of the priced turns in this run.
+	// CostKnown is false when no turn could be priced; a partial count
+	// stays known, with the unpriced models visible in the request
+	// events.
+	CostUSD   float64
+	CostKnown bool
 	// StopReason says why the run ended: completed, max_turns, budget,
 	// loop, stalled, aborted or error.
 	StopReason StopReason
@@ -177,6 +195,10 @@ type Agent struct {
 	queued []queuedInput
 	// running reports whether a Run is in progress.
 	running bool
+	// runModel is the model this run degraded to, if any. It stays empty
+	// while the configured model serves the run, and resets at the start
+	// of each run so the next one starts from the primary again.
+	runModel string
 
 	// mu guards the history, the configuration and the queue.
 	//
@@ -241,6 +263,9 @@ func (a *Agent) Config() Config {
 func (a *Agent) SetModel(model string) {
 	a.mu.Lock()
 	a.cfg.Model = model
+	// An explicit switch makes any degraded route from the current run
+	// obsolete.
+	a.runModel = ""
 	resolver := a.cfg.Resolver
 	a.mu.Unlock()
 	if resolver == nil {
@@ -296,17 +321,27 @@ func (a *Agent) Provider() llm.Provider {
 // the fixed provider.
 func (a *Agent) providerFor() (llm.Provider, error) {
 	a.mu.Lock()
-	resolver := a.cfg.Resolver
 	model := a.cfg.Model
+	a.mu.Unlock()
+	return a.providerForModel(model)
+}
+
+// providerForModel resolves a provider for a model other than the
+// configured one, as routing fallbacks need. Without a resolver only the
+// configured model can be served: a fixed provider has no way to know
+// which endpoint a fallback model lives on.
+func (a *Agent) providerForModel(model string) (llm.Provider, error) {
+	a.mu.Lock()
+	resolver := a.cfg.Resolver
+	configured := a.cfg.Model
 	provider := a.cfg.Provider
 	a.mu.Unlock()
 
 	if resolver != nil {
-		p, err := resolver(model)
-		if err != nil {
-			return nil, err
-		}
-		return p, nil
+		return resolver(model)
+	}
+	if model != configured {
+		return nil, fmt.Errorf("agent: no resolver for fallback model %q", model)
 	}
 	if provider == nil {
 		return nil, fmt.Errorf("agent: no provider configured")
@@ -472,6 +507,14 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 		a.mu.Unlock()
 	}()
 
+	// Every user run starts from the configured model. A fallback that
+	// carried the previous run stays with that run; a model that is
+	// still unhealthy is skipped by the health tracker, not remembered
+	// here.
+	a.mu.Lock()
+	a.runModel = ""
+	a.mu.Unlock()
+
 	// input: extensions see the prompt before it becomes a message.
 	// A handler may rewrite the text (add context, redact a secret,
 	// expand an alias) or deal with it itself, in which case the agent
@@ -546,6 +589,15 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 				return StopBudget, fmt.Errorf("%w (spent %d of %d tokens over %d turns)",
 					ErrBudgetExceeded, res.Usage.Total(), budget, res.Turns)
 			}
+			// The USD limit is checked on the same boundary. Only priced
+			// turns count: an unpriced model cannot be stopped honestly,
+			// so the run continues and the report says the cost is
+			// unknown.
+			if limit := a.Config().MaxRunUSD; limit > 0 && res.CostKnown && res.CostUSD >= limit {
+				res.BudgetExceeded = true
+				return StopBudget, fmt.Errorf("%w (estimated $%.4f of $%.2f over %d turns)",
+					ErrBudgetExceeded, res.CostUSD, limit, res.Turns)
+			}
 			res.Turns++
 			a.emit(&ext.Event{Type: ext.EventTurnStart})
 
@@ -557,6 +609,15 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 				return StopError, err
 			}
 			res.Usage.Add(usage)
+			// Cost is accumulated whenever a price source exists, so the
+			// budget check and the caller's report see the same number.
+			// Enforcement still needs MaxRunUSD to be set.
+			if costCfg := a.Config(); costCfg.CostOf != nil {
+				if cost, known := costCfg.CostOf(req.Model, usage); known {
+					res.CostUSD += cost
+					res.CostKnown = true
+				}
+			}
 
 			a.append(assistantMsg)
 			if assistantMsg.Content != "" {
@@ -882,69 +943,13 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		Thinking:    cfg.Thinking,
 		PromptCache: promptCache,
 	}
-	if hasMessageImages(req.Messages) && !modelSupportsImages(cfg) {
-		return llm.Message{}, llm.Usage{}, ext.Request{},
-			fmt.Errorf("agent: model %q does not support image inputs", cfg.Model)
-	}
-	provider, err := a.providerFor()
+	// The request tries the run's current model, then the routing
+	// fallbacks. Transient failures are retried on the same model first
+	// (see retry.go); only an error that will not heal there moves on.
+	msg, usage, info, err := a.completeWithFallback(ctx, req, a.modelCandidates())
 	if err != nil {
-		return llm.Message{}, llm.Usage{}, ext.Request{}, err
+		return llm.Message{}, usage, info, err
 	}
-
-	// The facts about the request that are safe to record.
-	info := ext.Request{
-		Provider: provider.Name(),
-		Model:    cfg.Model,
-		Tools:    len(req.Tools),
-	}
-
-	// The request is retried on transient failures (see retry.go).
-	//
-	// Only a failure that arrives before any content has been streamed
-	// is retried: once deltas are on their way to the transcript, a
-	// second attempt would show the answer twice. A mid-stream failure
-	// is reported instead.
-	var msg llm.Message
-	var usage llm.Usage
-	started := time.Now()
-	for attempt := 0; ; attempt++ {
-		a.emit(&ext.Event{Type: ext.EventRequestStart, Request: info})
-		started = time.Now()
-
-		streamed, err := a.streamOnce(ctx, provider, req, &msg, &usage, &info)
-		if err == nil {
-			break
-		}
-		info.Duration = time.Since(started)
-
-		cfg := a.Config()
-		if streamed || attempt >= cfg.MaxRetries || !isRetryable(err) {
-			return llm.Message{}, usage, info, err
-		}
-		delay := retryDelay(cfg.RetryBaseDelay, cfg.RetryMaxDelay, attempt+1)
-		a.emit(&ext.Event{
-			Type:   ext.EventRetry,
-			Reason: err.Error(),
-			Data: map[string]any{
-				"attempt":     attempt + 1,
-				"maxAttempts": cfg.MaxRetries,
-				"delayMs":     delay.Milliseconds(),
-			},
-		})
-		if !sleepCtx(ctx, delay) {
-			return llm.Message{}, usage, info, ctx.Err()
-		}
-		// The retried request starts from a clean message: the failed
-		// attempt may have collected tool calls it never returned.
-		msg = llm.Message{}
-		usage = llm.Usage{}
-		info.StopReason = ""
-		info.Usage = llm.Usage{}
-		info.Duration = 0
-	}
-	msg.Role = llm.RoleAssistant
-	info.Usage = usage
-	info.Duration = time.Since(started)
 
 	// message_end: extensions may replace the final message.
 	endEv := &ext.Event{Type: ext.EventMessageEnd, Message: &msg}
@@ -1245,19 +1250,26 @@ func hasMessageImages(msgs []llm.Message) bool {
 	return false
 }
 
-func modelSupportsImages(cfg Config) bool {
-	if cfg.Model == "" {
-		return true
+// modelInfo resolves metadata for any model, using the injected lookup
+// first (the runtime's registry) and the built-in catalog second. An
+// unknown model reports false; callers treat its capabilities as
+// undeclared rather than unsupported.
+func modelInfo(cfg Config, model string) (llm.Model, bool) {
+	if model == "" {
+		return llm.Model{}, false
 	}
 	if cfg.ModelLookup != nil {
-		m, ok := cfg.ModelLookup(cfg.Model)
-		if !ok {
-			return true
-		}
-		return m.SupportsImage()
+		return cfg.ModelLookup(model)
 	}
-	m, ok := llm.Lookup(cfg.Model)
-	if !ok || m == nil {
+	if m, ok := llm.Lookup(model); ok && m != nil {
+		return *m, true
+	}
+	return llm.Model{}, false
+}
+
+func modelSupportsImages(cfg Config, model string) bool {
+	m, ok := modelInfo(cfg, model)
+	if !ok {
 		return true
 	}
 	return m.SupportsImage()

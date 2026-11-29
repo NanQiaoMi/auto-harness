@@ -446,6 +446,37 @@ func TestRetryRecordCarriesTheAttempt(t *testing.T) {
 	}
 }
 
+// TestFallbackRecordCarriesTheRoute checks that a fallback record names
+// the model a request left and the one it moved to.
+func TestFallbackRecordCarriesTheRoute(t *testing.T) {
+	bus := ext.NewBus()
+	var out bytes.Buffer
+	writer := NewWriter(&out)
+	writer.Install(bus)
+
+	mustEmit(t, bus, &ext.Event{
+		Type:   ext.EventFallback,
+		Reason: "insufficient_quota",
+		Data: map[string]any{
+			"from": "claude-sonnet-5-5",
+			"to":   "gpt-5.2",
+		},
+	})
+
+	parsed := records(t, &out)
+	if len(parsed) != 1 {
+		t.Fatalf("the records are %v", parsed)
+	}
+	record := parsed[0]
+	if record["type"] != EventFallback {
+		t.Errorf("type = %v, want %s", record["type"], EventFallback)
+	}
+	fallback, _ := record["fallback"].(map[string]any)
+	if fallback["from"] != "claude-sonnet-5-5" || fallback["to"] != "gpt-5.2" {
+		t.Errorf("fallback = %v", fallback)
+	}
+}
+
 // TestToolRetryRecordNamesTheTool checks that a tool retry is
 // distinguishable from a retry of the model request: a consumer that
 // reports "the model request failed" would be wrong about a bash

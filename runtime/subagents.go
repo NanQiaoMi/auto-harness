@@ -31,6 +31,7 @@ type subagentRuntime struct {
 	bus                *ext.Bus
 	registry           *tools.Registry
 	llmReg             *llm.Registry
+	routing            *routingOptions
 	contextOpts        contextmgr.Options
 	checkpointLimit    int
 	checkpointsEnabled bool
@@ -133,8 +134,16 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 		MaxTurns:      parentCfg.MaxTurns,
 		Guard:         parentCfg.Guard,
 		PromptCache:   parentCfg.PromptCache,
-		Temperature:   parentCfg.Temperature,
-		Thinking:      parentCfg.Thinking,
+		// Routing travels: a child must be able to finish when the
+		// provider is down, and it should not retry a model the parent
+		// just found unhealthy. The USD cap travels too, because it is
+		// a per-run ceiling, not a tree-wide pool.
+		Fallbacks:   parentCfg.Fallbacks,
+		Health:      parentCfg.Health,
+		MaxRunUSD:   parentCfg.MaxRunUSD,
+		CostOf:      parentCfg.CostOf,
+		Temperature: parentCfg.Temperature,
+		Thinking:    parentCfg.Thinking,
 		// The same tools fail the same way one level down, so the
 		// retry policy travels with them. The token budget does not:
 		// a delegated run has its own spend, and handing every child
@@ -161,12 +170,15 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	if r.checkpointsEnabled {
 		ag.Checkpointer = checkpointMgr
 	}
+	summarize := func(ctx context.Context, messages []llm.Message, maxTokens int) (string, error) {
+		return summarizeWithRoutes(r.llmReg, r.routing, model, nil, ctx, messages, maxTokens)
+	}
 	ag.Compactor = func(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
-		current, err := r.llmReg.ProviderFor(model, "")
+		summary, err := summarize(ctx, messages, 2048)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("agent: summarizer: %w", err)
 		}
-		return agent.NewSummarizer(current, model)(ctx, messages)
+		return []llm.Message{contextmgr.SummaryMessage(summary)}, nil
 	}
 	ag.Logf = func(format string, args ...any) {
 		if !r.quiet {
@@ -179,13 +191,7 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	contextMgr := contextmgr.NewManager(
 		r.contextOpts,
 		nil,
-		contextmgr.SummarizerFunc(func(ctx context.Context, messages []llm.Message, maxTokens int) (string, error) {
-			p, err := r.llmReg.ProviderFor(model, "")
-			if err != nil {
-				return "", err
-			}
-			return contextmgr.SummarizeOnce(ctx, p, model, messages, maxTokens)
-		}),
+		contextmgr.SummarizerFunc(summarize),
 		artifactStore,
 	)
 	ag.SetContextManager(contextMgr)

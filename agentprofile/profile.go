@@ -72,6 +72,11 @@ type Profile struct {
 	// over the global configuration, so a profile can change only the
 	// TTL without repeating the key or the enabled flag.
 	PromptCache *config.PromptCacheConfig `json:"prompt_cache,omitempty"`
+	// Routing selects models and the per-run cost limit. A present block
+	// merges over the global configuration: fields it leaves empty keep
+	// the global value, and an explicit fallback list replaces the global
+	// one.
+	Routing *config.RoutingConfig `json:"routing,omitempty"`
 	// Env is inherited by plugin and MCP child processes. It is never
 	// written back into the harness process environment.
 	Env map[string]string `json:"env,omitempty"`
@@ -276,6 +281,11 @@ func validate(p *Profile, baseDir string) error {
 			return fmt.Errorf("prompt_cache: %w", err)
 		}
 	}
+	if p.Routing != nil {
+		if err := p.Routing.Validate(); err != nil {
+			return err
+		}
+	}
 	if p.Env != nil {
 		expanded := make(map[string]string, len(p.Env))
 		for key, value := range p.Env {
@@ -431,6 +441,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 		}
 		overlayPromptCache(&next, p.PromptCache)
 		cfg.PromptCache = &next
+	}
+	if p.Routing != nil {
+		cfg.Routing = cfg.Routing.Merge(p.Routing)
 	}
 }
 

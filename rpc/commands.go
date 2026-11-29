@@ -232,6 +232,7 @@ type StatsPayload struct {
 	OutputToken      int `json:"outputTokens"`
 	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
 	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
+	Fallbacks        int `json:"fallbacks,omitempty"`
 }
 
 // ContextPayload reports the active context policy. Enabled is false

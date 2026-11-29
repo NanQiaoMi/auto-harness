@@ -56,6 +56,9 @@ const (
 	// EventRetry fires when a failed model request or tool call is
 	// about to be tried again.
 	EventRetry = "retry"
+	// EventFallback fires when routing moves a request to the next
+	// candidate model.
+	EventFallback = "fallback"
 	// EventTurnStart fires when one turn starts.
 	EventTurnStart = "turn_start"
 	// EventTurnEnd fires when one turn ends.
@@ -155,6 +158,22 @@ type Record struct {
 	Verification *verify.Report `json:"verification,omitempty"`
 	// Guard describes a guard_triggered event.
 	Guard *ext.GuardReport `json:"guard,omitempty"`
+	// Fallback describes a fallback event: the model a request moved
+	// from and to, and whether the next candidate was only skipped.
+	Fallback *Fallback `json:"fallback,omitempty"`
+}
+
+// Fallback is one routing decision.
+type Fallback struct {
+	// From is the model that failed or was skipped.
+	From string `json:"from"`
+	// To is the next candidate; empty when none was left.
+	To string `json:"to,omitempty"`
+	// Skipped says the candidate was never tried (cooldown, capability,
+	// no provider). A skipped candidate is not a failed model.
+	Skipped bool `json:"skipped,omitempty"`
+	// Exhausted says no candidate remained.
+	Exhausted bool `json:"exhausted,omitempty"`
 }
 
 // Message is a message on the wire.
@@ -318,6 +337,7 @@ func (w *Writer) eventTypes() []ext.EventType {
 		ext.EventTodoUpdate,
 		ext.EventVerification,
 		ext.EventGuardTriggered,
+		ext.EventFallback,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -404,6 +424,15 @@ func (w *Writer) emit(e *ext.Event) {
 		}
 	case ext.EventGuardTriggered:
 		record.Guard = e.Guard
+	case ext.EventFallback:
+		fallback := &Fallback{}
+		if e.Data != nil {
+			fallback.From, _ = e.Data["from"].(string)
+			fallback.To, _ = e.Data["to"].(string)
+			fallback.Skipped, _ = e.Data["skipped"].(bool)
+			fallback.Exhausted, _ = e.Data["exhausted"].(bool)
+		}
+		record.Fallback = fallback
 	case ext.EventAgentSettled:
 		record.Aborted = e.Aborted
 		record.StopReason = e.StopReason

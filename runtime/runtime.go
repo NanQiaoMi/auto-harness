@@ -171,6 +171,8 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if profile.profile() != nil {
 		profile.resolved.ApplyToConfig(cfg)
 	}
+	explicitModel := opts.Model != "" ||
+		(profile.profile() != nil && profile.profile().Model != "")
 	if opts.Model != "" {
 		cfg.Model = opts.Model
 	}
@@ -179,6 +181,10 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	} else if opts.Model != "" {
 		cfg.Provider = llm.GuessProvider(opts.Model)
 	}
+	// routing.primary is the declarative default. It fills in for the
+	// config file's model, but never overrides a model the user named
+	// through the CLI or a profile.
+	adoptPrimary(cfg, explicitModel)
 	if opts.BaseURL != "" {
 		cfg.BaseURL = opts.BaseURL
 	}
@@ -447,6 +453,10 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if err != nil {
 		return nil, err
 	}
+	routing, err := loadRouting(cfg)
+	if err != nil {
+		return nil, err
+	}
 
 	// --- telemetry -------------------------------------------------
 	// Opt-in local diagnostics. The collector is an extension like any
@@ -563,6 +573,12 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		Verification:   verification != nil,
 		Guard:          guardOptions,
 		PromptCache:    promptCache,
+		Fallbacks:      routing.Fallbacks,
+		Health:         routing.Health,
+		MaxRunUSD:      routing.MaxUSDPerRun,
+		CostOf: func(model string, usage llm.Usage) (float64, bool) {
+			return usage.CostUSD(model)
+		},
 		ContextBudget: func(modelID string) (int, int) {
 			if info, ok := llmReg.Model(modelID); ok {
 				return info.ContextWindow, info.MaxOutput
@@ -592,13 +608,19 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			fmt.Fprintln(os.Stderr, "[checkpoint] created initial workspace snapshot")
 		}
 	}
+	// Compaction is background work: it runs on the utility model when
+	// one is configured, so a cheap model summarizes for an expensive
+	// one. A utility model that cannot be reached falls back to the main
+	// model rather than breaking compaction.
+	summarize := func(ctx context.Context, messages []llm.Message, maxTokens int) (string, error) {
+		return summarizeWithRoutes(llmReg, routing, ag.Config().Model, logf, ctx, messages, maxTokens)
+	}
 	ag.Compactor = func(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
-		model := ag.Config().Model
-		current, err := llmReg.ProviderFor(model, "")
+		summary, err := summarize(ctx, messages, 2048)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("agent: summarizer: %w", err)
 		}
-		return agent.NewSummarizer(current, model)(ctx, messages)
+		return []llm.Message{contextmgr.SummaryMessage(summary)}, nil
 	}
 	ag.Logf = logf
 	ag.SetHistory(r.Session.Messages)
@@ -610,14 +632,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	contextMgr := contextmgr.NewManager(
 		contextOpts,
 		nil,
-		contextmgr.SummarizerFunc(func(ctx context.Context, messages []llm.Message, maxTokens int) (string, error) {
-			model := ag.Config().Model
-			p, err := llmReg.ProviderFor(model, "")
-			if err != nil {
-				return "", err
-			}
-			return contextmgr.SummarizeOnce(ctx, p, model, messages, maxTokens)
-		}),
+		contextmgr.SummarizerFunc(summarize),
 		artifactStore,
 	)
 	ag.SetContextManager(contextMgr)
@@ -650,6 +665,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			bus:                bus,
 			registry:           registry,
 			llmReg:             llmReg,
+			routing:            routing,
 			contextOpts:        contextOpts,
 			checkpointLimit:    checkpointLimit,
 			checkpointsEnabled: !opts.NoGitCheckpoints,

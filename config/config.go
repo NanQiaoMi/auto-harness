@@ -61,6 +61,9 @@ type Config struct {
 	// with defaults when the block is absent; a present block can tune or
 	// disable it.
 	PromptCache *PromptCacheConfig `json:"prompt_cache,omitempty"`
+	// Routing selects the primary model, ordered fallbacks, the utility
+	// model for background work and a per-run cost limit.
+	Routing *RoutingConfig `json:"routing,omitempty"`
 	// Subagents bounds delegated background agents.
 	Subagents *SubagentConfig `json:"subagents,omitempty"`
 	// SystemPrompt replaces the built-in system prompt when non-empty.
@@ -343,6 +346,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.PromptCache != nil {
 		dst.PromptCache = src.PromptCache
+	}
+	if src.Routing != nil {
+		dst.Routing = src.Routing
 	}
 	if src.Subagents != nil {
 		dst.Subagents = src.Subagents

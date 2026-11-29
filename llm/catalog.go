@@ -18,6 +18,12 @@ type Model struct {
 	MaxOutput     int      `json:"max_output"`
 	Reasoning     bool     `json:"reasoning"`
 	Input         []string `json:"input,omitempty"`
+	// Tools and StructuredOutput are declared capabilities. Nil means
+	// the catalog did not say; an undeclared capability is treated as
+	// supported so a custom gateway model is not silently excluded from
+	// routing. A false value is an explicit "no".
+	Tools            *bool `json:"tools,omitempty"`
+	StructuredOutput *bool `json:"structured_output,omitempty"`
 }
 
 // SupportsImage reports whether the model accepts image inputs. Models
@@ -33,6 +39,19 @@ func (m Model) SupportsImage() bool {
 		}
 	}
 	return false
+}
+
+// SupportsTools reports whether the model accepts tool definitions.
+// Undeclared means supported, for the same reason as images.
+func (m Model) SupportsTools() bool {
+	return m.Tools == nil || *m.Tools
+}
+
+// SupportsStructuredOutput reports whether the model can be asked for
+// schema-constrained output. Undeclared means supported; callers that
+// need the guarantee (structured output) should still verify it.
+func (m Model) SupportsStructuredOutput() bool {
+	return m.StructuredOutput == nil || *m.StructuredOutput
 }
 
 // Catalog lists built-in known models.
