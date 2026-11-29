@@ -106,7 +106,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 | 维度 | 评级 | 说明 |
 |------|------|------|
 | 模型接入 | 🟡 | 多 provider 有；缓存、结构化输出、路由、降级缺 |
-| 工具系统 | 🟡 | 注册/渲染/并行有；校验、超时、结果结构化缺 |
+| 工具系统 | 🟡 | 注册/渲染/并行/校验/超时/结构化有；领域工具与 pack 缺 |
 | 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局与检索缺 |
 | 记忆 | ❌ | 无跨会话记忆 |
 | 规划/验证 | ❌ | 无 todo、无自动验证、无完成门槛 |
@@ -354,6 +354,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - `Tool` 增加 `Timeout`、`MaxResultBytes`；`Result` 增加 `Structured json.RawMessage`。
 - 注册表统一包装：超时、截断（附 artifact 路径）、耗时与错误指标。
 - 验收：坏参数得到模型可读错误；超长输出不撑爆上下文；单工具超时不影响整次运行。
+- 状态：已完成。新增 `tools/schema.go`（零依赖 JSON Schema 子集校验，支持 `type` / `required` / `enum` / `minimum` / `maximum` / `pattern` / `items` / `additionalProperties`，空参数按 `{}`，一次最多 5 条错误，非法 schema 正则返回可读错误）和 `tools/limits.go`（默认 256 KiB、UTF-8 安全截断）。`Tool` 增加 `Timeout` / `MaxResultBytes`，`Result` 增加 `Structured` / `DurationMS` / `Truncated` / `OriginalBytes` / `ArtifactPath`；agent 在 `tool_call` hook 之后、检查点之前校验参数，超时按单次尝试生效且不重试，截断前把完整输出写入 runtime / 子代理共享的 artifact store；MCP `structuredContent`、进程扩展 `structured` 与 manifest 的 `timeout_ms` / `max_result_bytes` 均已桥接，Python/TypeScript SDK 和 extension/jsonout schema 同步。观测：`tool_execution_end`、JSON/RPC 结果携带耗时与截断字段，遥测新增 `pi.harness.tool.duration` 直方图及 span 属性。文档：`docs/tool-contracts.md`。验证：确定性测试覆盖坏参数不执行/不留检查点、hook 改写后校验、超时不重试且不终止运行、1 MiB 级输出截断并保留 artifact、结构化结果与遥测指标；全量验证结果见提交记录。真实模型对坏参数的自我修复率仍待 key，不能声称已完成。
 
 ### P1-5 Prompt 缓存（`llm/cache.go`）
 

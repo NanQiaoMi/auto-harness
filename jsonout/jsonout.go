@@ -182,6 +182,17 @@ type ToolCall struct {
 type ToolResult struct {
 	Content string `json:"content"`
 	IsError bool   `json:"isError,omitempty"`
+	// Structured is the machine-readable result, when the tool produced
+	// one.
+	Structured json.RawMessage `json:"structured,omitempty"`
+	// DurationMS is how long the execution took.
+	DurationMS int64 `json:"durationMs,omitempty"`
+	// Truncated says Content was capped and the full output was saved.
+	Truncated bool `json:"truncated,omitempty"`
+	// OriginalBytes is the uncapped output size.
+	OriginalBytes int `json:"originalBytes,omitempty"`
+	// ArtifactPath is where the full output was saved.
+	ArtifactPath string `json:"artifactPath,omitempty"`
 }
 
 // Usage is the token accounting.
@@ -349,8 +360,13 @@ func (w *Writer) emit(e *ext.Event) {
 		}
 		if e.ToolResult != nil {
 			record.ToolResult = &ToolResult{
-				Content: e.ToolResult.Content,
-				IsError: e.ToolResult.IsError,
+				Content:       e.ToolResult.Content,
+				IsError:       e.ToolResult.IsError,
+				Structured:    e.ToolResult.Structured,
+				DurationMS:    e.ToolResult.DurationMS,
+				Truncated:     e.ToolResult.Truncated,
+				OriginalBytes: e.ToolResult.OriginalBytes,
+				ArtifactPath:  e.ToolResult.ArtifactPath,
 			}
 		}
 	case ext.EventRequestStart:

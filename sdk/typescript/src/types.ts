@@ -34,6 +34,7 @@ export interface PromptResult {
 export interface ToolResult {
   content: string;
   is_error?: boolean;
+  structured?: unknown;
 }
 
 export interface ConsultResult {
@@ -49,6 +50,8 @@ export interface ManifestTool {
   description: string;
   parameters?: Record<string, unknown>;
   retryable?: boolean;
+  timeout_ms?: number;
+  max_result_bytes?: number;
 }
 
 export interface ManifestCommand {

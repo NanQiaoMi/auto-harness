@@ -48,7 +48,9 @@
               "label": { "type": "string" },
               "description": { "type": "string" },
               "parameters": { "type": "object" },
-              "retryable": { "type": "boolean" }
+              "retryable": { "type": "boolean" },
+              "timeout_ms": { "type": "integer", "minimum": 0 },
+              "max_result_bytes": { "type": "integer" }
             }
           }
         },
@@ -74,7 +76,8 @@
       "required": ["content"],
       "properties": {
         "content": { "type": "string" },
-        "is_error": { "type": "boolean" }
+        "is_error": { "type": "boolean" },
+        "structured": {}
       }
     },
     "ConsultResult": {

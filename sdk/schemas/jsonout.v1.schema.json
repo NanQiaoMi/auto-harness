@@ -9,6 +9,19 @@
     { "$ref": "#/$defs/Record" }
   ],
   "$defs": {
+    "ToolResult": {
+      "type": "object",
+      "required": ["content"],
+      "properties": {
+        "content": { "type": "string" },
+        "isError": { "type": "boolean" },
+        "structured": {},
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "originalBytes": { "type": "integer", "minimum": 0 },
+        "artifactPath": { "type": "string" }
+      }
+    },
     "SchemaVersion": {
       "type": "string",
       "const": "1.0"
@@ -68,7 +81,7 @@
         "usage": { "type": "object" },
         "request": { "type": "object" },
         "toolCall": { "type": "object" },
-        "result": { "type": "object" },
+        "result": { "$ref": "#/$defs/ToolResult" },
         "todo": { "type": "object" },
         "verification": { "type": "object" },
         "guard": { "type": "object" }

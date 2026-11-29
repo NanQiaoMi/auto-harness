@@ -357,11 +357,13 @@ func (e *ProcessExtension) refuse(ev *Event, reason string) {
 // remoteTool wraps a remote tool so calling it proxies to the child.
 func (e *ProcessExtension) remoteTool(mt ManifestTool) *tools.Tool {
 	return &tools.Tool{
-		Name:        mt.Name,
-		Label:       mt.Label,
-		Description: mt.Description,
-		Parameters:  mt.Parameters,
-		Retryable:   mt.Retryable,
+		Name:           mt.Name,
+		Label:          mt.Label,
+		Description:    mt.Description,
+		Parameters:     mt.Parameters,
+		Retryable:      mt.Retryable,
+		Timeout:        time.Duration(mt.TimeoutMS) * time.Millisecond,
+		MaxResultBytes: mt.MaxResultBytes,
 		Execute: func(ctx context.Context, callID string, args json.RawMessage, onUpdate func(tools.Update)) (tools.Result, error) {
 			conn := e.connection()
 			if conn == nil {
@@ -379,7 +381,11 @@ func (e *ProcessExtension) remoteTool(mt ManifestTool) *tools.Tool {
 			if err != nil {
 				return tools.Result{}, err
 			}
-			return tools.Result{Content: out.Content, IsError: out.IsError}, nil
+			return tools.Result{
+				Content:    out.Content,
+				IsError:    out.IsError,
+				Structured: out.Structured,
+			}, nil
 		},
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
 )
@@ -28,6 +29,23 @@ type Result struct {
 	// ExitCode is the command's exit status, for the tools that run
 	// commands. It is zero for the tools that do not.
 	ExitCode int
+
+	// Structured is the machine-readable form of the result. It is not
+	// sent to the model; event consumers and SDK clients can use it
+	// without parsing Content.
+	Structured json.RawMessage
+
+	// DurationMS is the wall-clock time the whole call took, including
+	// retries. The agent fills it in; a tool does not need to set it.
+	DurationMS int64
+	// Truncated reports that Content was cut to the tool's result limit.
+	Truncated bool
+	// OriginalBytes is the byte length of Content before truncation. It
+	// is set even when the result was not truncated.
+	OriginalBytes int
+	// ArtifactPath is where the full output was saved when Content was
+	// truncated. It is empty when no artifact store was available.
+	ArtifactPath string
 }
 
 // Tool is a callable tool definition (pi's ToolDefinition + execute).
@@ -62,6 +80,16 @@ type Tool struct {
 	// is idempotent: the agent re-runs the call with the same arguments,
 	// so a half-applied mutation would be applied twice.
 	Retryable bool
+	// Timeout bounds one execution attempt. Zero disables the generic
+	// timeout; tools with their own timeout (bash, git, MCP) keep it.
+	// A timeout becomes an error result for the model, not a run-level
+	// error, and is not retried.
+	Timeout time.Duration
+	// MaxResultBytes caps the textual Content returned to the model.
+	// Zero uses DefaultMaxResultBytes; a negative value disables the
+	// cap. The full output is saved to the session artifact store when
+	// it is available.
+	MaxResultBytes int
 	// Execute runs the tool. args is the raw JSON arguments object.
 	// onUpdate may be called to stream progress; it may be nil.
 	Execute func(ctx context.Context, callID string, args json.RawMessage, onUpdate func(Update)) (Result, error)

@@ -21,6 +21,7 @@ agent/                核心 agent 循环（turn loop + 工具执行 + 全程事
   agent.go              Run / 队列 / settle 边界 / 工具循环 / StopReason
   guard.go              运行守卫：重复调用 + 无进展检测，提醒或终止
   retry.go              重试：错误分类 + 指数退避（模型请求与工具调用共用）
+  toolresult.go         工具结果收尾：上限截断、artifact 保存、耗时/截断指标
 agentprofile/         Agent 环境描述：模型 / 提示词 / 工具 / 插件 / MCP / Skills / 压缩策略
 verify/               验证闭环：跟踪修改 → 运行项目检查 → 失败反馈 → 有限次重试
   detect.go             生态探测：Go / Node / Python / Makefile
@@ -34,6 +35,8 @@ llm/                  统一 LLM API：中立消息模型、流式事件、模�
   catalog.go            模型目录 + provider 推断/工厂
 tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具集   ← pi.registerTool
   bash.go / fs.go       内置工具：bash / read / write / edit
+  schema.go             零依赖 JSON Schema 子集校验（执行前、模型可读错误）
+  limits.go             结果上限与 UTF-8 安全截断
   todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
   render.go             工具渲染器契约：RenderCall / RenderResult + 解析器链
   builtin_renderers.go  内置工具的渲染器（read/write/edit/bash）
@@ -583,6 +586,17 @@ input → before_agent_start → agent_start → turns → agent_end
 `maxAttempts` / `delayMs` 语义与模型请求一致。运行被中止时退避立即中断，不会让用户
 等满一个退避周期。
 
+**工具契约**在调用真正发生前兜底。参数先按工具声明的 JSON Schema 子集校验（`type` /
+`required` / `enum` / `minimum` / `maximum` / `pattern` / `items` /
+`additionalProperties`），错误带字段路径，作为 `IsError` 结果回到模型而不是终止运行；校验
+发生在 `tool_call` hook 之后，所以扩展仍可改写参数，也发生在工作区检查点之前，坏调用不会
+留下快照。声明了 `Timeout` 的工具按单次尝试计时，超时变成一条可读的工具错误且不重试；
+`MaxResultBytes` 默认 256 KiB，超出时完整输出写入会话 artifact，模型只看到截断文本和
+artifact 路径。工具还可以返回 `Structured` JSON，MCP 的 `structuredContent` 和进程扩展的
+`structured` 都会原样带到 `Result`。耗时、原始字节数、是否截断和 artifact 路径会进入
+`tool_execution_end`、JSON/RPC 输出和遥测（`pi.harness.tool.duration` 直方图）。细节见
+[docs/tool-contracts.md](docs/tool-contracts.md)。
+
 **预算闸门**给一次运行一个 token 上限（`max_run_tokens`，或 CLI `-max-run-tokens`）。
 计数是 `input + output + cacheRead + cacheWrite`——缓存命中的 token 也是 provider 处理
 过的，不算进去的话一次缓存命中率高的运行看起来像免费的。检查发生在**每轮之间**，所以
@@ -894,9 +908,11 @@ harness → 扩展: {"id":4,"method":"command.execute","params":{"name":"greet",
 
 manifest 里的工具条目可以写 `"retryable": true`，表示失败是暂时的、且调用幂等；
 harness 会把这条声明搬到注册出来的工具上，agent 于是会退避重跑。不写就是不可重试
-——默认选安全的一边。`tool.execute` 的传输失败（进程不在、连接断了）按 `error`
-返回，所以进程重启后还能再试一次；扩展自己答 `{"is_error":true}` 是它的答案，不会
-重跑。
+——默认选安全的一边。还可以写 `"timeout_ms"` 限制单次执行，写
+`"max_result_bytes"` 覆盖默认的 256 KiB 文本上限。结果里返回
+`"structured": {...}` 会进入 `tools.Result.Structured`，供调用方直接消费。`tool.execute`
+的传输失败（进程不在、连接断了）按 `error` 返回，所以进程重启后还能再试一次；扩展自己
+答 `{"is_error":true}` 是它的答案，不会重跑。
 
 命令和工具的区别是**谁在跑**：工具是模型决定调的，命令是用户自己敲的，所以命令拿到
 的是用户原文，返回的文本直接打给用户，不进入对话。扩展也可以主动推送事件到 harness

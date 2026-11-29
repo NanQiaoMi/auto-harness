@@ -524,6 +524,51 @@ func TestPromptStreamsTheEvents(t *testing.T) {
 	}
 }
 
+// TestToolEventCarriesMetrics checks that a client can see how long a
+// tool took and whether its output was capped, without reading the
+// session file.
+func TestToolEventCarriesMetrics(t *testing.T) {
+	server, bus, _ := newTestServer(t, &fakeProvider{})
+	var out bytes.Buffer
+	server.out = &out
+
+	call := &llm.ToolCall{ID: "c1", Name: "bash", Arguments: json.RawMessage(`{}`)}
+	if err := bus.Emit(&ext.Event{
+		Type:     ext.EventToolExecutionEnd,
+		ToolCall: call,
+		ToolResult: &tools.Result{
+			Content:       "short",
+			Structured:    json.RawMessage(`{"answer":42}`),
+			DurationMS:    7,
+			Truncated:     true,
+			OriginalBytes: 512,
+			ArtifactPath:  "/tmp/full.txt",
+		},
+	}); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+
+	parsed := records(t, &out)
+	if len(parsed) != 1 {
+		t.Fatalf("the records are %v", parsed)
+	}
+	data, _ := parsed[0]["data"].(map[string]any)
+	result, _ := data["result"].(map[string]any)
+	if result["durationMs"] != float64(7) {
+		t.Errorf("duration = %v", result["durationMs"])
+	}
+	if result["truncated"] != true || result["originalBytes"] != float64(512) {
+		t.Errorf("truncation metrics = %v", result)
+	}
+	if result["artifactPath"] != "/tmp/full.txt" {
+		t.Errorf("artifact path = %v", result["artifactPath"])
+	}
+	structured, _ := result["structured"].(map[string]any)
+	if structured["answer"] != float64(42) {
+		t.Errorf("structured = %v", result["structured"])
+	}
+}
+
 // TestPromptRejectsAnEmptyMessage checks that an empty prompt is an
 // error.
 func TestPromptRejectsAnEmptyMessage(t *testing.T) {

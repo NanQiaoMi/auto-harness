@@ -886,10 +886,26 @@ func (s *Server) emitEvent(e *ext.Event) {
 		}
 	}
 	if e.ToolResult != nil {
-		data["result"] = map[string]any{
+		result := map[string]any{
 			"content": e.ToolResult.Content,
 			"isError": e.ToolResult.IsError,
 		}
+		if len(e.ToolResult.Structured) > 0 {
+			result["structured"] = e.ToolResult.Structured
+		}
+		if e.ToolResult.DurationMS > 0 {
+			result["durationMs"] = e.ToolResult.DurationMS
+		}
+		if e.ToolResult.Truncated {
+			result["truncated"] = true
+		}
+		if e.ToolResult.OriginalBytes > 0 {
+			result["originalBytes"] = e.ToolResult.OriginalBytes
+		}
+		if e.ToolResult.ArtifactPath != "" {
+			result["artifactPath"] = e.ToolResult.ArtifactPath
+		}
+		data["result"] = result
 	}
 	if e.Usage.InputTokens != 0 || e.Usage.OutputTokens != 0 {
 		data["usage"] = map[string]any{
