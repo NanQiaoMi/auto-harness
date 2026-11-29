@@ -102,6 +102,13 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "task plan",
+				Tools:   []string{"todo"},
+				Action:  ActionAllow,
+				Reason:  "the task plan is session state, not a workspace change",
+				Builtin: true,
+			},
+			{
 				Name:    "destructive shell commands",
 				Tools:   []string{"bash"},
 				Args:    map[string]string{"command": `(?i)\brm\s+(-[a-z]*[rf]|--recursive)`},

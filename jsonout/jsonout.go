@@ -26,6 +26,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/session"
+	"github.com/NanQiaoMi/auto-harness/todo"
 )
 
 // SchemaVersion is the wire schema version emitted on every JSONL
@@ -70,6 +71,8 @@ const (
 	EventToolExecutionStart = "tool_execution_start"
 	// EventToolExecutionEnd fires when a tool call ends.
 	EventToolExecutionEnd = "tool_execution_end"
+	// EventTodoUpdate fires when the agent changes its task plan.
+	EventTodoUpdate = "todo_update"
 	// EventSessionBeforeCompact fires before the history is compacted.
 	EventSessionBeforeCompact = "session_before_compact"
 	// EventSessionCompact fires after the history is compacted.
@@ -137,6 +140,8 @@ type Record struct {
 	Tool string `json:"tool,omitempty"`
 	// DelayMs is the backoff before the attempt.
 	DelayMs int64 `json:"delayMs,omitempty"`
+	// Todo is the plan snapshot of a todo_update.
+	Todo *todo.State `json:"todo,omitempty"`
 }
 
 // Message is a message on the wire.
@@ -286,6 +291,7 @@ func (w *Writer) eventTypes() []ext.EventType {
 		ext.EventMessageEnd,
 		ext.EventToolExecutionStart,
 		ext.EventToolExecutionEnd,
+		ext.EventTodoUpdate,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -346,6 +352,15 @@ func (w *Writer) emit(e *ext.Event) {
 			OutputTokens:     e.Usage.OutputTokens,
 			CacheReadTokens:  e.Usage.CacheReadTokens,
 			CacheWriteTokens: e.Usage.CacheWriteTokens,
+		}
+	case ext.EventTodoUpdate:
+		if e.Data != nil {
+			switch state := e.Data["todo"].(type) {
+			case todo.State:
+				record.Todo = &state
+			case *todo.State:
+				record.Todo = state
+			}
 		}
 	case ext.EventAgentSettled:
 		record.Aborted = e.Aborted

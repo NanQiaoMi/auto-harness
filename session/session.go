@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
+	"github.com/NanQiaoMi/auto-harness/todo"
 )
 
 // DefaultDir is the per-user session store location.
@@ -341,6 +342,43 @@ func (s *Session) SetName(name string) error {
 	}
 	s.Meta.Name = name
 	return nil
+}
+
+// SetTodos replaces the session's task plan.
+//
+// The change is persisted as a full snapshot, so a reload restores
+// exactly what the model last saw. The list is normalized and validated
+// first: the tool validates too, but the session is the last line of
+// defence for its own file format.
+func (s *Session) SetTodos(items []todo.Item) error {
+	normalized := todo.Normalize(items)
+	if err := todo.Validate(normalized); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tree == nil {
+		return fmt.Errorf("session: no tree")
+	}
+	e := &Entry{Type: EntryTodo, Todos: append([]todo.Item(nil), normalized...)}
+	s.tree.Append(e)
+	return s.writeRecord(e)
+}
+
+// Todos returns the task plan snapshot for the current branch.
+func (s *Session) Todos() []todo.Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tree == nil {
+		return nil
+	}
+	return s.tree.CurrentTodos()
+}
+
+// TodoContext returns the compact tail block for the current plan, or
+// an empty string when there is no plan.
+func (s *Session) TodoContext() string {
+	return todo.ContextBlock(s.Todos())
 }
 
 // currentModel returns the model named by the latest model-change entry.

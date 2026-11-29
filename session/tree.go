@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
+	"github.com/NanQiaoMi/auto-harness/todo"
 )
 
 // Session file format versions.
@@ -40,6 +41,11 @@ const (
 	// written when the leaf moves, so a reloaded session resumes on the
 	// branch the user was working on.
 	EntryLeafPointer EntryType = "leaf_pointer"
+	// EntryTodo records a full snapshot of the agent's task plan. It is
+	// metadata: it does not join the branch and does not move the leaf.
+	// ParentID is the leaf the snapshot was written at, so a branch
+	// switch restores the plan that belonged to that branch.
+	EntryTodo EntryType = "todo"
 )
 
 // Entry is one node in the session tree.
@@ -83,6 +89,9 @@ type Entry struct {
 
 	// Name is the session display name (EntrySessionInfo).
 	Name string `json:"name,omitempty"`
+
+	// Todos is the plan snapshot on an EntryTodo entry.
+	Todos []todo.Item `json:"todos,omitempty"`
 }
 
 // Header is the first line of a session file.
@@ -176,6 +185,15 @@ func (t *Tree) Append(e *Entry) string {
 		t.entries[e.ID] = e
 		t.order = append(t.order, e.ID)
 		return e.ID
+	case EntryTodo:
+		// A plan snapshot is metadata: it remembers the leaf it was
+		// written at, but neither joins the branch nor moves the leaf.
+		if e.ParentID == "" {
+			e.ParentID = t.leafID
+		}
+		t.entries[e.ID] = e
+		t.order = append(t.order, e.ID)
+		return e.ID
 	}
 	if e.ParentID == "" {
 		e.ParentID = t.leafID
@@ -254,6 +272,45 @@ func (t *Tree) CurrentPath() []*Entry {
 	return t.Path(t.leafID)
 }
 
+// TodosAt returns the latest plan snapshot that applies to the branch
+// ending at leafID.
+//
+// A snapshot applies when its ParentID is on that branch. A snapshot
+// with an empty ParentID applies to every branch: it was written before
+// the first message, or copied by a fork. Snapshots are metadata and do
+// not appear in Path, so the scan walks the append order in reverse and
+// the first applicable snapshot is the newest.
+func (t *Tree) TodosAt(leafID string) []todo.Item {
+	if leafID == "" {
+		for i := len(t.order) - 1; i >= 0; i-- {
+			e := t.entries[t.order[i]]
+			if e.Type == EntryTodo && e.ParentID == "" {
+				return append([]todo.Item(nil), e.Todos...)
+			}
+		}
+		return nil
+	}
+	onPath := make(map[string]bool)
+	for _, e := range t.Path(leafID) {
+		onPath[e.ID] = true
+	}
+	for i := len(t.order) - 1; i >= 0; i-- {
+		e := t.entries[t.order[i]]
+		if e.Type != EntryTodo {
+			continue
+		}
+		if e.ParentID == "" || onPath[e.ParentID] {
+			return append([]todo.Item(nil), e.Todos...)
+		}
+	}
+	return nil
+}
+
+// CurrentTodos returns the plan snapshot for the current branch.
+func (t *Tree) CurrentTodos() []todo.Item {
+	return t.TodosAt(t.leafID)
+}
+
 // Branch returns the entries on the current branch that produce model
 // context, honoring compaction.
 //
@@ -326,7 +383,7 @@ func (t *Tree) Branches() []string {
 	var out []string
 	for _, id := range t.order {
 		e := t.entries[id]
-		if e.Type == EntryModelChange || e.Type == EntryLeafPointer {
+		if e.Type == EntryModelChange || e.Type == EntryLeafPointer || e.Type == EntryTodo {
 			continue
 		}
 		if len(t.children[id]) == 0 {
@@ -411,6 +468,8 @@ func DescribeEntry(e *Entry) string {
 		return "label: " + e.Label
 	case EntrySessionInfo:
 		return "name: " + e.Name
+	case EntryTodo:
+		return "todo: " + todo.Summary(e.Todos)
 	}
 	return string(e.Type)
 }

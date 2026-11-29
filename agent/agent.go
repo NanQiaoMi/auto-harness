@@ -681,8 +681,17 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	// lands while the request is being built applies to the next turn,
 	// not halfway through this one.
 	cfg := a.Config()
-	tools := a.Tools.Definitions()
+	toolDefs := a.Tools.Definitions()
 	window, maxOut := a.contextLimits(cfg)
+
+	// Tool-specific rules are part of the static system prompt. They
+	// follow the active set, so a profile that excludes the tool (or a
+	// delegated agent, whose registry has it removed) does not get
+	// instructions for a tool it cannot call.
+	systemPrompt := cfg.SystemPrompt
+	if a.Tools != nil && a.Tools.IsActive("todo") {
+		systemPrompt += "\n\n" + tools.TodoPromptRules
+	}
 
 	a.mu.Lock()
 	contextBuilder := a.Context
@@ -696,9 +705,9 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	}
 	if contextBuilder != nil {
 		result, err := contextBuilder.Build(ctx, contextmgr.Input{
-			SystemPrompt:    cfg.SystemPrompt,
+			SystemPrompt:    systemPrompt,
 			Messages:        messages,
-			Tools:           tools,
+			Tools:           toolDefs,
 			Model:           cfg.Model,
 			ContextWindow:   window,
 			MaxOutputTokens: maxOut,
@@ -740,11 +749,22 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		}
 	}
 
+	// The current plan is transient context: it belongs to this request,
+	// not to the transcript. Injecting it after the context builder
+	// means a compaction cannot summarize it away, and it is never
+	// persisted. Appending to a copy also keeps the history slice of
+	// the context hook untouched.
+	if a.Tools != nil && a.Tools.IsActive("todo") && a.Session != nil {
+		if block := a.Session.TodoContext(); block != "" {
+			messages = appendTailMessage(messages, block)
+		}
+	}
+
 	req := llm.ChatRequest{
 		Model:       cfg.Model,
-		System:      cfg.SystemPrompt,
+		System:      systemPrompt,
 		Messages:    messages,
-		Tools:       tools,
+		Tools:       toolDefs,
 		MaxTokens:   cfg.MaxTokens,
 		Temperature: cfg.Temperature,
 		Thinking:    cfg.Thinking,
@@ -1037,6 +1057,16 @@ func (a *Agent) executeTool(ctx context.Context, call *llm.ToolCall) llm.Message
 	}
 }
 
+// appendTailMessage returns a copy of messages with one transient
+// user message at the end. The copy is deliberate: the input may be
+// the agent's history slice, and appending in place could overwrite
+// the next message the history grows into.
+func appendTailMessage(messages []llm.Message, content string) []llm.Message {
+	out := make([]llm.Message, len(messages), len(messages)+1)
+	copy(out, messages)
+	return append(out, llm.Message{Role: llm.RoleUser, Content: content})
+}
+
 func cloneImages(images []llm.Image) []llm.Image {
 	if len(images) == 0 {
 		return nil
@@ -1321,5 +1351,5 @@ func (a *Agent) executeToolCalls(ctx context.Context, calls []llm.ToolCall) []ll
 // others would only make the error harder to reason about.
 func (a *Agent) canRunInParallel(call *llm.ToolCall) bool {
 	t, ok := a.Tools.Get(call.Name)
-	return ok && t.ReadOnly
+	return ok && t.ReadOnly && !t.Exclusive
 }

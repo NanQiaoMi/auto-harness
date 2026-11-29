@@ -99,6 +99,10 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 		allowNetwork = r.cfg.SandboxAllowNetwork
 	}
 	childRegistry := r.registry.Clone()
+	// The plan belongs to the parent session. A delegated agent writing
+	// it would update the wrong transcript, so the tool is not exposed
+	// to subagents; they still get the rest of the cloned registry.
+	_ = childRegistry.Unregister("todo")
 	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
 		return orchestrator.Prepared{}, err
 	}

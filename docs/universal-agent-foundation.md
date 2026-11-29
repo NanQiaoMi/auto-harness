@@ -312,6 +312,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - 事件：`todo_update`，供 TUI/RPC/评测消费。
 - 提示词规则：多步骤任务必须建清单；同时进行不超过 1 项；完成一项立即更新；阻塞要写明原因。
 - 验收：多步骤评测任务出现清单使用；会话恢复后清单不丢；每轮注入开销 <200 token。
+- 状态：已完成。新增 `todo` 包与 `tools/todo.go`；`session.EntryTodo` 以元数据快照持久化，按分支恢复，fork 会带上 fork 点的计划；系统提示词只在工具激活时追加静态规则；当前清单作为 `<todo_state>` 尾部临时消息注入（不写入 history/session，压缩后注入）；`todo_update` 已接入 TUI renderer、RPC、JSON 输出和 SDK schema；评测报表新增 `todo_updates` / `planned_runs`。内置权限规则允许 todo，避免每次更新弹确认；子代理不暴露该工具。验证：`gofmt`、`go vet`、`go test ./...`、关键包 `-race`、`go build` 均通过；真实模型多步骤基线仍待 key。
 
 ### P1-2 验证闭环（`verify/`）
 

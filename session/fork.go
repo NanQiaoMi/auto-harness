@@ -92,6 +92,13 @@ func Fork(src *Session, opts ForkOptions) (*Session, error) {
 		newTree.Append(&cp)
 	}
 
+	// The plan is metadata, so the branch copy above does not see it.
+	// Carry the snapshot that applied at the fork point into the new
+	// session; the next todo update writes a fresh snapshot.
+	if items := tree.TodosAt(forkAt); len(items) > 0 {
+		newTree.Append(&Entry{Type: EntryTodo, Todos: items})
+	}
+
 	dst := &Session{
 		Meta: Meta{
 			ID:            id,

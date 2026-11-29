@@ -398,6 +398,11 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			return nil, err
 		}
 	}
+	// The task plan is a kernel tool: it writes session state, not the
+	// workspace, so it is registered with the other built-ins.
+	if err := r.installTodo(registry); err != nil {
+		return nil, err
+	}
 
 	// The permission guard joins the extension set last, so it sees
 	// what every other handler decided about a call, and survives a

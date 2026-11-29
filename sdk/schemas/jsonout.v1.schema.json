@@ -47,6 +47,7 @@
             "message_end",
             "tool_execution_start",
             "tool_execution_end",
+            "todo_update",
             "session_before_compact",
             "session_compact"
           ]
@@ -64,7 +65,8 @@
         "usage": { "type": "object" },
         "request": { "type": "object" },
         "toolCall": { "type": "object" },
-        "result": { "type": "object" }
+        "result": { "type": "object" },
+        "todo": { "type": "object" }
       }
     }
   }
