@@ -45,6 +45,11 @@ type Tool struct {
 	// The agent skips rollback checkpoints for read-only tools. Unknown
 	// extension tools default to false for safety.
 	ReadOnly bool
+	// Exclusive declares that a call must not run in parallel with its
+	// neighbors even when ReadOnly is true. It is for tools that mutate
+	// session state rather than the workspace: they can skip a workspace
+	// checkpoint, but two calls in one turn must not race.
+	Exclusive bool
 	// Retryable declares that a failed execution is worth another
 	// attempt: the tool talks to something remote, or reads something
 	// that may briefly be unavailable.
@@ -309,6 +314,24 @@ func (r *Registry) GetAllTools() []*Tool {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// IsActive reports whether the named tool is currently exposed to the
+// model. It is how the agent decides which tool-specific system-prompt
+// rules apply.
+func (r *Registry) IsActive(name string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if _, ok := r.tools[name]; !ok {
+		return false
+	}
+	if r.active == nil {
+		return true
+	}
+	return r.active[name]
 }
 
 // GetActiveTools returns the tools currently exposed to the model.

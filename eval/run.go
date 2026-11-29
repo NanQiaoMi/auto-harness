@@ -81,15 +81,18 @@ type RunResult struct {
 	Turns      int           `json:"turns"`
 	ToolCalls  int           `json:"tool_calls"`
 	ToolErrors int           `json:"tool_errors,omitempty"`
-	Retries    int           `json:"retries,omitempty"`
-	Compaction int           `json:"compactions,omitempty"`
-	Usage      llm.Usage     `json:"usage"`
-	CostUSD    float64       `json:"cost_usd,omitempty"`
-	CostKnown  bool          `json:"cost_known"`
-	DurationMS int64         `json:"duration_ms"`
-	Workspace  string        `json:"workspace,omitempty"`
-	Error      string        `json:"error,omitempty"`
-	Stderr     string        `json:"stderr,omitempty"`
+	// TodoUpdates counts todo_update events. A run with at least one
+	// update used the task plan.
+	TodoUpdates int       `json:"todo_updates,omitempty"`
+	Retries     int       `json:"retries,omitempty"`
+	Compaction  int       `json:"compactions,omitempty"`
+	Usage       llm.Usage `json:"usage"`
+	CostUSD     float64   `json:"cost_usd,omitempty"`
+	CostKnown   bool      `json:"cost_known"`
+	DurationMS  int64     `json:"duration_ms"`
+	Workspace   string    `json:"workspace,omitempty"`
+	Error       string    `json:"error,omitempty"`
+	Stderr      string    `json:"stderr,omitempty"`
 }
 
 // TaskSummary aggregates the repetitions of one task.
@@ -106,6 +109,8 @@ type TaskSummary struct {
 	AvgCostUSD   float64 `json:"avg_cost_usd,omitempty"`
 	AvgDuration  int64   `json:"avg_duration_ms"`
 	TotalCostUSD float64 `json:"total_cost_usd,omitempty"`
+	TodoUpdates  int     `json:"todo_updates,omitempty"`
+	PlannedRuns  int     `json:"planned_runs,omitempty"`
 }
 
 // Summary aggregates the whole suite.
@@ -120,6 +125,8 @@ type Summary struct {
 	UnknownCostRuns int     `json:"unknown_cost_runs"`
 	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
 	AvgDurationMS   int64   `json:"avg_duration_ms"`
+	TodoUpdates     int     `json:"todo_updates,omitempty"`
+	PlannedRuns     int     `json:"planned_runs,omitempty"`
 }
 
 // Report is the complete result of a suite run.
@@ -355,6 +362,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	result.Turns = stats.Turns
 	result.ToolCalls = stats.ToolCalls
 	result.ToolErrors = stats.ToolErrors
+	result.TodoUpdates = stats.TodoUpdates
 	result.Retries = stats.Retries
 	result.Compaction = stats.Compactions
 	result.Usage = stats.Usage
@@ -477,6 +485,7 @@ type streamStats struct {
 	Turns       int
 	ToolCalls   int
 	ToolErrors  int
+	TodoUpdates int
 	Retries     int
 	Compactions int
 	Malformed   int
@@ -514,6 +523,8 @@ func parseStream(data []byte) streamStats {
 			if record.ToolResult != nil && record.ToolResult.IsError {
 				stats.ToolErrors++
 			}
+		case "todo_update":
+			stats.TodoUpdates++
 		case "retry":
 			stats.Retries++
 		case "session_compact":
@@ -858,6 +869,12 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 		}
 		summary.AvgTurns += float64(result.Turns)
 		summary.AvgDuration += result.DurationMS
+		summary.TodoUpdates += result.TodoUpdates
+		report.Summary.TodoUpdates += result.TodoUpdates
+		if result.TodoUpdates > 0 {
+			summary.PlannedRuns++
+			report.Summary.PlannedRuns++
+		}
 		if result.CostKnown {
 			summary.TotalCostUSD += result.CostUSD
 			report.Summary.TotalCostUSD += result.CostUSD
@@ -926,6 +943,10 @@ func markdownReport(report *Report) string {
 	fmt.Fprintf(&builder, "- Suite: `%s`\n", report.SuiteDir)
 	fmt.Fprintf(&builder, "- Runs: %d, passed: %d, failed: %d, pass rate: %.0f%%\n",
 		report.Summary.Runs, report.Summary.Passed, report.Summary.Failed, report.Summary.PassRate*100)
+	if report.Summary.TodoUpdates > 0 {
+		fmt.Fprintf(&builder, "- Plan usage: %d run(s) updated a todo list, %d update(s)\n",
+			report.Summary.PlannedRuns, report.Summary.TodoUpdates)
+	}
 	if report.Summary.CostKnownRuns > 0 {
 		fmt.Fprintf(&builder, "- Estimated cost: $%.4f over %d run(s)\n",
 			report.Summary.TotalCostUSD, report.Summary.CostKnownRuns)

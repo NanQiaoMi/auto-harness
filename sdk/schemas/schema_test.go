@@ -63,6 +63,7 @@ func TestSchemasMatchWireConstants(t *testing.T) {
 		rpc.EventAgentSettled, string(ext.EventRetry), rpc.EventTurnStart,
 		rpc.EventTurnEnd, rpc.EventMessageStart, rpc.EventMessageUpdate,
 		rpc.EventMessageEnd, rpc.EventToolExecutionStart, rpc.EventToolExecutionEnd,
+		string(ext.EventTodoUpdate),
 		rpc.EventRequestStart, rpc.EventSessionBeforeCompact, rpc.EventSessionCompact,
 	} {
 		if !rpcEventEnum[ev] {
@@ -83,6 +84,7 @@ func TestSchemasMatchWireConstants(t *testing.T) {
 		jsonout.EventTurnEnd, jsonout.EventRequestStart, jsonout.EventMessageStart,
 		jsonout.EventMessageUpdate, jsonout.EventMessageEnd,
 		jsonout.EventToolExecutionStart, jsonout.EventToolExecutionEnd,
+		jsonout.EventTodoUpdate,
 		jsonout.EventSessionBeforeCompact, jsonout.EventSessionCompact,
 	} {
 		if !jsonEvEnum[ev] {

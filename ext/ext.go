@@ -79,6 +79,11 @@ const (
 	// arguments in place and block the call (pi's tool_call hook).
 	EventToolCall EventType = "tool_call"
 
+	// EventTodoUpdate fires after the agent changes its task plan. Data
+	// carries a todo.State under the "todo" key. It is a notification,
+	// not a veto: by the time it fires the snapshot is already saved.
+	EventTodoUpdate EventType = "todo_update"
+
 	// Context assembly (may replace Messages before a provider call)
 	EventContext EventType = "context"
 

@@ -27,6 +27,7 @@ llm/                  统一 LLM API：中立消息模型、流式事件、模�
   catalog.go            模型目录 + provider 推断/工厂
 tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具集   ← pi.registerTool
   bash.go / fs.go       内置工具：bash / read / write / edit
+  todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
   render.go             工具渲染器契约：RenderCall / RenderResult + 解析器链
   builtin_renderers.go  内置工具的渲染器（read/write/edit/bash）
   diff.go               行级 diff（渲染器用来展示改动）
@@ -244,12 +245,14 @@ server、权限规则、prompt 模板、skill 都算，`AGENTS.md` / `SYSTEM.md`
 **10. 工具并行：pi 默认全并行、由工具声明"必须串行"；auto-harness 默认串行、由工具
 声明"只读"。** pi 的 `executeToolCalls` 在 `toolExecution` 不是 `sequential` 且没有哪个
 调用来自 `executionMode: "sequential"` 的工具时，把整批调用一起 `Promise.all`——并行是
-默认，串行是工具的声明。auto-harness 反过来：只有**连续的** `ReadOnly` 调用并行，其余
-一律串行，未注册的工具按"有副作用"处理。差别在于默认值朝哪边错：pi 的默认要求每个
-工具作者判断自己是否安全并发，漏写就是并发；auto-harness 的默认要求工具作者声明自己
-只读，漏写就是串行。代价是 auto-harness 少一点吞吐（一个写把前后两段读隔开），换的是
-一个没声明的新工具不会突然和别的调用竞争同一个文件。另外 pi 有 `terminate`（一批工具
-里某个调用可以让剩下的不跑），auto-harness 没有——见第 1 条。
+默认，串行是工具的声明。auto-harness 反过来：只有**连续的** `ReadOnly` 且未声明
+`Exclusive` 的调用并行，其余一律串行，未注册的工具按"有副作用"处理。差别在于默认值
+朝哪边错：pi 的默认要求每个工具作者判断自己是否安全并发，漏写就是并发；auto-harness
+的默认要求工具作者声明自己只读，漏写就是串行。代价是 auto-harness 少一点吞吐（一个
+写把前后两段读隔开），换的是一个没声明的新工具不会突然和别的调用竞争同一个文件。
+`Exclusive` 用于"不写工作区、但会改会话状态"的工具（例如 todo）：它不需要 Git 检查点，
+但同一轮的两个调用不能并发。另外 pi 有 `terminate`（一批工具里某个调用可以让剩下的
+不跑），auto-harness 没有——见第 1 条。
 
 **11. 换 provider：pi 换的是"整条 provider"，auto-harness 换的是"线上协议"。**
 pi 的 `registerProvider(name, config)` 一次接管一个 provider 名：baseUrl、apiKey、模型

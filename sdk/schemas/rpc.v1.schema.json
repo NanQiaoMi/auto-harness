@@ -101,6 +101,7 @@
             "message_end",
             "tool_execution_start",
             "tool_execution_end",
+            "todo_update",
             "request_start",
             "session_before_compact",
             "session_compact"
