@@ -105,9 +105,9 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 
 | 维度 | 评级 | 说明 |
 |------|------|------|
-| 模型接入 | 🟡 | 多 provider 有；缓存、结构化输出、路由、降级缺 |
+| 模型接入 | 🟡 | 多 provider 有；缓存、结构化输出有；路由、降级缺 |
 | 工具系统 | 🟡 | 注册/渲染/并行/校验/超时/结构化有；领域工具与 pack 缺 |
-| 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局与检索缺 |
+| 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局有；检索缺 |
 | 记忆 | ❌ | 无跨会话记忆 |
 | 规划/验证 | ❌ | 无 todo、无自动验证、无完成门槛 |
 | 评测 | ❌ | 无任务集、评分、基线、回归门 |
@@ -363,6 +363,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - 提示词布局：静态 system + 稳定工具顺序（已有排序）+ 动态尾部上下文块（todo/记忆/时间）。
 - 报表：缓存读/写 token、命中率、节省费用。
 - 验收：5 轮以上 Anthropic 运行缓存命中 ≥50%；成本报表可见节省；无成功率回退。
+- 状态：已完成（真实模型验收待 key）。新增 `llm/cache.go`：`PromptCacheOptions`（enabled / ttl / prompt_cache_key / stable_messages）、`Usage.CacheHitRate`、`Usage.CacheSavingsUSD`（计入缓存写溢价，写入型运行可为负）。Anthropic 在 system、最后一个工具定义、最后一条稳定消息打 `cache_control: ephemeral`，`ttl:"1h"` 可选且不需要 beta header；message_start/message_delta 解析 `cache_creation_input_tokens` / `cache_read_input_tokens`。OpenAI 透传 `prompt_cache_key`（仅显式配置，避免严格网关拒绝未知字段），把 `prompt_tokens_details.cached_tokens` 和 DeepSeek 的 `prompt_cache_hit_tokens` / `miss_tokens` 归一化为「InputTokens 不含缓存读」。agent 在追加 todo 尾巴之前记录稳定消息数，断点不会落在每轮变化的上下文上；config/profile/runtime 默认开启、可关闭，profile 合并覆盖并传给子代理。评测报表新增每次运行的 `cache_hit_rate` / `cache_savings_usd` / `cache_savings_known`，任务与总结新增读写 token、命中率和节省；RPC `agent_end` 与 `get_session_stats` 同步缓存字段。文档：`docs/prompt-cache.md`。验证：确定性测试覆盖断点位置（含 todo 尾巴边界）、1h TTL、关闭时保持字符串 system、Anthropic/OpenAI 用量归一化、agent 边界、config/profile/runtime 校验和报表聚合；全量验证结果见提交记录。真实 Anthropic 5 轮 ≥50% 命中与无成功率回退仍待 key，不能声称已完成。
 
 ### P1-6 模型路由与降级（`llm/router.go`）
 

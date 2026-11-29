@@ -68,6 +68,10 @@ type Profile struct {
 	// Guard overrides duplicate-call and no-progress detection. A
 	// present block replaces the global configuration.
 	Guard *config.GuardConfig `json:"guard,omitempty"`
+	// PromptCache overrides stable-prefix reuse. A present block merges
+	// over the global configuration, so a profile can change only the
+	// TTL without repeating the key or the enabled flag.
+	PromptCache *config.PromptCacheConfig `json:"prompt_cache,omitempty"`
 	// Env is inherited by plugin and MCP child processes. It is never
 	// written back into the harness process environment.
 	Env map[string]string `json:"env,omitempty"`
@@ -267,6 +271,11 @@ func validate(p *Profile, baseDir string) error {
 			return fmt.Errorf("guard: %w", err)
 		}
 	}
+	if p.PromptCache != nil {
+		if err := p.PromptCache.Validate(); err != nil {
+			return fmt.Errorf("prompt_cache: %w", err)
+		}
+	}
 	if p.Env != nil {
 		expanded := make(map[string]string, len(p.Env))
 		for key, value := range p.Env {
@@ -414,6 +423,26 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Guard != nil {
 		cfg.Guard = p.Guard
+	}
+	if p.PromptCache != nil {
+		next := config.PromptCacheConfig{}
+		if cfg.PromptCache != nil {
+			next = *cfg.PromptCache
+		}
+		overlayPromptCache(&next, p.PromptCache)
+		cfg.PromptCache = &next
+	}
+}
+
+func overlayPromptCache(dst *config.PromptCacheConfig, src *config.PromptCacheConfig) {
+	if src.Enabled != nil {
+		dst.Enabled = src.Enabled
+	}
+	if src.TTL != "" {
+		dst.TTL = src.TTL
+	}
+	if src.Key != "" {
+		dst.Key = src.Key
 	}
 }
 

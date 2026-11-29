@@ -3,7 +3,7 @@
 An agent profile is the declarative environment layer between the
 harness kernel and a particular way of working. It selects the model,
 prompt, tool surface, plugins, MCP servers, skills, prompt templates,
-context policy, run-guard thresholds and child-process environment
+context policy, run-guard thresholds, prompt-cache policy and child-process environment
 without adding another code path to the agent loop.
 
 A profile does not make code trusted. Every plugin and MCP process it
@@ -85,6 +85,10 @@ you would review its extension list.
     "repeat_threshold": 3,
     "stall_turns": 4
   },
+  "prompt_cache": {
+    "ttl": "5m",
+    "prompt_cache_key": "coding-profile"
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -112,6 +116,7 @@ environment.
 | `context` | Overlay on the effective context-governance settings. |
 | `verification` | Post-change project checks; overrides the global `config.json` block. See [verification.md](verification.md). |
 | `guard` | Run-guard thresholds; overrides the global `config.json` block. See [guard.md](guard.md). |
+| `prompt_cache` | Stable-prefix caching; merges over the global block. See [prompt-cache.md](prompt-cache.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -166,6 +171,16 @@ The thresholds are `repeat_window` (8), `repeat_threshold` (3) and
 smaller than the threshold, a value above 50) fail at profile load time.
 Detection semantics, stop reasons and events are documented in
 [guard.md](guard.md).
+
+## Prompt cache
+
+A profile's `prompt_cache` block merges over the global `config.json` block
+instead of replacing it: a profile can set only `"ttl": "1h"` and keep the
+global `enabled` flag and `prompt_cache_key`. `"enabled": false` turns
+explicit breakpoints off even when the global block enables them. The
+runtime passes the resolved settings to delegated agents, so a child keeps
+the parent's cache policy. Layout, provider behavior and metrics are in
+[prompt-cache.md](prompt-cache.md).
 
 ## Environment expansion
 

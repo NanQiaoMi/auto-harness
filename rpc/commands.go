@@ -226,10 +226,12 @@ type ToolCall struct {
 
 // The stats the get_session_stats command reports.
 type StatsPayload struct {
-	Messages    int `json:"messages"`
-	Turns       int `json:"turns"`
-	InputTokens int `json:"inputTokens"`
-	OutputToken int `json:"outputTokens"`
+	Messages         int `json:"messages"`
+	Turns            int `json:"turns"`
+	InputTokens      int `json:"inputTokens"`
+	OutputToken      int `json:"outputTokens"`
+	CacheReadTokens  int `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int `json:"cacheWriteTokens,omitempty"`
 }
 
 // ContextPayload reports the active context policy. Enabled is false

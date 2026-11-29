@@ -907,10 +907,13 @@ func (s *Server) emitEvent(e *ext.Event) {
 		}
 		data["result"] = result
 	}
-	if e.Usage.InputTokens != 0 || e.Usage.OutputTokens != 0 {
+	if e.Usage.InputTokens != 0 || e.Usage.OutputTokens != 0 ||
+		e.Usage.CacheReadTokens != 0 || e.Usage.CacheWriteTokens != 0 {
 		data["usage"] = map[string]any{
-			"inputTokens":  e.Usage.InputTokens,
-			"outputTokens": e.Usage.OutputTokens,
+			"inputTokens":      e.Usage.InputTokens,
+			"outputTokens":     e.Usage.OutputTokens,
+			"cacheReadTokens":  e.Usage.CacheReadTokens,
+			"cacheWriteTokens": e.Usage.CacheWriteTokens,
 		}
 	}
 	if e.Request.Model != "" {
@@ -945,6 +948,8 @@ func (s *Server) emitEvent(e *ext.Event) {
 		s.turns++
 		s.stats.InputTokens += e.Usage.InputTokens
 		s.stats.OutputToken += e.Usage.OutputTokens
+		s.stats.CacheReadTokens += e.Usage.CacheReadTokens
+		s.stats.CacheWriteTokens += e.Usage.CacheWriteTokens
 		s.stats.Turns = s.turns
 		s.mu.Unlock()
 	}

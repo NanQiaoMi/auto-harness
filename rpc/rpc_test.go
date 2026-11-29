@@ -569,6 +569,41 @@ func TestToolEventCarriesMetrics(t *testing.T) {
 	}
 }
 
+// TestUsageEventCarriesCacheTokens checks that an RPC client can see
+// the cache split in both the event and the session stats.
+func TestUsageEventCarriesCacheTokens(t *testing.T) {
+	server, bus, _ := newTestServer(t, &fakeProvider{})
+	var out bytes.Buffer
+	server.out = &out
+
+	if err := bus.Emit(&ext.Event{
+		Type: ext.EventAgentEnd,
+		Usage: llm.Usage{
+			InputTokens:      100,
+			OutputTokens:     20,
+			CacheReadTokens:  60,
+			CacheWriteTokens: 10,
+		},
+	}); err != nil {
+		t.Fatalf("emit: %v", err)
+	}
+
+	parsed := records(t, &out)
+	if len(parsed) != 1 {
+		t.Fatalf("the records are %v", parsed)
+	}
+	data, _ := parsed[0]["data"].(map[string]any)
+	usage, _ := data["usage"].(map[string]any)
+	if usage["cacheReadTokens"] != float64(60) || usage["cacheWriteTokens"] != float64(10) {
+		t.Fatalf("usage = %v", usage)
+	}
+
+	stats := server.getSessionStats(&Command{ID: "stats"}).Data.(StatsPayload)
+	if stats.CacheReadTokens != 60 || stats.CacheWriteTokens != 10 {
+		t.Fatalf("stats = %#v", stats)
+	}
+}
+
 // TestPromptRejectsAnEmptyMessage checks that an empty prompt is an
 // error.
 func TestPromptRejectsAnEmptyMessage(t *testing.T) {

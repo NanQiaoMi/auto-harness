@@ -102,35 +102,44 @@ type RunResult struct {
 	// GuardReminders and GuardStops count guard_triggered events. A
 	// stopped run is not automatically a failed task: the checks still
 	// decide success, but the stop is visible in the report.
-	GuardReminders int       `json:"guard_reminders,omitempty"`
-	GuardStops     int       `json:"guard_stops,omitempty"`
-	Retries        int       `json:"retries,omitempty"`
-	Compaction     int       `json:"compactions,omitempty"`
-	Usage          llm.Usage `json:"usage"`
-	CostUSD        float64   `json:"cost_usd,omitempty"`
-	CostKnown      bool      `json:"cost_known"`
-	DurationMS     int64     `json:"duration_ms"`
-	Workspace      string    `json:"workspace,omitempty"`
-	Error          string    `json:"error,omitempty"`
-	Stderr         string    `json:"stderr,omitempty"`
+	GuardReminders    int       `json:"guard_reminders,omitempty"`
+	GuardStops        int       `json:"guard_stops,omitempty"`
+	Retries           int       `json:"retries,omitempty"`
+	Compaction        int       `json:"compactions,omitempty"`
+	Usage             llm.Usage `json:"usage"`
+	CostUSD           float64   `json:"cost_usd,omitempty"`
+	CostKnown         bool      `json:"cost_known"`
+	CacheHitRate      float64   `json:"cache_hit_rate"`
+	CacheSavingsUSD   float64   `json:"cache_savings_usd,omitempty"`
+	CacheSavingsKnown bool      `json:"cache_savings_known,omitempty"`
+	DurationMS        int64     `json:"duration_ms"`
+	Workspace         string    `json:"workspace,omitempty"`
+	Error             string    `json:"error,omitempty"`
+	Stderr            string    `json:"stderr,omitempty"`
 }
 
 // TaskSummary aggregates the repetitions of one task.
 type TaskSummary struct {
-	TaskID       string  `json:"task_id"`
-	TaskName     string  `json:"task_name,omitempty"`
-	Suite        string  `json:"suite,omitempty"`
-	Domain       string  `json:"domain,omitempty"`
-	Runs         int     `json:"runs"`
-	Passed       int     `json:"passed"`
-	Failed       int     `json:"failed"`
-	PassRate     float64 `json:"pass_rate"`
-	AvgTurns     float64 `json:"avg_turns"`
-	AvgCostUSD   float64 `json:"avg_cost_usd,omitempty"`
-	AvgDuration  int64   `json:"avg_duration_ms"`
-	TotalCostUSD float64 `json:"total_cost_usd,omitempty"`
-	TodoUpdates  int     `json:"todo_updates,omitempty"`
-	PlannedRuns  int     `json:"planned_runs,omitempty"`
+	TaskID           string  `json:"task_id"`
+	TaskName         string  `json:"task_name,omitempty"`
+	Suite            string  `json:"suite,omitempty"`
+	Domain           string  `json:"domain,omitempty"`
+	Runs             int     `json:"runs"`
+	Passed           int     `json:"passed"`
+	Failed           int     `json:"failed"`
+	PassRate         float64 `json:"pass_rate"`
+	AvgTurns         float64 `json:"avg_turns"`
+	AvgCostUSD       float64 `json:"avg_cost_usd,omitempty"`
+	AvgDuration      int64   `json:"avg_duration_ms"`
+	TotalCostUSD     float64 `json:"total_cost_usd,omitempty"`
+	InputTokens      int     `json:"input_tokens,omitempty"`
+	OutputTokens     int     `json:"output_tokens,omitempty"`
+	CacheReadTokens  int     `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int     `json:"cache_write_tokens,omitempty"`
+	CacheHitRate     float64 `json:"cache_hit_rate"`
+	CacheSavingsUSD  float64 `json:"cache_savings_usd,omitempty"`
+	TodoUpdates      int     `json:"todo_updates,omitempty"`
+	PlannedRuns      int     `json:"planned_runs,omitempty"`
 
 	VerificationRuns     int `json:"verification_runs,omitempty"`
 	VerificationFailures int `json:"verification_failures,omitempty"`
@@ -143,18 +152,25 @@ type TaskSummary struct {
 
 // Summary aggregates the whole suite.
 type Summary struct {
-	Tasks           int     `json:"tasks"`
-	Runs            int     `json:"runs"`
-	Passed          int     `json:"passed"`
-	Failed          int     `json:"failed"`
-	PassRate        float64 `json:"pass_rate"`
-	TimedOut        int     `json:"timed_out"`
-	CostKnownRuns   int     `json:"cost_known_runs"`
-	UnknownCostRuns int     `json:"unknown_cost_runs"`
-	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
-	AvgDurationMS   int64   `json:"avg_duration_ms"`
-	TodoUpdates     int     `json:"todo_updates,omitempty"`
-	PlannedRuns     int     `json:"planned_runs,omitempty"`
+	Tasks                 int     `json:"tasks"`
+	Runs                  int     `json:"runs"`
+	Passed                int     `json:"passed"`
+	Failed                int     `json:"failed"`
+	PassRate              float64 `json:"pass_rate"`
+	TimedOut              int     `json:"timed_out"`
+	CostKnownRuns         int     `json:"cost_known_runs"`
+	UnknownCostRuns       int     `json:"unknown_cost_runs"`
+	TotalCostUSD          float64 `json:"total_cost_usd,omitempty"`
+	InputTokens           int     `json:"input_tokens,omitempty"`
+	OutputTokens          int     `json:"output_tokens,omitempty"`
+	CacheReadTokens       int     `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens      int     `json:"cache_write_tokens,omitempty"`
+	CacheHitRate          float64 `json:"cache_hit_rate"`
+	CacheSavingsUSD       float64 `json:"cache_savings_usd,omitempty"`
+	CacheSavingsKnownRuns int     `json:"cache_savings_known_runs,omitempty"`
+	AvgDurationMS         int64   `json:"avg_duration_ms"`
+	TodoUpdates           int     `json:"todo_updates,omitempty"`
+	PlannedRuns           int     `json:"planned_runs,omitempty"`
 
 	VerificationRuns     int `json:"verification_runs,omitempty"`
 	VerificationFailures int `json:"verification_failures,omitempty"`
@@ -408,6 +424,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	result.Retries = stats.Retries
 	result.Compaction = stats.Compactions
 	result.Usage = stats.Usage
+	result.CacheHitRate = stats.Usage.CacheHitRate()
 
 	model := task.Model
 	if model == "" {
@@ -420,6 +437,12 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 			result.CostKnown = true
 			if task.Limits.MaxUSD > 0 && cost > task.Limits.MaxUSD {
 				result.OverBudget = true
+			}
+		}
+		if stats.Usage.CacheReadTokens > 0 || stats.Usage.CacheWriteTokens > 0 {
+			if savings, known := stats.Usage.CacheSavingsUSD(model); known {
+				result.CacheSavingsUSD = savings
+				result.CacheSavingsKnown = true
 			}
 		}
 	}
@@ -969,6 +992,19 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 		} else {
 			report.Summary.UnknownCostRuns++
 		}
+		summary.InputTokens += result.Usage.InputTokens
+		summary.OutputTokens += result.Usage.OutputTokens
+		summary.CacheReadTokens += result.Usage.CacheReadTokens
+		summary.CacheWriteTokens += result.Usage.CacheWriteTokens
+		report.Summary.InputTokens += result.Usage.InputTokens
+		report.Summary.OutputTokens += result.Usage.OutputTokens
+		report.Summary.CacheReadTokens += result.Usage.CacheReadTokens
+		report.Summary.CacheWriteTokens += result.Usage.CacheWriteTokens
+		summary.CacheSavingsUSD += result.CacheSavingsUSD
+		report.Summary.CacheSavingsUSD += result.CacheSavingsUSD
+		if result.CacheSavingsKnown {
+			report.Summary.CacheSavingsKnownRuns++
+		}
 		totalDuration += result.DurationMS
 	}
 	report.Summary.Tasks = len(tasks)
@@ -977,6 +1013,11 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 		report.Summary.PassRate = float64(report.Summary.Passed) / float64(report.Summary.Runs)
 		report.Summary.AvgDurationMS = totalDuration / int64(report.Summary.Runs)
 	}
+	report.Summary.CacheHitRate = (llm.Usage{
+		InputTokens:      report.Summary.InputTokens,
+		CacheReadTokens:  report.Summary.CacheReadTokens,
+		CacheWriteTokens: report.Summary.CacheWriteTokens,
+	}).CacheHitRate()
 	for _, summary := range byTask {
 		if summary.Runs > 0 {
 			summary.PassRate = float64(summary.Passed) / float64(summary.Runs)
@@ -984,6 +1025,11 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 			summary.AvgDuration /= int64(summary.Runs)
 			summary.AvgCostUSD = summary.TotalCostUSD / float64(summary.Runs)
 		}
+		summary.CacheHitRate = (llm.Usage{
+			InputTokens:      summary.InputTokens,
+			CacheReadTokens:  summary.CacheReadTokens,
+			CacheWriteTokens: summary.CacheWriteTokens,
+		}).CacheHitRate()
 		report.Tasks = append(report.Tasks, *summary)
 	}
 	sort.Slice(report.Tasks, func(i, j int) bool { return report.Tasks[i].TaskID < report.Tasks[j].TaskID })
@@ -1049,17 +1095,30 @@ func markdownReport(report *Report) string {
 	if report.Summary.UnknownCostRuns > 0 {
 		fmt.Fprintf(&builder, "- %d run(s) had no price for their model\n", report.Summary.UnknownCostRuns)
 	}
+	if report.Summary.CacheReadTokens > 0 || report.Summary.CacheWriteTokens > 0 {
+		savings := "n/a"
+		if report.Summary.CacheSavingsKnownRuns > 0 {
+			savings = fmt.Sprintf("$%.4f", report.Summary.CacheSavingsUSD)
+		}
+		fmt.Fprintf(&builder, "- Cache: %d read / %d write token(s), %.1f%% hit rate, estimated saving %s\n",
+			report.Summary.CacheReadTokens, report.Summary.CacheWriteTokens,
+			report.Summary.CacheHitRate*100, savings)
+	}
 	fmt.Fprintf(&builder, "\n## Tasks\n\n")
-	fmt.Fprintf(&builder, "| Task | Suite | Runs | Passed | Pass rate | Avg turns | Avg time | Avg cost |\n")
-	fmt.Fprintf(&builder, "|------|-------|------|--------|-----------|-----------|----------|----------|\n")
+	fmt.Fprintf(&builder, "| Task | Suite | Runs | Passed | Pass rate | Avg turns | Avg time | Avg cost | Cache hit |\n")
+	fmt.Fprintf(&builder, "|------|-------|------|--------|-----------|-----------|----------|----------|-----------|\n")
 	for _, task := range report.Tasks {
 		cost := "n/a"
 		if task.TotalCostUSD > 0 {
 			cost = fmt.Sprintf("$%.4f", task.AvgCostUSD)
 		}
-		fmt.Fprintf(&builder, "| `%s` | %s | %d | %d | %.0f%% | %.1f | %.1fs | %s |\n",
+		cache := "n/a"
+		if task.CacheReadTokens > 0 || task.CacheWriteTokens > 0 {
+			cache = fmt.Sprintf("%.0f%%", task.CacheHitRate*100)
+		}
+		fmt.Fprintf(&builder, "| `%s` | %s | %d | %d | %.0f%% | %.1f | %.1fs | %s | %s |\n",
 			task.TaskID, task.Suite, task.Runs, task.Passed, task.PassRate*100,
-			task.AvgTurns, float64(task.AvgDuration)/1000, cost)
+			task.AvgTurns, float64(task.AvgDuration)/1000, cost, cache)
 	}
 	failures := 0
 	for _, run := range report.Runs {

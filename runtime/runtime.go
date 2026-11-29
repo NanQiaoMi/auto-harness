@@ -440,6 +440,14 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, err
 	}
 
+	// Prompt caching is on by default for the same reason the guard is:
+	// an agent loop resends the same prefix every turn. Providers that
+	// cannot use the hint simply ignore the fields.
+	promptCache, err := loadPromptCache(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	// --- telemetry -------------------------------------------------
 	// Opt-in local diagnostics. The collector is an extension like any
 	// other; the kernel does not know telemetry exists.
@@ -554,6 +562,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		MaxRunTokens:   cfg.MaxRunTokens,
 		Verification:   verification != nil,
 		Guard:          guardOptions,
+		PromptCache:    promptCache,
 		ContextBudget: func(modelID string) (int, int) {
 			if info, ok := llmReg.Model(modelID); ok {
 				return info.ContextWindow, info.MaxOutput
