@@ -190,6 +190,10 @@ type ContextConfig struct {
 	// ArtifactDir stores oversized tool output. Empty uses
 	// <session_dir>/artifacts/<session-id>.
 	ArtifactDir string `json:"artifact_dir,omitempty"`
+	// EstimateCalibration learns a correction factor for the token
+	// estimate from provider-reported prompt usage. Nil means enabled;
+	// false restores the fixed heuristic for reproducible experiments.
+	EstimateCalibration *bool `json:"estimate_calibration,omitempty"`
 }
 
 // SubagentConfig configures delegated agents.

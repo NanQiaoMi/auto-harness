@@ -74,7 +74,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 | `agent/` | turn loop、排队、重试、settle 边界、预算闸门 | 边界清晰，语义完整 |
 | `ext/` | 事件总线、进程内/进程扩展、consult 反向通道、热重载 | 同类项目中少见的完整度 |
 | `plugins/` | registry、semver 依赖解析、Ed25519 签名、lockfile、进程监督 | 接近可分发供应链 |
-| `contextmgr/` | 预算、自动摘要、工件化、硬裁剪 | 已解决长上下文基本盘 |
+| `contextmgr/` | 预算、自动摘要、工件化、硬裁剪、去重、增量摘要、估算校准 | 已解决长上下文基本盘 |
 | `session/` | 会话树、分叉、恢复、v1→v2 迁移 | 数据模型扎实 |
 | `perm/` + `sandbox/` | 规则、审批、Seatbelt、Landlock/seccomp | 安全边界清楚 |
 | `orchestrator/` | 子代理、worktree 隔离、并发/深度/超时 | 已有并行执行基础 |
@@ -107,7 +107,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 |------|------|------|
 | 模型接入 | 🟡 | 多 provider、缓存、路由/降级、结构化输出有 |
 | 工具系统 | 🟡 | 注册/渲染/并行/校验/超时/结构化有；领域工具与 pack 缺 |
-| 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局有；检索缺 |
+| 上下文治理 | 🟡 | 压缩/工件化强；去重、增量摘要、估算校准有；检索缺 |
 | 记忆 | ❌ | 无跨会话记忆 |
 | 规划/验证 | ❌ | 无 todo、无自动验证、无完成门槛 |
 | 评测 | ❌ | 无任务集、评分、基线、回归门 |
@@ -400,6 +400,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - 压缩优化：使用工具模型；增量摘要；摘要中显式保留 todo 状态与关键决策。
 - 估算器校准：用录制请求的真实 usage 对比启发式误差，修正系数。
 - 验收：多轮任务 token 消耗相对基线下降 20%；成功率不下降。
+- 状态：已完成（离线验证；真实模型 20% 收益与成功率不降待 key）。`read` 在单次 run 内按绝对路径 + 规范化 offset/limit 缓存全文 SHA-256，未变化时只回一行 `unchanged: ...`（mtime/size 一并记录，哈希优先）；`tools.Tool.ResetRetained` 与 `Registry.ResetRetained()` 在 run 开始、自动压缩、请求被 artifact 或裁剪（`Result.Trimmed`/`Artifacts`）时清空，避免「未变化」指向已不在上下文的全文。`contextmgr` 在发送副本上做工具结果去重：同工具名 + 同内容 SHA-256、非错误、≥256 字节，后续副本替换为指向首个 `tool_call_id` 的引用；预算判断前去重，去重后达标就不触发压缩。会话与 `NewHistory` 始终保留全文，引用只存在于当次发送列表，压缩后不会悬空。压缩本身已走 utility 模型（P1-6）；本轮补增量摘要：历史以旧胶囊开头时不再重摘旧胶囊，只摘要新淘汰单元并与其合并，单块时一次调用；摘要/合并提示词要求保留决策、理由、路径、命令、错误与计划状态，胶囊附 `[Plan state at compaction]` 快照，下次合并前剥离旧快照；`Input.State` 由 agent 从 `Session.TodoContext()` 注入，实时 `<todo_state>` 仍每轮追加并优先。估算器包一层 `AdaptiveEstimator`：每次成功后用 `InputTokens+CacheReadTokens+CacheWriteTokens` 与上次 Build 的估算做 EWMA（α=0.2，限幅 0.8–1.6，估算 <256 tokens 不采样）；`/context` 暴露 `estimateScale`/`estimateSamples`，`context.estimate_calibration: false` 可关闭。离线确定性场景断言重复工具结果的请求估算下降 ≥20%。真实模型上「token 降 20%、成功率不降」需要 API key 与基线对照，尚不能声称；文档见 [context-governance.md](context-governance.md)。
 
 ---
 

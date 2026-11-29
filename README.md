@@ -482,23 +482,36 @@ use /tree <index> to switch to a branch
 
 低于阈值时请求原样发出；超过阈值时按以下顺序处理：
 
-1. **摘要旧消息**：旧消息按“消息单元”分块，每块交给当前模型生成上下文胶囊，再递归
-   合并。摘要必须保留用户目标、约束、决策、文件路径、命令与结果、错误、当前状态和
-   下一步。
-2. **保留近期单元**：默认至少保留最近 8 个消息单元，并受 `keep_recent_tokens`
+1. **先去掉重复**：相同工具、非错误、内容完全一致且不少于 256 字节的工具结果只保留
+   第一份全文，后续发送为指向它的引用。去重只发生在发送副本上，会话与持久摘要始终
+   保留全文，因此压缩后不会出现悬空引用；去重后已低于阈值就不再触发摘要。
+2. **增量摘要旧消息**：历史以旧摘要开头时，只摘要新被淘汰的消息，再与旧摘要合并成
+   新版胶囊（单块时一次调用）。摘要必须保留用户目标、约束、决策与理由、文件路径、
+   命令与结果、错误、计划/待办状态和下一步；计划状态同时以快照形式写入胶囊，实时
+   `<todo_state>` 每轮仍会注入并优先。
+3. **保留近期单元**：默认至少保留最近 8 个消息单元，并受 `keep_recent_tokens`
    约束；最新一条用户消息永远保留。
-3. **不拆工具调用**：assistant 的 tool calls 和其后的 tool results 是一个不可分割
+4. **不拆工具调用**：assistant 的 tool calls 和其后的 tool results 是一个不可分割
    单元，压缩不会留下悬空的工具结果。
-4. **大输出工件化**：超过阈值的工具输出写入会话 artifact 目录，prompt 只留下绝对
+5. **大输出工件化**：超过阈值的工具输出写入会话 artifact 目录，prompt 只留下绝对
    路径和预览；模型需要细节时可以再用 `read` 读回原文件。
-5. **确定性硬裁剪**：摘要器不可用或仍超预算时，从旧到新丢弃完整单元，最后才截断
+6. **确定性硬裁剪**：摘要器不可用或仍超预算时，从旧到新丢弃完整单元，最后才截断
    单条消息，并返回 warning。硬裁剪不会伪造摘要。
+
+`read` 工具在同一次 run 内缓存每个路径与 offset/limit 的内容哈希。文件内容未变时，
+重复读取返回一行 `unchanged: ...` 而不是整段文本；run 开始、自动压缩、或请求被
+artifact/裁剪时会清空缓存，保证“未变化”只在上一次全文仍在上下文时成立。
 
 自动压缩成功后，摘要写进当前会话分支的 `compaction` entry。重载会话时得到“摘要 +
 保留消息”，不会把已压缩的原文重新塞回上下文；原始 entry 仍保留在 JSONL 文件里。
 如果 `context` 事件 hook 改写了本次请求，压缩只影响这一次请求，不写回会话，避免把
 扩展注入的临时内容持久化。`/model` 切换后，窗口和输出预留会按新模型的目录元数据
 重新计算；显式配置的 `context.window` 和 `max_tokens` 优先。
+
+默认估算器会在线学习一个修正系数（限制在 0.8–1.6）：每次请求成功后，用 provider
+返回的真实 prompt token（输入 + 缓存读 + 缓存写）与本次估算比较，按 EWMA 调整；
+`/context` 的 `estimateScale` / `estimateSamples` 可见。设置
+`context.estimate_calibration: false` 可关闭，回到固定 1.10 的启发式。
 
 `/context` 显示当前窗口、prompt 预算、估算占用、压缩阈值、artifact 目录和本进程最近
 一次自动压缩；RPC 客户端用 `get_context` 读取同一份数据。诊断接口刻意不返回摘要
@@ -722,7 +735,8 @@ judge 在 check/task 都没指定模型时也用它，初始计划生成同样�
     "summary_chunk_tokens": 16000,  // 单次摘要输入的块大小
     "artifact_threshold": 8000,     // 工具输出超过多少字节转为 artifact
     "artifact_preview": 1500,       // prompt 中保留的预览字节数
-    "artifact_dir": ""              // 空 = <session_dir>/artifacts/<session-id>
+    "artifact_dir": "",             // 空 = <session_dir>/artifacts/<session-id>
+    "estimate_calibration": true    // 用真实 usage 在线校准估算系数（省略 = 开）
   },
   "max_turns": 25,
   "max_run_tokens": 0,              // 一次运行最多花多少 token（0 = 不限）

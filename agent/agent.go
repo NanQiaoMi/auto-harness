@@ -589,6 +589,11 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 	if a.guard != nil {
 		a.guard.reset()
 	}
+	// A new run starts from full tool results: anything cached by the
+	// previous run describes context the model may no longer hold.
+	if a.Tools != nil {
+		a.Tools.ResetRetained()
+	}
 
 	// A message queued just before this run began belongs to it: the
 	// caller accepted it while a run was starting.
@@ -880,9 +885,19 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		systemPrompt += "\n\n" + verify.PromptRules
 	}
 
+	// The plan block is transient per-request context. It is shared by
+	// the summarizer (so a capsule keeps the plan current at compaction
+	// time) and the tail injection below (so the live state always
+	// wins).
+	todoBlock := ""
+	if a.Tools != nil && a.Tools.IsActive("todo") && a.Session != nil {
+		todoBlock = a.Session.TodoContext()
+	}
+
 	a.mu.Lock()
 	contextBuilder := a.Context
 	policy := a.ContextPolicy
+	observer, _ := a.Context.(contextmgr.UsageObserver)
 	a.mu.Unlock()
 	// The extension policies wrap the kernel's builder. A policy may
 	// replace compaction entirely, so it is applied here rather than
@@ -898,6 +913,7 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 			Model:           cfg.Model,
 			ContextWindow:   window,
 			MaxOutputTokens: maxOut,
+			State:           todoBlock,
 		})
 		if err != nil {
 			if a.Logf != nil {
@@ -908,6 +924,14 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 			for _, warning := range result.Warnings {
 				if a.Logf != nil {
 					a.Logf("context: %s", warning)
+				}
+			}
+			if result.Compacted || result.Trimmed || len(result.Artifacts) > 0 {
+				// The outgoing request may no longer carry a tool result
+				// the model read earlier. A repeated read must return
+				// the content instead of "unchanged".
+				if a.Tools != nil {
+					a.Tools.ResetRetained()
 				}
 			}
 			if result.Compacted && result.NewHistory != nil {
@@ -946,10 +970,8 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	// means a compaction cannot summarize it away, and it is never
 	// persisted. Appending to a copy also keeps the history slice of
 	// the context hook untouched.
-	if a.Tools != nil && a.Tools.IsActive("todo") && a.Session != nil {
-		if block := a.Session.TodoContext(); block != "" {
-			messages = appendTailMessage(messages, block)
-		}
+	if todoBlock != "" {
+		messages = appendTailMessage(messages, todoBlock)
 	}
 
 	var promptCache *llm.PromptCacheOptions
@@ -974,6 +996,15 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	msg, usage, info, err := a.completeWithFallback(ctx, req, a.modelCandidates())
 	if err != nil {
 		return llm.Message{}, usage, info, err
+	}
+	// Calibrate the context estimate against what the provider says the
+	// prompt actually cost. Cache reads and writes are part of the
+	// prompt even though the neutral usage shape reports them apart from
+	// InputTokens.
+	if observer != nil {
+		if promptTokens := usage.InputTokens + usage.CacheReadTokens + usage.CacheWriteTokens; promptTokens > 0 {
+			observer.ObserveUsage(promptTokens)
+		}
 	}
 
 	// message_end: extensions may replace the final message.

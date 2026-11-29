@@ -79,7 +79,14 @@ messages. Preserve, in this order:
 3. Files and code areas touched, with exact paths and identifiers.
 4. Commands run, tests run, and their results.
 5. Errors, failed attempts, and unresolved questions.
-6. The current state and the next concrete step.
+6. The current plan: pending, in-progress and completed items, including
+   a <todo_state> block when the input carries one.
+7. The current state and the next concrete step.
+
+When the input merges an older summary with a newer transcript, keep
+every decision and fact from the older summary unless the newer messages
+supersede them; do not silently drop earlier decisions just because the
+recent messages do not mention them.
 
 Keep exact names, paths, versions and numbers. Do not invent facts. Do not
 add a preamble. Output only the capsule, using short headings or bullets.`
