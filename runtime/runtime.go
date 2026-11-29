@@ -532,6 +532,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		contextOpts.SummaryChunkTokens = cfg.Context.SummaryChunkTokens
 		contextOpts.ArtifactThreshold = cfg.Context.ArtifactThreshold
 		contextOpts.ArtifactPreview = cfg.Context.ArtifactPreview
+		contextOpts.CalibrateEstimator = cfg.Context.EstimateCalibration
 	}
 	if cfg.MaxTokens > 0 {
 		contextOpts.MaxOutputTokens = cfg.MaxTokens

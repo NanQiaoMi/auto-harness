@@ -179,6 +179,10 @@ func (r *Runtime) RegisterCommands(out io.Writer, quiet *bool) {
 				status.PromptBudget, status.ReserveTokens)
 			fmt.Printf("current estimate:    %d tokens (%.1f%% of budget)\n",
 				status.EstimatedTokens, percent)
+			if status.EstimateScale > 0 {
+				fmt.Printf("estimate calibration: x%.3f from %d request(s)\n",
+					status.EstimateScale, status.EstimateSamples)
+			}
 			fmt.Printf("automatic compact:   %.0f%% of budget (%d tokens)\n",
 				status.CompactAt*100, status.CompactThresholdTokens)
 			fmt.Printf("recent history:      %d tokens / at least %d units\n",

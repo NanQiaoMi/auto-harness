@@ -3,6 +3,7 @@ package contextmgr
 import (
 	"encoding/json"
 	"math"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
@@ -103,4 +104,97 @@ func (e HeuristicEstimator) EstimateTools(tools []llm.ToolDefinition) int {
 		total += 8 + e.EstimateText(string(data))
 	}
 	return total
+}
+
+// AdaptiveEstimator wraps an estimator with a correction factor learned
+// from provider-reported prompt usage.
+//
+// Providers do not publish their tokenizer, and the neutral usage shape
+// excludes cache reads and writes from the input count. Comparing the
+// estimate with the real prompt size after each request absorbs both
+// errors. The factor is clamped to a narrow band, so a misreported usage
+// cannot silently shrink the effective budget.
+type AdaptiveEstimator struct {
+	base    Estimator
+	factor  atomic.Uint64 // math.Float64bits; zero means 1.0
+	samples atomic.Int64
+}
+
+const (
+	adaptiveMinTokens = 256
+	adaptiveAlpha     = 0.2
+	adaptiveMinFactor = 0.8
+	adaptiveMaxFactor = 1.6
+)
+
+// NewAdaptiveEstimator wraps base. A nil base uses the heuristic
+// estimator.
+func NewAdaptiveEstimator(base Estimator) *AdaptiveEstimator {
+	if base == nil {
+		base = HeuristicEstimator{}
+	}
+	return &AdaptiveEstimator{base: base}
+}
+
+// Factor returns the current correction factor.
+func (e *AdaptiveEstimator) Factor() float64 {
+	if bits := e.factor.Load(); bits != 0 {
+		return math.Float64frombits(bits)
+	}
+	return 1
+}
+
+// Samples returns how many usage observations were applied.
+func (e *AdaptiveEstimator) Samples() int64 {
+	return e.samples.Load()
+}
+
+// Observe updates the factor from one successful request. actual is the
+// prompt tokens the provider reported; estimated was this estimator's
+// prediction for the same request. Tiny requests are ignored because
+// their fixed provider overhead dominates the ratio.
+func (e *AdaptiveEstimator) Observe(actual, estimated int) {
+	if actual <= 0 || estimated < adaptiveMinTokens {
+		return
+	}
+	ratio := float64(actual) / float64(estimated)
+	if ratio <= 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+		return
+	}
+	factor := e.Factor() * math.Pow(ratio, adaptiveAlpha)
+	if factor < adaptiveMinFactor {
+		factor = adaptiveMinFactor
+	}
+	if factor > adaptiveMaxFactor {
+		factor = adaptiveMaxFactor
+	}
+	e.factor.Store(math.Float64bits(factor))
+	e.samples.Add(1)
+}
+
+func (e *AdaptiveEstimator) scale(n int) int {
+	if n <= 0 {
+		return n
+	}
+	return int(math.Ceil(float64(n) * e.Factor()))
+}
+
+// EstimateText implements Estimator.
+func (e *AdaptiveEstimator) EstimateText(s string) int {
+	return e.scale(e.base.EstimateText(s))
+}
+
+// EstimateMessage implements Estimator.
+func (e *AdaptiveEstimator) EstimateMessage(m llm.Message) int {
+	return e.scale(e.base.EstimateMessage(m))
+}
+
+// EstimateMessages implements Estimator.
+func (e *AdaptiveEstimator) EstimateMessages(msgs []llm.Message) int {
+	return e.scale(e.base.EstimateMessages(msgs))
+}
+
+// EstimateTools implements Estimator.
+func (e *AdaptiveEstimator) EstimateTools(tools []llm.ToolDefinition) int {
+	return e.scale(e.base.EstimateTools(tools))
 }

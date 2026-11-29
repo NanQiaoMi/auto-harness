@@ -1,6 +1,9 @@
 package contextmgr
 
 import (
+	"context"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
@@ -71,5 +74,114 @@ func TestHeuristicEstimatorIncludesImages(t *testing.T) {
 	if e.EstimateMessage(noDims) <= e.EstimateMessage(plain) {
 		t.Fatalf("dimensionless image %d should add fallback tokens over %d",
 			e.EstimateMessage(noDims), e.EstimateMessage(plain))
+	}
+}
+
+func TestAdaptiveEstimatorLearnsFromUsage(t *testing.T) {
+	e := NewAdaptiveEstimator(HeuristicEstimator{})
+	text := strings.Repeat("a", 4000)
+	base := e.EstimateText(text)
+	if base < adaptiveMinTokens {
+		t.Fatalf("fixture estimate %d is below the sampling floor", base)
+	}
+	e.Observe(base*2, base)
+	factor := e.Factor()
+	if factor <= 1 || factor > adaptiveMaxFactor {
+		t.Fatalf("factor = %v, want an increase within the clamp", factor)
+	}
+	if got := e.EstimateText(text); got <= base {
+		t.Fatalf("estimate did not grow: %d -> %d", base, got)
+	}
+	if e.Samples() != 1 {
+		t.Fatalf("samples = %d, want 1", e.Samples())
+	}
+}
+
+func TestAdaptiveEstimatorIgnoresSmallRequestsAndClamps(t *testing.T) {
+	e := NewAdaptiveEstimator(nil)
+	e.Observe(500, adaptiveMinTokens-1)
+	if e.Samples() != 0 {
+		t.Fatal("a request below the sampling floor was used")
+	}
+	for i := 0; i < 200; i++ {
+		e.Observe(100000, 1000)
+	}
+	if e.Factor() != adaptiveMaxFactor {
+		t.Fatalf("factor = %v, want the upper clamp %v", e.Factor(), adaptiveMaxFactor)
+	}
+	for i := 0; i < 200; i++ {
+		e.Observe(1, 1000)
+	}
+	if e.Factor() != adaptiveMinFactor {
+		t.Fatalf("factor = %v, want the lower clamp %v", e.Factor(), adaptiveMinFactor)
+	}
+}
+
+func TestAdaptiveEstimatorConcurrentObserve(t *testing.T) {
+	e := NewAdaptiveEstimator(HeuristicEstimator{})
+	var wg sync.WaitGroup
+	for i := 0; i < 32; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 100; j++ {
+				e.Observe(2000, 1000)
+				_ = e.EstimateText("concurrent")
+				_ = e.Factor()
+			}
+		}()
+	}
+	wg.Wait()
+	if e.Samples() != 32*100 {
+		t.Fatalf("samples = %d, want %d", e.Samples(), 32*100)
+	}
+}
+
+func TestManagerCalibratesFromObservedUsage(t *testing.T) {
+	m := NewManager(testOptions(), nil, nil, nil)
+	input := copyInput([]llm.Message{
+		{Role: llm.RoleUser, Content: strings.Repeat("x", 4000)},
+	})
+	res, err := m.Build(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TokensAfter < adaptiveMinTokens {
+		t.Fatalf("fixture estimate %d is below the sampling floor", res.TokensAfter)
+	}
+	adaptive, ok := m.estimator.(*AdaptiveEstimator)
+	if !ok {
+		t.Fatalf("estimator = %T, want *AdaptiveEstimator", m.estimator)
+	}
+	before := adaptive.Factor()
+	m.ObserveUsage(res.TokensAfter * 2)
+	if adaptive.Factor() <= before {
+		t.Fatalf("factor did not move: %v -> %v", before, adaptive.Factor())
+	}
+	if adaptive.Samples() != 1 {
+		t.Fatalf("samples = %d, want 1", adaptive.Samples())
+	}
+	status := m.Status(input)
+	if status.EstimateScale <= 1 || status.EstimateSamples != 1 {
+		t.Fatalf("status scale=%v samples=%d", status.EstimateScale, status.EstimateSamples)
+	}
+}
+
+func TestManagerCalibrationCanBeDisabled(t *testing.T) {
+	off := false
+	opts := testOptions()
+	opts.CalibrateEstimator = &off
+	m := NewManager(opts, nil, nil, nil)
+	input := copyInput([]llm.Message{
+		{Role: llm.RoleUser, Content: strings.Repeat("x", 4000)},
+	})
+	res, err := m.Build(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ObserveUsage(res.TokensAfter * 2)
+	adaptive := m.estimator.(*AdaptiveEstimator)
+	if adaptive.Samples() != 0 || adaptive.Factor() != 1 {
+		t.Fatalf("calibration off: samples=%d factor=%v", adaptive.Samples(), adaptive.Factor())
 	}
 }

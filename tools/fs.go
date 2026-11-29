@@ -2,12 +2,15 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
 )
@@ -48,7 +51,50 @@ func NewReadToolAt(root string) *Tool {
 	return newReadTool(root)
 }
 
+// readCacheEntry records the content identity of one read range.
+//
+// The hash is authoritative: mtime and size are kept for diagnostics
+// (and for a future stat fast path), but a file that was touched without
+// changing still counts as unchanged. The cache lives in the tool
+// instance and is cleared by the agent when the earlier result may no
+// longer be in context.
+type readCacheEntry struct {
+	hash  [sha256.Size]byte
+	mtime time.Time
+	size  int64
+}
+
+type readCache struct {
+	mu      sync.Mutex
+	entries map[string]readCacheEntry
+}
+
+func newReadCache() *readCache {
+	return &readCache{entries: map[string]readCacheEntry{}}
+}
+
+// check reports whether the range still has the given content and records
+// the current identity either way.
+func (c *readCache) check(key string, hash [sha256.Size]byte, entry readCacheEntry) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous, ok := c.entries[key]
+	c.entries[key] = entry
+	return ok && previous.hash == hash
+}
+
+func (c *readCache) reset() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
+}
+
+func readCacheKey(path string, offset, limit int) string {
+	return fmt.Sprintf("%s\x00%d\x00%d", filepath.Clean(path), offset, limit)
+}
+
 func newReadTool(root string) *Tool {
+	cache := newReadCache()
 	return &Tool{
 		Name:          "read",
 		Label:         "Read File",
@@ -77,6 +123,7 @@ func newReadTool(root string) *Tool {
 			},
 			"required": []string{"path"},
 		},
+		ResetRetained: cache.reset,
 		Execute: func(ctx context.Context, callID string, args json.RawMessage, onUpdate func(Update)) (Result, error) {
 			var params struct {
 				Path   string `json:"path"`
@@ -117,6 +164,28 @@ func newReadTool(root string) *Tool {
 			if end > len(lines) {
 				end = len(lines)
 			}
+
+			// A repeated read of the same range with identical content is
+			// answered with a short marker. The previous read is in this
+			// request by construction; the agent clears the cache whenever
+			// it may have been compacted or trimmed away.
+			hash := sha256.Sum256(data)
+			key := readCacheKey(path, offset, limit)
+			entry := readCacheEntry{hash: hash, size: int64(len(data))}
+			if info, statErr := os.Stat(path); statErr == nil {
+				entry.mtime = info.ModTime()
+				entry.size = info.Size()
+			}
+			if cache.check(key, hash, entry) {
+				where := fmt.Sprintf("lines %d-%d of %d, %d bytes", start+1, end, len(lines), len(data))
+				if end <= start {
+					where = fmt.Sprintf("no lines in range, %d bytes", len(data))
+				}
+				return Result{Content: fmt.Sprintf(
+					"unchanged: %s (content identical to your previous read; %s; sha256=%x)",
+					path, where, hash[:6])}, nil
+			}
+
 			var b strings.Builder
 			for i := start; i < end; i++ {
 				fmt.Fprintf(&b, "%6d\t%s\n", i+1, lines[i])

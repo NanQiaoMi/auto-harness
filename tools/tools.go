@@ -93,6 +93,12 @@ type Tool struct {
 	// Execute runs the tool. args is the raw JSON arguments object.
 	// onUpdate may be called to stream progress; it may be nil.
 	Execute func(ctx context.Context, callID string, args json.RawMessage, onUpdate func(Update)) (Result, error)
+	// ResetRetained, when set, discards state the tool keeps between
+	// calls, such as a read cache. The agent calls it whenever the
+	// earlier result may no longer be in the model's context: at the
+	// start of a run, after compaction, and when a request had to be
+	// trimmed. A tool without retained state leaves it nil.
+	ResetRetained func()
 	// Renderers present the call and its result. They are optional:
 	// a tool without them is shown with the generic rendering.
 	Renderers *Renderers
@@ -342,6 +348,22 @@ func (r *Registry) GetAllTools() []*Tool {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// ResetRetained clears the per-call state every registered tool keeps,
+// such as the read cache. It is a conservative signal: the agent calls
+// it when the context that justified the state may no longer exist, so
+// a later call must not answer "unchanged" from a result the model can
+// no longer see.
+func (r *Registry) ResetRetained() {
+	if r == nil {
+		return
+	}
+	for _, t := range r.GetAllTools() {
+		if t.ResetRetained != nil {
+			t.ResetRetained()
+		}
+	}
 }
 
 // IsActive reports whether the named tool is currently exposed to the
