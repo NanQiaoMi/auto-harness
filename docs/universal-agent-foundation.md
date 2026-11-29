@@ -105,7 +105,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 
 | 维度 | 评级 | 说明 |
 |------|------|------|
-| 模型接入 | 🟡 | 多 provider、缓存、路由/降级有；结构化输出缺 |
+| 模型接入 | 🟡 | 多 provider、缓存、路由/降级、结构化输出有 |
 | 工具系统 | 🟡 | 注册/渲染/并行/校验/超时/结构化有；领域工具与 pack 缺 |
 | 上下文治理 | 🟡 | 压缩/工件化强；缓存友好布局有；检索缺 |
 | 记忆 | ❌ | 无跨会话记忆 |
@@ -391,6 +391,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 - `CompleteJSON(ctx, provider, req, schema, &out)`：校验 + 一次修复重试。
 - 首批使用方：judge、计划生成、记忆抽取、工作流步骤。
 - 验收：非法 JSON 触发一次修复；两次失败返回明确错误。
+- 状态：已完成（真实模型验收待 key）。`tools/schema.go` 的校验器迁到新包 `jsonschema`（工具参数与结构化输出共用同一子集，工具侧变薄封装）；`llm.ResponseSchema`（name/schema/strict）三家映射：OpenAI `response_format: json_schema`，Gemini `responseMimeType` + OpenAPI 子集转换（类型大写、剔除 `additionalProperties`/`pattern`/混合 enum），Anthropic 合成 `structured_output` 工具 + `tool_choice`（并关闭 thinking，两者不兼容）。`llm.CompleteJSON` 追加 schema 说明消息，接受 tool_use 参数或文本 JSON（容忍代码围栏/说明），先 `jsonschema.Validate` 再解码；解析或校验失败做一次修复（回传模型输出与具体错误），两次失败返回 `ErrStructuredOutput`；传输错误不修复；网关拒绝原生字段（错误命中 `response_format`/`json_schema`/`structured_output`）时自动退回提示词模式重试一次；返回两次调用累计 Usage。能力过滤新增「声明 `structured_output:false` 的模型不接结构化请求」。首批接入：评测 judge 固定 `{pass,reason}` schema；初始计划生成走 `utility_model`（解析失败回退主模型），`planning.enabled`（默认开，profile 可覆盖）控制，agent 仅在 todo 工具激活、当前分支计划为空且是用户回合时调用一次，runtime 生成 2–8 步、规范化为 t1..tN 并写 session、发 `todo_update`，失败只告警。文档：`docs/structured-output.md`。验证：确定性测试覆盖合法/修复/两次失败、围栏提取、tool_use、网关降级、传输错误不修复、三家 wire、计划触发与失败不阻断、utility 模型与事件；全量单测/race/build 结果见提交记录。真实模型的结构化输出命中率与修复成功率仍待 key，不能声称已完成。
 
 ### P1-8 上下文效率
 

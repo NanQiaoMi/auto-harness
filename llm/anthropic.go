@@ -44,13 +44,21 @@ func (p *AnthropicProvider) Name() string { return "anthropic" }
 // text blocks. The array form is only used when caching is enabled: it
 // is the only way to attach cache_control to the static prompt.
 type anthropicRequest struct {
-	Model     string             `json:"model"`
-	System    any                `json:"system,omitempty"`
-	Messages  []anthropicMessage `json:"messages"`
-	Tools     []anthropicTool    `json:"tools,omitempty"`
-	MaxTokens int                `json:"max_tokens"`
-	Stream    bool               `json:"stream"`
-	Thinking  *anthropicThinking `json:"thinking,omitempty"`
+	Model      string               `json:"model"`
+	System     any                  `json:"system,omitempty"`
+	Messages   []anthropicMessage   `json:"messages"`
+	Tools      []anthropicTool      `json:"tools,omitempty"`
+	ToolChoice *anthropicToolChoice `json:"tool_choice,omitempty"`
+	MaxTokens  int                  `json:"max_tokens"`
+	Stream     bool                 `json:"stream"`
+	Thinking   *anthropicThinking   `json:"thinking,omitempty"`
+}
+
+// anthropicToolChoice forces one named tool. Structured output uses it
+// to make the synthetic output tool the only possible answer.
+type anthropicToolChoice struct {
+	Type string `json:"type"`
+	Name string `json:"name,omitempty"`
 }
 
 type anthropicSystemBlock struct {
@@ -161,7 +169,10 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (Stream, 
 			wire.System = req.System
 		}
 	}
-	if req.Thinking {
+	// Forced tool use and extended thinking are not compatible on this
+	// API; a structured-output request keeps the constraint and drops
+	// the reasoning request.
+	if req.Thinking && req.ResponseSchema == nil {
 		wire.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: 4096}
 	}
 
@@ -207,6 +218,22 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (Stream, 
 			tool.CacheControl = anthropicCacheControlFor(cache)
 		}
 		wire.Tools = append(wire.Tools, tool)
+	}
+	// Anthropic has no response_format; constrained output is a forced
+	// tool call. The synthetic tool's input schema is the requested
+	// schema, and CompleteJSON reads the answer from the tool_use block.
+	if req.ResponseSchema != nil {
+		name := responseSchemaName(req.ResponseSchema)
+		tool := anthropicTool{
+			Name:        name,
+			Description: "Return the answer as a single JSON object that matches the schema.",
+			InputSchema: req.ResponseSchema.Schema,
+		}
+		if cacheEnabled {
+			tool.CacheControl = anthropicCacheControlFor(cache)
+		}
+		wire.Tools = append(wire.Tools, tool)
+		wire.ToolChoice = &anthropicToolChoice{Type: "tool", Name: name}
 	}
 
 	body, err := json.Marshal(wire)

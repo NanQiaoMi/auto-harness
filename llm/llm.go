@@ -77,6 +77,27 @@ func (u Usage) Total() int {
 	return u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheWriteTokens
 }
 
+// ResponseSchema asks a provider to constrain its answer to one JSON
+// value described by a JSON Schema. A caller that needs the native
+// constraint (rather than a prompt instruction alone) should use
+// CompleteJSON, which sends the schema both ways and repairs one bad
+// answer.
+type ResponseSchema struct {
+	// Name labels the schema for providers that require one (OpenAI's
+	// json_schema name, the synthetic Anthropic tool name). It defaults
+	// to "structured_output".
+	Name string
+	// Schema is the JSON Schema the answer must satisfy. It should stay
+	// within the subset jsonschema.Validate understands; keywords outside
+	// it are ignored by validation and may be dropped by providers that
+	// cannot express them.
+	Schema map[string]any
+	// Strict enables OpenAI's strict mode. Strict schemas must set
+	// additionalProperties:false on every object and list every property
+	// as required, so it is off by default.
+	Strict bool
+}
+
 // ChatRequest is a single completion request.
 type ChatRequest struct {
 	Model       string
@@ -87,6 +108,9 @@ type ChatRequest struct {
 	Temperature *float64
 	// Thinking requests extended reasoning where the provider supports it.
 	Thinking bool
+	// ResponseSchema asks the provider for a JSON answer constrained by
+	// the schema. Nil leaves the answer unconstrained.
+	ResponseSchema *ResponseSchema
 	// PromptCache requests prompt-prefix reuse. Nil disables explicit
 	// caching; providers that cache automatically still report the usage
 	// they observe.

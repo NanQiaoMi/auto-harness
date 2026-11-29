@@ -47,10 +47,25 @@ type openAIRequest struct {
 	MaxTokens   int               `json:"max_tokens,omitempty"`
 	Temperature *float64          `json:"temperature,omitempty"`
 	StreamOpts  *openAIStreamOpts `json:"stream_options,omitempty"`
+	// ResponseFormat constrains the answer to the requested JSON shape.
+	// It is omitted when unset so a strict OpenAI-compatible server never
+	// sees an unknown field.
+	ResponseFormat *openAIResponseFormat `json:"response_format,omitempty"`
 	// PromptCacheKey improves routing to the same cache shard on
 	// gateways that support it. It is omitted when unset so a strict
 	// OpenAI-compatible server never sees an unknown field.
 	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+}
+
+type openAIResponseFormat struct {
+	Type       string            `json:"type"`
+	JSONSchema *openAIJSONSchema `json:"json_schema,omitempty"`
+}
+
+type openAIJSONSchema struct {
+	Name   string         `json:"name"`
+	Schema map[string]any `json:"schema"`
+	Strict bool           `json:"strict,omitempty"`
 }
 
 type openAIStreamOpts struct {
@@ -163,6 +178,16 @@ func (p *OpenAIProvider) Chat(ctx context.Context, req ChatRequest) (Stream, err
 	}
 	if req.PromptCache.IsEnabled() {
 		wire.PromptCacheKey = req.PromptCache.Key
+	}
+	if req.ResponseSchema != nil {
+		wire.ResponseFormat = &openAIResponseFormat{
+			Type: "json_schema",
+			JSONSchema: &openAIJSONSchema{
+				Name:   responseSchemaName(req.ResponseSchema),
+				Schema: req.ResponseSchema.Schema,
+				Strict: req.ResponseSchema.Strict,
+			},
+		}
 	}
 	if req.System != "" {
 		wire.Messages = append(wire.Messages, openAIMessage{Role: "system", Content: req.System})

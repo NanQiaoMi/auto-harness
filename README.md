@@ -679,11 +679,27 @@ Anthropic 启用时打最多三个 `cache_control: ephemeral` 断点（system、
 本次运行固定用新模型，下一次用户运行重新从主模型开始。
 
 压缩和自动摘要走 `utility_model`（未配置用主模型，解析失败回退主模型）；评测
-judge 在 check/task 都没指定模型时也用它。费用上限按**实际服务的模型**累计估算，
-超限在下一轮前停跑并标记 `budget`。每次路由决策发 `fallback` 事件；评测报表记录
-`fallbacks` / `fallback_models`，RPC `get_session_stats` 返回 `fallbacks`。完整
-优先级、触发规则和验收边界见 [docs/routing.md](docs/routing.md)。
+judge 在 check/task 都没指定模型时也用它，初始计划生成同样走它。费用上限按**实际
+服务的模型**累计估算，超限在下一轮前停跑并标记 `budget`。每次路由决策发 `fallback`
+事件；评测报表记录 `fallbacks` / `fallback_models`，RPC `get_session_stats` 返回
+`fallbacks`。完整优先级、触发规则和验收边界见 [docs/routing.md](docs/routing.md)。
 
+### 结构化输出（[llm/structured.go](llm/structured.go)）
+
+需要模型返回确定 JSON 的地方（评测 judge、初始计划生成）不再只靠提示词：
+`ChatRequest.ResponseSchema` 会把 JSON Schema 送到 provider 原生约束——OpenAI
+用 `response_format: json_schema`，Gemini 用 `response_schema`，Anthropic 用
+强制工具调用（合成 `structured_output` 工具 + `tool_choice`）。网关不支持原生
+字段时自动退回提示词约束，解析与校验仍在本地执行。
+
+`CompleteJSON` 在解析或校验失败后做**一次**修复重试：把模型自己的输出和具体错误
+发回去再要一次；两次都失败才返回明确错误。校验复用工具参数同一套 JSON Schema
+子集（[jsonschema](jsonschema/validate.go)），不再维护两份规则。
+
+初始计划在会话第一次用户运行时生成：todo 工具激活且当前分支计划为空才调用，走
+`utility_model`，生成 2–8 步写入计划并发 `todo_update` 事件；失败只告警，不阻断
+运行。`planning.enabled=false` 可关闭。语义与限制见
+[docs/structured-output.md](docs/structured-output.md)。
 
 ### 配置
 
@@ -744,8 +760,11 @@ judge 在 check/task 都没指定模型时也用它。费用上限按**实际服
   "routing": {                      // 模型路由（省略 = 只用 model；详见 docs/routing.md）
     "primary": "claude-sonnet-5-5", // CLI/profile 未指定 model 时生效
     "fallbacks": ["gpt-5.2"],       // 按顺序降级；不能重复或与 primary 重复
-    "utility_model": "claude-haiku-5-5", // 压缩与 judge 的后台模型
+    "utility_model": "claude-haiku-5-5", // 压缩、judge 与初始计划的后台模型
     "max_usd_per_run": 2.0          // 单次运行估算费用上限；省略 = 不限
+  },
+  "planning": {                     // 初始计划（省略 = 开启；详见 docs/structured-output.md）
+    "enabled": true                 // false = 保留 todo 工具，但不预生成计划
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions

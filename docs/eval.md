@@ -108,6 +108,10 @@ judge 的模型优先级是 `check.model` > `task.model` > 当前 harness 配置
 `routing.utility_model`；三者都没有时检查失败而不是偷偷用默认模型。详见
 [routing.md](routing.md)。
 
+judge 使用结构化输出：provider 原生 JSON schema（Anthropic 为强制工具调用），
+解析或校验失败自动修复一次，两次都失败才判为检查失败；网关不支持原生字段时退回
+提示词约束。schema、降级与修复语义见 [structured-output.md](structured-output.md)。
+
 ## 隔离与权限
 
 每次运行：

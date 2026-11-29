@@ -113,6 +113,12 @@ type Config struct {
 	// CostOf prices one completion for a model. Nil means costs are
 	// unknown, so the USD budget cannot be enforced.
 	CostOf func(model string, usage llm.Usage) (float64, bool)
+	// Plan seeds the task plan before the first turn. It is called only
+	// when the todo tool is active, the current branch's plan is empty
+	// and the run is a user turn, so an existing plan is never
+	// overwritten. A failure is logged and the run continues without a
+	// seeded plan.
+	Plan func(ctx context.Context, prompt string) error
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -307,6 +313,13 @@ func (a *Agent) SetContextManager(builder contextmgr.Builder) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Context = builder
+}
+
+// SetPlan installs the initial-plan hook. Nil removes it.
+func (a *Agent) SetPlan(fn func(ctx context.Context, prompt string) error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg.Plan = fn
 }
 
 // Provider returns the provider currently in use.
@@ -559,6 +572,18 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 	}
 
 	a.append(userMsg)
+
+	// The initial plan is written before the first turn, so the model
+	// sees <todo_state> from the start instead of planning only after
+	// its first tool call. It is a one-time seed: a branch that already
+	// has a plan is work in progress and is never overwritten here. A
+	// failed plan call is a warning, not a reason to stop the run.
+	if plan := a.Config().Plan; plan != nil && a.Tools != nil && a.Tools.IsActive("todo") &&
+		a.Session != nil && strings.TrimSpace(userMsg.Content) != "" && len(a.Session.Todos()) == 0 {
+		if err := plan(ctx, userMsg.Content); err != nil && a.Logf != nil {
+			a.Logf("initial plan: %v", err)
+		}
+	}
 
 	res := &Result{StopReason: StopCompleted}
 	if a.guard != nil {

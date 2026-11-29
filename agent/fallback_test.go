@@ -217,7 +217,7 @@ func TestCandidateProblemFiltersCapabilities(t *testing.T) {
 	cfg := Config{
 		Model: "m",
 		ModelLookup: func(id string) (llm.Model, bool) {
-			return llm.Model{ID: id, Tools: &no, Input: []string{"text"}, ContextWindow: 1000}, true
+			return llm.Model{ID: id, Tools: &no, StructuredOutput: &no, Input: []string{"text"}, ContextWindow: 1000}, true
 		},
 	}
 	if problem := candidateProblem(cfg, "m", llm.ChatRequest{
@@ -232,6 +232,11 @@ func TestCandidateProblemFiltersCapabilities(t *testing.T) {
 	}
 	if problem := candidateProblem(cfg, "m", llm.ChatRequest{Thinking: true}); !strings.Contains(problem, "thinking") {
 		t.Fatalf("thinking problem = %q", problem)
+	}
+	if problem := candidateProblem(cfg, "m", llm.ChatRequest{
+		ResponseSchema: &llm.ResponseSchema{Schema: map[string]any{"type": "object"}},
+	}); !strings.Contains(problem, "structured output") {
+		t.Fatalf("structured output problem = %q", problem)
 	}
 	if problem := candidateProblem(cfg, "m", llm.ChatRequest{
 		System:    strings.Repeat("x", 8000),

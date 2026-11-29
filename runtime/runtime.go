@@ -623,6 +623,12 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return []llm.Message{contextmgr.SummaryMessage(summary)}, nil
 	}
 	ag.Logf = logf
+	// The initial plan is one utility-model call before a session's
+	// first turn. It is on by default; planning.enabled=false keeps the
+	// todo tool but skips the seed.
+	if cfg.Planning.IsEnabled() {
+		installPlanning(ag, llmReg, routing, bus, logf)
+	}
 	ag.SetHistory(r.Session.Messages)
 
 	// Context budgeting and automatic compression are part of the

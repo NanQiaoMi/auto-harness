@@ -112,9 +112,10 @@ func TestUtilityModelFor(t *testing.T) {
 	}
 }
 
-// captureProvider records the model each summary request named.
+// captureProvider records the model and schema each request named.
 type captureProvider struct {
 	models  []string
+	schemas []*llm.ResponseSchema
 	content string
 }
 
@@ -122,6 +123,7 @@ func (p *captureProvider) Name() string { return "capture" }
 
 func (p *captureProvider) Chat(ctx context.Context, req llm.ChatRequest) (llm.Stream, error) {
 	p.models = append(p.models, req.Model)
+	p.schemas = append(p.schemas, req.ResponseSchema)
 	return &captureStream{content: p.content}, nil
 }
 

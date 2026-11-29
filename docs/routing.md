@@ -72,9 +72,12 @@ OpenAI 协议服务 Anthropic 形状的模型 ID）；没有 `base_url` 时 prov
   前两者都没配置时，`-eval` 从当前 harness 配置读取 utility 模型，不再报「judge
   需要模型」。judge 按模型名推断协议并读取对应环境变量
   （`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`）；utility 模型换到另一个 provider 时，
-  要保证它的 key 在 harness 进程的环境里可见。
-- 记忆抽取、todo 规划目前没有独立的 LLM 调用，因此没有接入点；不为了配置项造
-  假接口。
+  要保证它的 key 在 harness 进程的环境里可见。judge 用结构化输出，详见
+  [structured-output.md](structured-output.md)。
+- **初始计划**：会话第一次用户运行、todo 工具激活且计划为空时，用 `utility_model`
+  生成 2–8 步计划。解析失败回退主模型；生成失败只告警，不阻断运行。
+  `planning.enabled=false` 关闭，语义见 [structured-output.md](structured-output.md)。
+- 记忆抽取、工作流步骤还没有对应实现，等 P2 阶段接入；不为了配置项造假接口。
 
 ## 报表
 
