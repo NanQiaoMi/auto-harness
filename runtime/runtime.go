@@ -431,6 +431,15 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	r.verify = verification
 
+	// The guard has no external side effects, so it is on by default:
+	// a run that repeats itself should stop before it spends the whole
+	// budget. An explicit enabled:false in config or a profile turns it
+	// off.
+	guardOptions, err := loadGuard(cfg)
+	if err != nil {
+		return nil, err
+	}
+
 	// --- telemetry -------------------------------------------------
 	// Opt-in local diagnostics. The collector is an extension like any
 	// other; the kernel does not know telemetry exists.
@@ -526,6 +535,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		ToolRetryDelay: time.Duration(cfg.ToolRetryDelayMs) * time.Millisecond,
 		MaxRunTokens:   cfg.MaxRunTokens,
 		Verification:   verification != nil,
+		Guard:          guardOptions,
 		ContextBudget: func(modelID string) (int, int) {
 			if info, ok := llmReg.Model(modelID); ok {
 				return info.ContextWindow, info.MaxOutput

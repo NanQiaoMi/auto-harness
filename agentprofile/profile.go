@@ -65,6 +65,9 @@ type Profile struct {
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
+	// Guard overrides duplicate-call and no-progress detection. A
+	// present block replaces the global configuration.
+	Guard *config.GuardConfig `json:"guard,omitempty"`
 	// Env is inherited by plugin and MCP child processes. It is never
 	// written back into the harness process environment.
 	Env map[string]string `json:"env,omitempty"`
@@ -259,6 +262,11 @@ func validate(p *Profile, baseDir string) error {
 			return fmt.Errorf("verification: %w", err)
 		}
 	}
+	if p.Guard != nil {
+		if err := p.Guard.Validate(); err != nil {
+			return fmt.Errorf("guard: %w", err)
+		}
+	}
 	if p.Env != nil {
 		expanded := make(map[string]string, len(p.Env))
 		for key, value := range p.Env {
@@ -403,6 +411,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification
+	}
+	if p.Guard != nil {
+		cfg.Guard = p.Guard
 	}
 }
 

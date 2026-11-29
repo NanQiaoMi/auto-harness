@@ -193,6 +193,7 @@ export class RPCClient {
           disposition,
           text: finalText || deltaText,
           aborted: Boolean(data.aborted),
+          stopReason: String(data.stopReason ?? ""),
           events,
         });
       }

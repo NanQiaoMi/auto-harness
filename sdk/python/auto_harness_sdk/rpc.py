@@ -29,6 +29,7 @@ class PromptResult:
     disposition: str
     text: str
     aborted: bool = False
+    stop_reason: str = ""
     events: List[Dict[str, Any]] = field(default_factory=list)
 
 
@@ -203,6 +204,7 @@ class RPCClient:
                         disposition=disposition,
                         text=final_text or "".join(deltas),
                         aborted=bool(data.get("aborted", False)),
+                        stop_reason=str(data.get("stopReason", "")),
                         events=events,
                     )
         finally:

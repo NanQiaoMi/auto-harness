@@ -141,6 +141,7 @@ func (s *Server) eventTypes() []ext.EventType {
 		ext.EventToolExecutionEnd,
 		ext.EventTodoUpdate,
 		ext.EventVerification,
+		ext.EventGuardTriggered,
 		ext.EventRequestStart,
 		ext.EventSessionBeforeCompact,
 		ext.EventSessionCompact,
@@ -908,6 +909,12 @@ func (s *Server) emitEvent(e *ext.Event) {
 	// finished run from an old server that never wrote the field.
 	if e.Type == ext.EventAgentSettled {
 		data["aborted"] = e.Aborted
+		if e.StopReason != "" {
+			data["stopReason"] = e.StopReason
+		}
+	}
+	if e.Type == ext.EventGuardTriggered && e.Guard != nil {
+		data["guard"] = e.Guard
 	}
 	if e.Data != nil {
 		for key, value := range e.Data {

@@ -49,6 +49,7 @@
             "tool_execution_end",
             "todo_update",
             "verification",
+            "guard_triggered",
             "session_before_compact",
             "session_compact"
           ]
@@ -56,6 +57,7 @@
         "text": { "type": "string" },
         "thinking": { "type": "boolean" },
         "aborted": { "type": "boolean" },
+        "stopReason": { "type": "string" },
         "willRetry": { "type": "boolean" },
         "reason": { "type": "string" },
         "attempt": { "type": "integer" },
@@ -68,7 +70,8 @@
         "toolCall": { "type": "object" },
         "result": { "type": "object" },
         "todo": { "type": "object" },
-        "verification": { "type": "object" }
+        "verification": { "type": "object" },
+        "guard": { "type": "object" }
       }
     }
   }

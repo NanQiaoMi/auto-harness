@@ -1,7 +1,9 @@
 // Command mockllm is a tiny offline OpenAI-compatible gateway for testing
 // the harness without network access. It streams scripted SSE responses:
 // the first completion asks for a bash tool call, the next one quotes the
-// tool result. Point the harness at it with:
+// tool result. A prompt containing GUARDLOOP instead repeats the same bash
+// call on every turn, which exercises the run guard. Point the harness at
+// it with:
 //
 //	mockllm -addr 127.0.0.1:8099
 //	harness -model mock-model -base-url http://127.0.0.1:8099/v1 -print "hi"
@@ -85,6 +87,7 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	toolOutput := ""
 	userCount := 0
 	totalImages := 0
+	guardLoop := false
 	for _, m := range req.Messages {
 		text, imgs := extractTextAndImages(m.Content)
 		if m.Role == "tool" {
@@ -95,6 +98,11 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 			lastUser = text
 			userCount++
 			totalImages += imgs
+			// Sticky: the original prompt keeps requesting the same call
+			// even after a guard reminder becomes the last user message.
+			if strings.Contains(text, "GUARDLOOP") {
+				guardLoop = true
+			}
 		}
 	}
 	hasBash := false
@@ -130,6 +138,14 @@ func handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case guardLoop:
+		// Always return the same call and the same result, regardless of
+		// history, so the run guard sees a loop and stops it in bounded
+		// turns. This is the deterministic guard smoke test.
+		send(`{"choices":[{"delta":{"content":"repeating the same call"}}]}`)
+		send(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_guard","function":{"name":"bash","arguments":""}}]}}]}`)
+		send(`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":\"echo guard-loop-same-output\"}"}}]}}]}`)
+		send(`{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}`)
 	case hasToolResult:
 		// Echo the tool's output so the caller can see it arrived.
 		text := "mockllm done; tool output confirmed: " + toolOutput

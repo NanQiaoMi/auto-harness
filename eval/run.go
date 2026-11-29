@@ -93,18 +93,26 @@ type RunResult struct {
 	// VerificationRuns counts completed verification rounds and
 	// VerificationFailures counts the failed ones. Verified says the
 	// last round passed; it is meaningful when VerificationRuns > 0.
-	VerificationRuns     int       `json:"verification_runs,omitempty"`
-	VerificationFailures int       `json:"verification_failures,omitempty"`
-	Verified             bool      `json:"verified,omitempty"`
-	Retries              int       `json:"retries,omitempty"`
-	Compaction           int       `json:"compactions,omitempty"`
-	Usage                llm.Usage `json:"usage"`
-	CostUSD              float64   `json:"cost_usd,omitempty"`
-	CostKnown            bool      `json:"cost_known"`
-	DurationMS           int64     `json:"duration_ms"`
-	Workspace            string    `json:"workspace,omitempty"`
-	Error                string    `json:"error,omitempty"`
-	Stderr               string    `json:"stderr,omitempty"`
+	VerificationRuns     int  `json:"verification_runs,omitempty"`
+	VerificationFailures int  `json:"verification_failures,omitempty"`
+	Verified             bool `json:"verified,omitempty"`
+	// StopReason is the harness run's final reason: completed,
+	// max_turns, budget, loop, stalled, aborted or error.
+	StopReason string `json:"stop_reason,omitempty"`
+	// GuardReminders and GuardStops count guard_triggered events. A
+	// stopped run is not automatically a failed task: the checks still
+	// decide success, but the stop is visible in the report.
+	GuardReminders int       `json:"guard_reminders,omitempty"`
+	GuardStops     int       `json:"guard_stops,omitempty"`
+	Retries        int       `json:"retries,omitempty"`
+	Compaction     int       `json:"compactions,omitempty"`
+	Usage          llm.Usage `json:"usage"`
+	CostUSD        float64   `json:"cost_usd,omitempty"`
+	CostKnown      bool      `json:"cost_known"`
+	DurationMS     int64     `json:"duration_ms"`
+	Workspace      string    `json:"workspace,omitempty"`
+	Error          string    `json:"error,omitempty"`
+	Stderr         string    `json:"stderr,omitempty"`
 }
 
 // TaskSummary aggregates the repetitions of one task.
@@ -127,6 +135,10 @@ type TaskSummary struct {
 	VerificationRuns     int `json:"verification_runs,omitempty"`
 	VerificationFailures int `json:"verification_failures,omitempty"`
 	VerifiedRuns         int `json:"verified_runs,omitempty"`
+
+	GuardReminders int `json:"guard_reminders,omitempty"`
+	GuardStops     int `json:"guard_stops,omitempty"`
+	StoppedRuns    int `json:"stopped_runs,omitempty"`
 }
 
 // Summary aggregates the whole suite.
@@ -147,6 +159,10 @@ type Summary struct {
 	VerificationRuns     int `json:"verification_runs,omitempty"`
 	VerificationFailures int `json:"verification_failures,omitempty"`
 	VerifiedRuns         int `json:"verified_runs,omitempty"`
+
+	GuardReminders int `json:"guard_reminders,omitempty"`
+	GuardStops     int `json:"guard_stops,omitempty"`
+	StoppedRuns    int `json:"stopped_runs,omitempty"`
 }
 
 // Report is the complete result of a suite run.
@@ -386,6 +402,9 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	result.VerificationRuns = stats.VerificationRuns
 	result.VerificationFailures = stats.VerificationFailures
 	result.Verified = stats.Verified
+	result.StopReason = stats.StopReason
+	result.GuardReminders = stats.GuardReminders
+	result.GuardStops = stats.GuardStops
 	result.Retries = stats.Retries
 	result.Compaction = stats.Compactions
 	result.Usage = stats.Usage
@@ -512,6 +531,9 @@ type streamStats struct {
 	VerificationRuns     int
 	VerificationFailures int
 	Verified             bool
+	StopReason           string
+	GuardReminders       int
+	GuardStops           int
 	Retries              int
 	Compactions          int
 	Malformed            int
@@ -559,6 +581,14 @@ func parseStream(data []byte) streamStats {
 					stats.VerificationFailures++
 				}
 			}
+		case "guard_triggered":
+			if record.Guard != nil {
+				if record.Guard.Action == "stop" {
+					stats.GuardStops++
+				} else {
+					stats.GuardReminders++
+				}
+			}
 		case "retry":
 			stats.Retries++
 		case "session_compact":
@@ -575,6 +605,7 @@ func parseStream(data []byte) streamStats {
 		case "agent_settled":
 			stats.Settled = true
 			stats.Aborted = record.Aborted
+			stats.StopReason = record.StopReason
 		case "message_end":
 			if record.Message != nil && record.Message.Role == "assistant" && record.Message.Content != "" {
 				stats.FinalText = record.Message.Content
@@ -923,6 +954,14 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 			summary.VerifiedRuns++
 			report.Summary.VerifiedRuns++
 		}
+		summary.GuardReminders += result.GuardReminders
+		summary.GuardStops += result.GuardStops
+		report.Summary.GuardReminders += result.GuardReminders
+		report.Summary.GuardStops += result.GuardStops
+		if result.StopReason == "loop" || result.StopReason == "stalled" {
+			summary.StoppedRuns++
+			report.Summary.StoppedRuns++
+		}
 		if result.CostKnown {
 			summary.TotalCostUSD += result.CostUSD
 			report.Summary.TotalCostUSD += result.CostUSD
@@ -999,6 +1038,10 @@ func markdownReport(report *Report) string {
 		fmt.Fprintf(&builder, "- Verification: %d round(s), %d failure(s), %d run(s) ended verified\n",
 			report.Summary.VerificationRuns, report.Summary.VerificationFailures, report.Summary.VerifiedRuns)
 	}
+	if report.Summary.GuardReminders > 0 || report.Summary.GuardStops > 0 {
+		fmt.Fprintf(&builder, "- Guard: %d reminder(s), %d stop(s), %d run(s) stopped for looping or stalling\n",
+			report.Summary.GuardReminders, report.Summary.GuardStops, report.Summary.StoppedRuns)
+	}
 	if report.Summary.CostKnownRuns > 0 {
 		fmt.Fprintf(&builder, "- Estimated cost: $%.4f over %d run(s)\n",
 			report.Summary.TotalCostUSD, report.Summary.CostKnownRuns)
@@ -1039,6 +1082,12 @@ func markdownReport(report *Report) string {
 		}
 		if run.Aborted {
 			fmt.Fprintf(&builder, "- Run was aborted\n")
+		}
+		if run.StopReason != "" && run.StopReason != "completed" {
+			fmt.Fprintf(&builder, "- Stop reason: %s\n", run.StopReason)
+		}
+		if run.GuardReminders > 0 || run.GuardStops > 0 {
+			fmt.Fprintf(&builder, "- Guard: %d reminder(s), %d stop(s)\n", run.GuardReminders, run.GuardStops)
 		}
 		if run.VerificationRuns > 0 && !run.Verified {
 			fmt.Fprintf(&builder, "- Verification ended failed (%d failure(s))\n", run.VerificationFailures)
