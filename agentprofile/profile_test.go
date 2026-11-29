@@ -175,3 +175,22 @@ func TestProfileMissingEnvFails(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestProfilePlanningMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "unplanned",
+	  "planning": {"enabled": false}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	on := true
+	cfg := &config.Config{Planning: &config.PlanningConfig{Enabled: &on}}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Planning == nil || cfg.Planning.IsEnabled() {
+		t.Fatalf("planning = %+v, want disabled by the profile", cfg.Planning)
+	}
+}

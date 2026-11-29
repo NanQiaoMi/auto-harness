@@ -77,6 +77,9 @@ type Profile struct {
 	// the global value, and an explicit fallback list replaces the global
 	// one.
 	Routing *config.RoutingConfig `json:"routing,omitempty"`
+	// Planning controls the initial task plan. A present block merges
+	// over the global configuration.
+	Planning *config.PlanningConfig `json:"planning,omitempty"`
 	// Env is inherited by plugin and MCP child processes. It is never
 	// written back into the harness process environment.
 	Env map[string]string `json:"env,omitempty"`
@@ -286,6 +289,11 @@ func validate(p *Profile, baseDir string) error {
 			return err
 		}
 	}
+	if p.Planning != nil {
+		if err := p.Planning.Validate(); err != nil {
+			return fmt.Errorf("planning: %w", err)
+		}
+	}
 	if p.Env != nil {
 		expanded := make(map[string]string, len(p.Env))
 		for key, value := range p.Env {
@@ -444,6 +452,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Routing != nil {
 		cfg.Routing = cfg.Routing.Merge(p.Routing)
+	}
+	if p.Planning != nil {
+		cfg.Planning = cfg.Planning.Merge(p.Planning)
 	}
 }
 

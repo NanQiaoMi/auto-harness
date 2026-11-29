@@ -3,7 +3,8 @@
 An agent profile is the declarative environment layer between the
 harness kernel and a particular way of working. It selects the model,
 prompt, tool surface, plugins, MCP servers, skills, prompt templates,
-context policy, run-guard thresholds, prompt-cache policy, model routing and
+context policy, run-guard thresholds, prompt-cache policy, model routing,
+initial planning and
 child-process environment without adding another code path to the agent loop.
 
 A profile does not make code trusted. Every plugin and MCP process it
@@ -94,6 +95,9 @@ you would review its extension list.
     "utility_model": "claude-haiku-5-5",
     "max_usd_per_run": 2.0
   },
+  "planning": {
+    "enabled": false
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -123,6 +127,7 @@ environment.
 | `guard` | Run-guard thresholds; overrides the global `config.json` block. See [guard.md](guard.md). |
 | `prompt_cache` | Stable-prefix caching; merges over the global block. See [prompt-cache.md](prompt-cache.md). |
 | `routing` | Primary/fallback models, utility model and per-run cost cap; merges over the global block. See [routing.md](routing.md). |
+| `planning` | Whether a utility-model call seeds the initial task plan; merges over the global block. See [structured-output.md](structured-output.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -201,6 +206,17 @@ declarative default for runs that do not name a model.
 Delegated agents inherit the resolved fallbacks, the shared health
 tracker and the USD cap. Trigger rules, circuit breaking and the judge
 model precedence are in [routing.md](routing.md).
+
+## Initial planning
+
+`planning` controls the one structured-output call that seeds the todo
+plan before a session's first user run. It merges over the global block
+like `prompt_cache` does: `"enabled": false` keeps the todo tool but
+skips the seed, and a profile without the block keeps the global
+setting. The plan is generated on the utility model, is never written
+over an existing plan, and a failed call only logs a warning. The
+schema, trigger rules and repair semantics are in
+[structured-output.md](structured-output.md).
 
 ## Environment expansion
 

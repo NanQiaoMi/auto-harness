@@ -64,6 +64,10 @@ type Config struct {
 	// Routing selects the primary model, ordered fallbacks, the utility
 	// model for background work and a per-run cost limit.
 	Routing *RoutingConfig `json:"routing,omitempty"`
+	// Planning controls the initial task plan a utility-model call writes
+	// before a session's first run. It is enabled when the block is
+	// absent.
+	Planning *PlanningConfig `json:"planning,omitempty"`
 	// Subagents bounds delegated background agents.
 	Subagents *SubagentConfig `json:"subagents,omitempty"`
 	// SystemPrompt replaces the built-in system prompt when non-empty.
@@ -349,6 +353,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Routing != nil {
 		dst.Routing = src.Routing
+	}
+	if src.Planning != nil {
+		dst.Planning = src.Planning
 	}
 	if src.Subagents != nil {
 		dst.Subagents = src.Subagents

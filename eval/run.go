@@ -846,40 +846,43 @@ func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judge
 	}
 
 	system := "You are a strict grader for an agent evaluation. " +
-		"Decide whether the agent's final answer satisfies the rubric. " +
-		"Reply with JSON only: {\"pass\":true|false,\"reason\":\"one sentence\"}."
+		"Decide whether the agent's final answer satisfies the rubric."
 	user := fmt.Sprintf("Task prompt:\n%s\n\nRubric:\n%s\n\nAgent final answer:\n%s\n",
 		task.Prompt, check.Rubric, truncate(finalText, 8000))
 	judgeCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	stream, err := provider.Chat(judgeCtx, llm.ChatRequest{
-		Model:     model,
-		System:    system,
-		Messages:  []llm.Message{{Role: llm.RoleUser, Content: user}},
-		MaxTokens: 512,
-	})
-	if err != nil {
-		return CheckResult{Type: check.Type, Detail: "judge request: " + err.Error()}
-	}
-	message, _, err := llm.Collect(stream, nil)
-	if err != nil {
-		return CheckResult{Type: check.Type, Detail: "judge stream: " + err.Error()}
-	}
-	if message == nil {
-		return CheckResult{Type: check.Type, Detail: "judge returned no message"}
-	}
-	object, ok := extractJSONObject(message.Content)
-	if !ok {
-		return CheckResult{Type: check.Type, Detail: "judge did not return JSON: " + truncate(message.Content, 800)}
+	// The verdict is structured output rather than "please reply with
+	// JSON": the provider constrains it where it can, and CompleteJSON
+	// repairs one malformed answer before the check fails.
+	schema := &llm.ResponseSchema{
+		Name: "judge_verdict",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"pass":   map[string]any{"type": "boolean", "description": "true when the answer satisfies the rubric"},
+				"reason": map[string]any{"type": "string", "description": "one sentence explaining the verdict"},
+			},
+			"required":             []string{"pass", "reason"},
+			"additionalProperties": false,
+		},
 	}
 	var verdict struct {
 		Pass   bool   `json:"pass"`
 		Reason string `json:"reason"`
 	}
-	if err := json.Unmarshal([]byte(object), &verdict); err != nil {
-		return CheckResult{Type: check.Type, Detail: "judge JSON: " + err.Error()}
+	if _, err := llm.CompleteJSON(judgeCtx, provider, llm.ChatRequest{
+		Model:     model,
+		System:    system,
+		Messages:  []llm.Message{{Role: llm.RoleUser, Content: user}},
+		MaxTokens: 512,
+	}, schema, &verdict); err != nil {
+		return CheckResult{Type: check.Type, Detail: "judge: " + err.Error()}
 	}
-	return CheckResult{Type: check.Type, Passed: verdict.Pass, Detail: verdict.Reason}
+	reason := strings.TrimSpace(verdict.Reason)
+	if reason == "" {
+		reason = "judge returned no reason"
+	}
+	return CheckResult{Type: check.Type, Passed: verdict.Pass, Detail: reason}
 }
 
 func safePath(root, name string) (string, error) {
@@ -905,15 +908,6 @@ func safePath(root, name string) (string, error) {
 		}
 	}
 	return full, nil
-}
-
-func extractJSONObject(text string) (string, bool) {
-	start := strings.Index(text, "{")
-	end := strings.LastIndex(text, "}")
-	if start < 0 || end <= start {
-		return "", false
-	}
-	return text[start : end+1], true
 }
 
 func mergeEnv(base, extra []string) []string {

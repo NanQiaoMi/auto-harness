@@ -243,6 +243,9 @@ func candidateProblem(cfg Config, model string, req llm.ChatRequest) string {
 	if len(req.Tools) > 0 && !info.SupportsTools() {
 		return fmt.Sprintf("model %q does not support tool calling", model)
 	}
+	if req.ResponseSchema != nil && !info.SupportsStructuredOutput() {
+		return fmt.Sprintf("model %q does not support structured output", model)
+	}
 	if info.ContextWindow > 0 {
 		estimator := contextmgr.HeuristicEstimator{}
 		need := estimator.EstimateText(req.System) +

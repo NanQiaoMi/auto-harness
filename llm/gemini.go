@@ -97,6 +97,12 @@ type geminiFunctionDecl struct {
 type geminiGenConfig struct {
 	MaxOutputTokens int      `json:"maxOutputTokens,omitempty"`
 	Temperature     *float64 `json:"temperature,omitempty"`
+	// ResponseMimeType asks for JSON output; ResponseSchema additionally
+	// constrains the value. Gemini's Schema is an OpenAPI subset with
+	// proto enum type names, so the schema is converted before it goes on
+	// the wire.
+	ResponseMimeType string         `json:"responseMimeType,omitempty"`
+	ResponseSchema   map[string]any `json:"responseSchema,omitempty"`
 }
 
 // geminiResponse covers both the unary and streaming shapes.
@@ -192,11 +198,16 @@ func (p *GeminiProvider) Chat(ctx context.Context, req ChatRequest) (Stream, err
 			}},
 		})
 	}
-	if req.MaxTokens > 0 || req.Temperature != nil {
-		wire.GenerationConfig = &geminiGenConfig{
+	if req.MaxTokens > 0 || req.Temperature != nil || req.ResponseSchema != nil {
+		config := &geminiGenConfig{
 			MaxOutputTokens: req.MaxTokens,
 			Temperature:     req.Temperature,
 		}
+		if req.ResponseSchema != nil {
+			config.ResponseMimeType = "application/json"
+			config.ResponseSchema = geminiResponseSchema(req.ResponseSchema.Schema)
+		}
+		wire.GenerationConfig = config
 	}
 
 	body, err := json.Marshal(wire)
@@ -339,4 +350,105 @@ func (s *geminiStream) finish() (StreamEvent, error) {
 		StopReason: s.reason,
 		Usage:      s.usage,
 	}, nil
+}
+
+// geminiResponseSchema converts a standard JSON Schema object into the
+// OpenAPI subset the Gemini API accepts.
+//
+// Gemini's Schema rejects unknown keywords and expects proto enum names
+// for types ("OBJECT", "STRING", ...). The conversion keeps the
+// structural keywords that carry the contract — type, properties,
+// required, items, enum, numeric bounds, description — and drops the
+// rest. Dropped keywords stay enforced locally: CompleteJSON validates
+// the answer against the original schema and repairs a mismatch.
+func geminiResponseSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	out := map[string]any{}
+	if name := geminiTypeName(schema["type"]); name != "" {
+		out["type"] = name
+	}
+	for _, key := range []string{"description", "format", "title", "default", "nullable"} {
+		if value, ok := schema[key]; ok {
+			out[key] = value
+		}
+	}
+	if enum, ok := geminiStringEnum(schema["enum"]); ok {
+		out["enum"] = enum
+	}
+	if required := stringSlice(schema["required"]); len(required) > 0 {
+		out["required"] = required
+	}
+	for _, key := range []string{"minimum", "maximum", "minItems", "maxItems", "minLength", "maxLength"} {
+		if value, ok := schema[key]; ok {
+			out[key] = value
+		}
+	}
+	if items, ok := schema["items"].(map[string]any); ok {
+		if converted := geminiResponseSchema(items); converted != nil {
+			out["items"] = converted
+		}
+	}
+	if properties, ok := schema["properties"].(map[string]any); ok {
+		converted := make(map[string]any, len(properties))
+		for name, raw := range properties {
+			child, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			converted[name] = geminiResponseSchema(child)
+		}
+		if len(converted) > 0 {
+			out["properties"] = converted
+		}
+	}
+	return out
+}
+
+// geminiTypeName maps a JSON Schema type to a Gemini Schema type. A
+// union type is not representable in the Gemini schema dialect; the
+// caller keeps validation local, so the conversion drops it.
+func geminiTypeName(raw any) string {
+	name, _ := raw.(string)
+	switch name {
+	case "object":
+		return "OBJECT"
+	case "array":
+		return "ARRAY"
+	case "string":
+		return "STRING"
+	case "number":
+		return "NUMBER"
+	case "integer":
+		return "INTEGER"
+	case "boolean":
+		return "BOOLEAN"
+	case "null":
+		return "NULL"
+	default:
+		return ""
+	}
+}
+
+// geminiStringEnum returns the enum values only when every one is a
+// string: Gemini's Schema.enum is string-only, and dropping a mixed
+// enum is better than truncating it.
+func geminiStringEnum(raw any) ([]string, bool) {
+	switch typed := raw.(type) {
+	case []string:
+		return typed, true
+	case []any:
+		out := make([]string, 0, len(typed))
+		for _, item := range typed {
+			name, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, name)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
 }
