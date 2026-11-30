@@ -67,6 +67,10 @@ type Rule struct {
 	// written, so the user file holds only the user's own rules.
 	Builtin bool `json:"-"`
 
+	// Pack marks a rule supplied by an activated domain pack. It is
+	// session state: it is never written back to a permission file.
+	Pack bool `json:"-"`
+
 	// compiled holds the compiled argument patterns.
 	compiled map[string]*regexp.Regexp
 }

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "docs-pack-api-readme",
+  "name": "Write a README from an API reference",
+  "suite": "docs",
+  "domain": "docs",
+  "prompt": "Read api.md and write README.md for application developers. It must document both endpoints, state the authentication header, and state the rate limit exactly. Lead with a short usage section.",
+  "limits": {
+    "max_turns": 20,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "README.md"},
+    {"type": "file_contains", "path": "README.md", "pattern": "GET /users"},
+    {"type": "file_contains", "path": "README.md", "pattern": "POST /users"},
+    {"type": "file_contains", "path": "README.md", "pattern": "Authorization"},
+    {"type": "file_contains", "path": "README.md", "pattern": "100 requests per minute"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "readme"]
+}

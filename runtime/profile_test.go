@@ -99,7 +99,7 @@ func TestProjectProfileRequiresSavedTrust(t *testing.T) {
 	if projectTrustedAtStartup(cfg, workdir) {
 		t.Fatal("a new project started trusted")
 	}
-	if _, err := resolveProfile("coding", workdir, false); err == nil || !strings.Contains(err.Error(), "not trusted") {
+	if _, err := resolveProfile("coding", workdir, false, nil); err == nil || !strings.Contains(err.Error(), "not trusted") {
 		t.Fatalf("resolveProfile error = %v", err)
 	}
 	if err := loadTrustStore(filepath.Join(home, ".harness", "trust.json")).set(
@@ -109,7 +109,7 @@ func TestProjectProfileRequiresSavedTrust(t *testing.T) {
 	if !projectTrustedAtStartup(cfg, workdir) {
 		t.Fatal("the saved trust decision was not seen")
 	}
-	profile, err := resolveProfile("coding", workdir, true)
+	profile, err := resolveProfile("coding", workdir, true, nil)
 	if err != nil {
 		t.Fatalf("trusted resolveProfile: %v", err)
 	}

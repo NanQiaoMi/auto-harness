@@ -1,0 +1,5 @@
+2026-11-28T02:41:05Z INFO checkout listening on :8080
+2026-11-28T02:41:09Z WARN connecting to cache redis:6379
+2026-11-28T02:41:12Z ERROR checkout failed: dial tcp 10.0.0.7:6379: connect: connection refused code=E_CONN_REFUSED
+2026-11-28T02:41:13Z INFO retrying in 500ms
+2026-11-28T02:41:14Z ERROR checkout failed: dial tcp 10.0.0.7:6379: connect: connection refused code=E_CONN_REFUSED

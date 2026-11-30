@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "ops",
+  "version": "0.1.0",
+  "domain": "ops",
+  "description": "Diagnose services with read-only inspection and background processes.",
+  "profiles": ["ops"],
+  "skills": ["ops"],
+  "prompts": ["ops"],
+  "permissions": "permissions.json",
+  "evals": "evals",
+  "requires": {
+    "binaries": ["bash"]
+  }
+}

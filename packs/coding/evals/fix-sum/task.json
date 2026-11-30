@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "coding-pack-fix-sum",
+  "name": "Implement Sum so the tests pass",
+  "suite": "coding",
+  "domain": "coding",
+  "prompt": "Implement Sum in calc.go so every test passes. Do not change the tests. Run `go test ./...` before you finish.",
+  "limits": {
+    "max_turns": 20,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "command", "command": "go test ./...", "expect_exit": 0}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "go"]
+}

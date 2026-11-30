@@ -25,6 +25,16 @@ import (
 const version = "0.1.6"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pack" {
+		code, err := runPackCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness pack: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	var (
 		modelFlag        = flag.String("model", "", "model ID (default: config or claude-sonnet-5-5)")
 		providerFlag     = flag.String("provider", "", "provider: openai | anthropic (default: inferred from model)")
@@ -45,6 +55,7 @@ func main() {
 		noMCP            = flag.Bool("no-mcp", false, "disable MCP servers for this run")
 		listMCP          = flag.Bool("mcp-list", false, "list configured MCP servers and exit")
 		profileFlag      = flag.String("profile", "", "agent environment profile: name or JSON path")
+		packFlag         = flag.String("pack", "", "domain pack: installed name or directory path (default: HARNESS_PACK)")
 		listProfilesFlag = flag.Bool("list-profiles", false, "list available agent profiles and exit")
 		pluginIndex      = flag.String("plugin-index", os.Getenv("HARNESS_PLUGIN_INDEX"), "plugin registry path or HTTPS URL")
 		pluginInstall    = flag.String("plugin-install", "", "install a managed plugin: name[@version]")
@@ -223,6 +234,7 @@ func main() {
 		MaxTokens:        *maxTokens,
 		MaxRunTokens:     *maxRunTokens,
 		Profile:          *profileFlag,
+		Pack:             *packFlag,
 		NoMCP:            *noMCP,
 		NoSubagents:      *noSubagents,
 		NoGitCheckpoints: *noGitCheckpoints,

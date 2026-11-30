@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "ops-pack-triage",
+  "name": "Triage an error from the service log",
+  "suite": "ops",
+  "domain": "ops",
+  "prompt": "Read logs/app.log and write incident.md with two sections: Timeline and Root cause. Quote the exact first error timestamp and the error code, and name the dependency that refused the connection.",
+  "limits": {
+    "max_turns": 20,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "incident.md"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "2026-11-28T02:41:12Z"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "E_CONN_REFUSED"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "redis:6379"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "(?i)root cause"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "logs"]
+}

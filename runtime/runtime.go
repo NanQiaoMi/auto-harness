@@ -70,6 +70,10 @@ type Options struct {
 	MaxRunTokens int
 	// Profile selects an agent profile (a name or a JSON path).
 	Profile string
+	// Pack selects a domain pack by installed name or directory path.
+	// The pack supplies its profile, skills, prompts and permission
+	// rules to this run.
+	Pack string
 
 	// NoMCP disables MCP servers.
 	NoMCP bool
@@ -169,12 +173,17 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		llm.SetPrice(model, price)
 	}
 
+	packs, err := loadPackSetup(packSelector(opts.Pack))
+	if err != nil {
+		return nil, err
+	}
 	profile, err := resolveProfile(profileSelector(opts.Profile), workdir,
-		projectTrustedAtStartup(cfg, workdir))
+		projectTrustedAtStartup(cfg, workdir), packs)
 	if err != nil {
 		return nil, err
 	}
 	if profile.profile() != nil {
+		packs.applyProfile(profile.resolved)
 		profile.resolved.ApplyToConfig(cfg)
 	}
 	explicitModel := opts.Model != "" ||
@@ -398,7 +407,11 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 
 	// --- permissions and sandbox ----------------------------------
-	perms := loadPermissions(ctx, cfg, workdir, registry, opts.Interactive, trust.decision.Trusted)
+	var packRules []perm.Rule
+	if packs != nil {
+		packRules = packs.rules
+	}
+	perms := loadPermissions(ctx, cfg, workdir, registry, opts.Interactive, trust.decision.Trusted, packRules)
 	r.perms = perms
 
 	checkpoints := gitkit.NewCheckpointManager(workdir)

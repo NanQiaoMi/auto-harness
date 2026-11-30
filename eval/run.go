@@ -48,6 +48,9 @@ type Options struct {
 	HarnessPath string
 	// HarnessVersion is copied into the report.
 	HarnessVersion string
+	// ExtraArgs are passed to every child run before the prompt. A pack
+	// suite uses this for its activation flag.
+	ExtraArgs []string
 	// Env adds environment variables to every child run.
 	Env []string
 	// UseUserConfig keeps the user's ~/.harness/config.json. The
@@ -374,6 +377,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	if task.Profile != "" {
 		args = append(args, "-profile", task.Profile)
 	}
+	args = append(args, r.opts.ExtraArgs...)
 	if task.Limits.MaxTurns > 0 {
 		args = append(args, "-max-turns", strconv.Itoa(task.Limits.MaxTurns))
 	}

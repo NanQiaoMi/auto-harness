@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "research-pack-brief",
+  "name": "Turn local source notes into a brief",
+  "suite": "research",
+  "domain": "research",
+  "prompt": "Read every file under sources/ and write brief.md with three sections: Launch date, Default port, and Removed flag. Use the exact values from the notes. Do not invent anything the notes do not state.",
+  "limits": {
+    "max_turns": 20,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "brief.md"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "2026-03-14"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "8443"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "--legacy"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)launch"},
+    {"type": "file_contains", "path": "brief.md", "pattern": "(?i)port"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "synthesis"]
+}

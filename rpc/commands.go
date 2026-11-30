@@ -290,6 +290,10 @@ type ProfilePayload struct {
 	Description    string   `json:"description,omitempty"`
 	Source         string   `json:"source,omitempty"`
 	Scope          string   `json:"scope,omitempty"`
+	PackEnabled    bool     `json:"packEnabled,omitempty"`
+	Pack           string   `json:"pack,omitempty"`
+	PackVersion    string   `json:"packVersion,omitempty"`
+	PackPath       string   `json:"packPath,omitempty"`
 	Model          string   `json:"model"`
 	Provider       string   `json:"provider,omitempty"`
 	MaxTurns       int      `json:"maxTurns,omitempty"`

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "data",
+  "description": "Local dataset work with shell, files and stored knowledge",
+  "max_turns": 40,
+  "tools": ["bash", "read", "write", "edit", "grep", "knowledge_search", "todo"],
+  "mcp_servers": [],
+  "context": {
+    "compact_at": 0.7,
+    "keep_recent_messages": 6
+  }
+}

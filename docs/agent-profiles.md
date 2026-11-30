@@ -28,6 +28,11 @@ export HARNESS_PROFILE=coding
 ./bin/harness -list-profiles
 ```
 
+A domain pack can supply the profile and its supporting skills, prompts
+and permission rules; see [packs.md](packs.md). With `-pack`, a selector
+that names one of the pack's profiles is resolved there first, and a
+missing selector uses the pack's default profile.
+
 Selection order:
 
 1. Explicit profile path.
