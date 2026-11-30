@@ -119,6 +119,11 @@ type Config struct {
 	// overwritten. A failure is logged and the run continues without a
 	// seeded plan.
 	Plan func(ctx context.Context, prompt string) error
+	// MemoryRecall returns a transient memory block for a user prompt.
+	// The block is injected into the request, never the transcript, and
+	// after the prompt-cache boundary. Returning an empty string skips
+	// it. Nil disables recall.
+	MemoryRecall func(ctx context.Context, prompt string) string
 }
 
 // Checkpointer creates a rollback point before a mutating tool runs.
@@ -193,6 +198,10 @@ type Agent struct {
 	guard *guard
 
 	history []llm.Message
+	// runMemory is the recalled-memory block for the current run. It is
+	// transient context: appended to each request after the cache
+	// boundary and never written to the session.
+	runMemory string
 
 	// queued holds messages a caller submitted while a run was in
 	// progress. Run drains them between turns, so a follow-up typed
@@ -320,6 +329,14 @@ func (a *Agent) SetPlan(fn func(ctx context.Context, prompt string) error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.cfg.Plan = fn
+}
+
+// SetMemoryRecall installs the per-prompt memory recall hook. Nil
+// removes it.
+func (a *Agent) SetMemoryRecall(fn func(ctx context.Context, prompt string) string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.cfg.MemoryRecall = fn
 }
 
 // Provider returns the provider currently in use.
@@ -572,6 +589,17 @@ func (a *Agent) run(ctx context.Context, input string, images []llm.Image) (*Res
 	}
 
 	a.append(userMsg)
+
+	// Recall happens against the prompt the user just sent, not against
+	// the whole history. The block stays with the run: a queued message
+	// or a continuation does not re-run the search.
+	memoryBlock := ""
+	if recall := a.Config().MemoryRecall; recall != nil && strings.TrimSpace(userMsg.Content) != "" {
+		memoryBlock = strings.TrimSpace(recall(ctx, userMsg.Content))
+	}
+	a.mu.Lock()
+	a.runMemory = memoryBlock
+	a.mu.Unlock()
 
 	// The initial plan is written before the first turn, so the model
 	// sees <todo_state> from the start instead of planning only after
@@ -884,6 +912,10 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	if a.Tools != nil && (a.Tools.IsActive("webfetch") || a.Tools.IsActive("websearch")) {
 		systemPrompt += "\n\n" + tools.WebPromptRules
 	}
+	if a.Tools != nil && (a.Tools.IsActive("memory_search") || a.Tools.IsActive("memory_write") ||
+		a.Tools.IsActive("memory_forget")) {
+		systemPrompt += "\n\n" + tools.MemoryPromptRules
+	}
 	if cfg.Verification {
 		systemPrompt += "\n\n" + verify.PromptRules
 	}
@@ -901,6 +933,7 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	contextBuilder := a.Context
 	policy := a.ContextPolicy
 	observer, _ := a.Context.(contextmgr.UsageObserver)
+	memoryBlock := a.runMemory
 	a.mu.Unlock()
 	// The extension policies wrap the kernel's builder. A policy may
 	// replace compaction entirely, so it is applied here rather than
@@ -964,15 +997,19 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	}
 
 	// The cache boundary is the history before any transient tail block.
-	// The todo state changes every turn; putting a breakpoint after it
-	// would write a fresh cache entry instead of reading the old one.
+	// Recalled memory and the todo state change between runs; putting a
+	// breakpoint after them would write a fresh cache entry instead of
+	// reading the old one.
 	stableMessages := len(messages)
 
-	// The current plan is transient context: it belongs to this request,
-	// not to the transcript. Injecting it after the context builder
-	// means a compaction cannot summarize it away, and it is never
-	// persisted. Appending to a copy also keeps the history slice of
-	// the context hook untouched.
+	// Recalled memory and the current plan are transient context: they
+	// belong to this request, not to the transcript. Injecting them
+	// after the context builder means a compaction cannot summarize
+	// them away, and they are never persisted. Appending to a copy also
+	// keeps the history slice of the context hook untouched.
+	if memoryBlock != "" {
+		messages = appendTailMessage(messages, memoryBlock)
+	}
 	if todoBlock != "" {
 		messages = appendTailMessage(messages, todoBlock)
 	}

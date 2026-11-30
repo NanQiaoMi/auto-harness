@@ -90,6 +90,29 @@ func TestProfileWebMergesOverGlobal(t *testing.T) {
 	}
 }
 
+func TestProfileMemoryMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "long-memory",
+	  "memory": {"recall": 9, "half_life_days": 7}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	cfg := &config.Config{
+		Memory: &config.MemoryConfig{Dir: "/tmp/notes", Recall: 3},
+	}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Memory == nil || cfg.Memory.RecallLimit() != 9 || cfg.Memory.HalfLife().Hours() != 7*24 {
+		t.Fatalf("memory = %+v", cfg.Memory)
+	}
+	if cfg.Memory.Directory() != "/tmp/notes" {
+		t.Fatalf("global dir was not kept: %+v", cfg.Memory)
+	}
+}
+
 func TestProfileRoutingRejectsDuplicates(t *testing.T) {
 	document := `{
 	  "schema_version": 1,

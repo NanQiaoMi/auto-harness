@@ -107,6 +107,10 @@ you would review its extension list.
     "fetch": {"timeout_seconds": 45},
     "search": {"provider": "tavily"}
   },
+  "memory": {
+    "recall": 10,
+    "extract": false
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -139,6 +143,7 @@ environment.
 | `planning` | Whether a utility-model call seeds the initial task plan; merges over the global block. See [structured-output.md](structured-output.md). |
 | `executor` | Where bash and file tools run; merges over the global block. See [executor.md](executor.md). |
 | `web` | Fetch limits, SSRF policy and search provider for `webfetch`/`websearch`; merges over the global block. See [web.md](web.md). |
+| `memory` | Recall budget, half-life, store directory and extraction for durable notes; merges over the global block. See [memory.md](memory.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -251,6 +256,14 @@ provider still needs its key in the environment; without one, the
 blocking stays on unless `fetch.allow_private` is set. Configuration,
 provider details and the untrusted-content wrapper are in
 [web.md](web.md).
+
+## Memory
+
+A `memory` block tunes durable notes for a profile. It merges field by
+field over the global block: a research profile can recall more notes
+while a batch profile keeps extraction off to avoid the extra utility
+model call. The store directory, scope layout and extraction rules are
+in [memory.md](memory.md).
 
 ## Environment expansion
 

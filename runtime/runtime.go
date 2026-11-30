@@ -133,6 +133,7 @@ type Runtime struct {
 	recorder   *llm.Recorder
 	executor   executor.Executor
 	processes  *tools.ProcessManager
+	memory     *memoryRuntime
 	resumed    bool
 
 	closeOnce sync.Once
@@ -426,6 +427,10 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if err != nil {
 		return nil, err
 	}
+	memoryMgr, memoryTools, err := buildMemory(ctx, cfg, r.Session, workdir, opts.Quiet)
+	if err != nil {
+		return nil, err
+	}
 	builtins := []*tools.Tool{
 		bashTool,
 		tools.NewReadToolWithExecutor(exec, toolRoot),
@@ -435,6 +440,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		gitkit.NewCheckpointTool(checkpoints),
 	}
 	builtins = append(builtins, webTools...)
+	builtins = append(builtins, memoryTools...)
 	for _, t := range builtins {
 		if err := registry.Register(t); err != nil {
 			return nil, err
@@ -670,6 +676,25 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if cfg.Planning.IsEnabled() {
 		installPlanning(ag, llmReg, routing, bus, logf)
 	}
+	// Memory recall is per prompt and transient; extraction runs after a
+	// completed run on the utility model and never blocks the user.
+	if memoryMgr != nil {
+		memCfg := cfg.Memory
+		ag.SetMemoryRecall(func(ctx context.Context, prompt string) string {
+			return formatMemoryContext(memoryMgr.Recall(prompt, memCfg.RecallLimit(), memCfg.RecallTokenLimit()))
+		})
+		r.memory = &memoryRuntime{
+			mgr:     memoryMgr,
+			ag:      ag,
+			reg:     llmReg,
+			routing: routing,
+			logf:    logf,
+			extract: memCfg.IsExtract(),
+		}
+		if r.memory.extract {
+			bus.On(ext.EventAgentSettled, r.memory.onSettled)
+		}
+	}
 	ag.SetHistory(r.Session.Messages)
 
 	// Context budgeting and automatic compression are part of the
@@ -802,6 +827,9 @@ func (r *Runtime) Close() error {
 		if r.telemetry != nil {
 			r.telemetry.Close()
 		}
+		if r.memory != nil {
+			r.memory.Close()
+		}
 		if r.recorder != nil {
 			r.closeErr = errors.Join(r.closeErr, r.recorder.Close())
 		}
@@ -861,6 +889,12 @@ func (r *Runtime) NotifySessionChange(sess *session.Session) {
 		}
 		if dir := r.artifactDirectory(sess); dir != "" {
 			r.processes.SetLogDir(filepath.Join(dir, "processes"))
+		}
+	}
+	if r.memory != nil && sess != nil {
+		// Session notes belong to the conversation that wrote them.
+		if err := r.memory.mgr.SetSession(sess.Meta.ID); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] memory session scope: %v\n", err)
 		}
 	}
 	if r.subagentRT != nil && sess != nil {

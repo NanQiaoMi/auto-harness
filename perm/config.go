@@ -96,6 +96,20 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "memory search and write",
+				Tools:   []string{"memory_search", "memory_write"},
+				Action:  ActionAllow,
+				Reason:  "local notes; writing stores only what the model already saw",
+				Builtin: true,
+			},
+			{
+				Name:    "memory forget",
+				Tools:   []string{"memory_forget"},
+				Action:  ActionAsk,
+				Reason:  "deleting a memory note is irreversible",
+				Builtin: true,
+			},
+			{
 				Name:    "web access",
 				Tools:   []string{"webfetch", "websearch"},
 				Action:  ActionAllow,

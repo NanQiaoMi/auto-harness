@@ -70,6 +70,9 @@ type Profile struct {
 	// global configuration, so a profile can switch the search provider
 	// without repeating the fetch limits.
 	Web *config.WebConfig `json:"web,omitempty"`
+	// Memory overrides the memory block for this profile: recall budget,
+	// extraction and the store directory.
+	Memory *config.MemoryConfig `json:"memory,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -449,6 +452,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Web != nil {
 		cfg.Web = cfg.Web.Merge(p.Web)
+	}
+	if p.Memory != nil {
+		cfg.Memory = cfg.Memory.Merge(p.Memory)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification
