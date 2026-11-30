@@ -66,6 +66,10 @@ type Profile struct {
 	// present block merges over the global configuration: fields it
 	// leaves empty keep the global value.
 	Executor *config.ExecutorConfig `json:"executor,omitempty"`
+	// Web overrides the web tools. A present block merges over the
+	// global configuration, so a profile can switch the search provider
+	// without repeating the fetch limits.
+	Web *config.WebConfig `json:"web,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -442,6 +446,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Executor != nil {
 		cfg.Executor = cfg.Executor.Merge(p.Executor)
+	}
+	if p.Web != nil {
+		cfg.Web = cfg.Web.Merge(p.Web)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification

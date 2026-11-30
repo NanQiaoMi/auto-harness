@@ -67,6 +67,29 @@ func TestProfileExecutorMergesOverGlobal(t *testing.T) {
 	}
 }
 
+func TestProfileWebMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "search",
+	  "web": {"search": {"provider": "tavily", "count": 3}}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	cfg := &config.Config{
+		Web: &config.WebConfig{Fetch: &config.WebFetchConfig{TimeoutSeconds: 9}},
+	}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Web == nil || cfg.Web.Search == nil || cfg.Web.Search.Provider != "tavily" {
+		t.Fatalf("web = %+v", cfg.Web)
+	}
+	if cfg.Web.Fetch == nil || cfg.Web.Fetch.TimeoutSeconds != 9 {
+		t.Fatalf("global fetch timeout was not kept: %+v", cfg.Web.Fetch)
+	}
+}
+
 func TestProfileRoutingRejectsDuplicates(t *testing.T) {
 	document := `{
 	  "schema_version": 1,

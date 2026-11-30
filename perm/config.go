@@ -96,6 +96,13 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "web access",
+				Tools:   []string{"webfetch", "websearch"},
+				Action:  ActionAllow,
+				Reason:  "reading public web content; webfetch refuses private and loopback addresses",
+				Builtin: true,
+			},
+			{
 				Name:    "current time",
 				Tools:   []string{"current_time"},
 				Action:  ActionAllow,

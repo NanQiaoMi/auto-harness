@@ -690,3 +690,24 @@ func TestGuardProcessStartIsStricterThanBashAllow(t *testing.T) {
 		t.Fatal("the denied confirmation let the call through")
 	}
 }
+
+// TestBuiltinWebAccess verifies the web tools are allowed by default
+// and a user rule can still forbid them.
+func TestBuiltinWebAccess(t *testing.T) {
+	for _, name := range []string{"webfetch", "websearch"} {
+		d, rule := Builtin().Evaluate(Call{Tool: name})
+		if d != DecisionAllow {
+			t.Errorf("%s decision = %s, want allow", name, d)
+		}
+		if rule == nil || rule.Name != "web access" {
+			t.Errorf("%s rule = %+v", name, rule)
+		}
+	}
+
+	set := NewSet(ActionAsk)
+	set.Rules = []Rule{{Name: "no fetch", Tools: []string{"webfetch"}, Action: ActionDeny}}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+	if d, _ := set.Evaluate(Call{Tool: "webfetch"}); d != DecisionDeny {
+		t.Errorf("decision = %s, want deny from the user rule", d)
+	}
+}
