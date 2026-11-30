@@ -422,14 +422,20 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		bashTool = tools.NewSandboxedBashToolAt(toolRoot, runner)
 		processDisabled = "background processes are unavailable while the OS sandbox is enabled; run the command with bash instead"
 	}
-	for _, t := range []*tools.Tool{
+	webTools, err := buildWebTools(cfg, opts.Quiet)
+	if err != nil {
+		return nil, err
+	}
+	builtins := []*tools.Tool{
 		bashTool,
 		tools.NewReadToolWithExecutor(exec, toolRoot),
 		tools.NewWriteToolWithExecutor(exec, toolRoot),
 		tools.NewEditToolWithExecutor(exec, toolRoot),
 		gitkit.NewGitTool(workdir),
 		gitkit.NewCheckpointTool(checkpoints),
-	} {
+	}
+	builtins = append(builtins, webTools...)
+	for _, t := range builtins {
 		if err := registry.Register(t); err != nil {
 			return nil, err
 		}

@@ -34,6 +34,10 @@ type Config struct {
 	// local by default; a docker block runs them in a container whose
 	// only host mount is the workspace.
 	Executor *ExecutorConfig `json:"executor,omitempty"`
+	// Web configures the webfetch and websearch tools. Fetching is on
+	// by default with private addresses refused; searching needs a
+	// provider and a key.
+	Web *WebConfig `json:"web,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
@@ -389,6 +393,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Executor != nil {
 		dst.Executor = src.Executor
+	}
+	if src.Web != nil {
+		dst.Web = dst.Web.Merge(src.Web)
 	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns

@@ -881,6 +881,9 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 	if a.Tools != nil && a.Tools.IsActive("todo") {
 		systemPrompt += "\n\n" + tools.TodoPromptRules
 	}
+	if a.Tools != nil && (a.Tools.IsActive("webfetch") || a.Tools.IsActive("websearch")) {
+		systemPrompt += "\n\n" + tools.WebPromptRules
+	}
 	if cfg.Verification {
 		systemPrompt += "\n\n" + verify.PromptRules
 	}

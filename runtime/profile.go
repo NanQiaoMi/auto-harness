@@ -112,6 +112,9 @@ func (p *profileSetup) report(cfg *config.Config, registry *tools.Registry, load
 			fmt.Printf("executor:           %s\n", cfg.Executor.Backend)
 		}
 	}
+	if cfg.Web != nil {
+		fmt.Printf("web:                %s\n", webSummary(cfg))
+	}
 	if cfg.Context != nil {
 		compactAt := cfg.Context.CompactAt
 		if compactAt == 0 {

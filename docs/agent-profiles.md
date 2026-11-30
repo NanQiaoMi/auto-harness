@@ -103,6 +103,10 @@ you would review its extension list.
     "image": "golang:1.26",
     "network": "none"
   },
+  "web": {
+    "fetch": {"timeout_seconds": 45},
+    "search": {"provider": "tavily"}
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -134,6 +138,7 @@ environment.
 | `routing` | Primary/fallback models, utility model and per-run cost cap; merges over the global block. See [routing.md](routing.md). |
 | `planning` | Whether a utility-model call seeds the initial task plan; merges over the global block. See [structured-output.md](structured-output.md). |
 | `executor` | Where bash and file tools run; merges over the global block. See [executor.md](executor.md). |
+| `web` | Fetch limits, SSRF policy and search provider for `webfetch`/`websearch`; merges over the global block. See [web.md](web.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -234,6 +239,18 @@ workspace as its only mount, and the tools see `/workspace` paths. The
 OS shell sandbox and the Docker backend cannot be combined. Backend
 behavior, security boundaries and the P2-1 limits (delegated agents and
 verification still run on the host) are in [executor.md](executor.md).
+
+## Web
+
+A `web` block tunes `webfetch` and `websearch` for a profile. It merges
+field by field over the global block: a profile can raise the fetch
+timeout for slow documentation sites or select a different search
+provider without repeating the rest. A profile that names a search
+provider still needs its key in the environment; without one, the
+`websearch` tool is not registered for that run. Private-address
+blocking stays on unless `fetch.allow_private` is set. Configuration,
+provider details and the untrusted-content wrapper are in
+[web.md](web.md).
 
 ## Environment expansion
 
