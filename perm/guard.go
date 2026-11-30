@@ -193,6 +193,14 @@ func (g *Guard) check(e *ext.Event) {
 	}
 
 	decision, rule := g.Set.Evaluate(call)
+	// A background process runs a shell command, so it stands under the
+	// same rules as bash. Otherwise an allow rule for "process" would
+	// launder a command the bash rules deny or would confirm.
+	if shellCall, ok := shellEquivalent(call); ok {
+		if shellDecision, shellRule := g.Set.Evaluate(shellCall); decisionRank(shellDecision) > decisionRank(decision) {
+			decision, rule = shellDecision, shellRule
+		}
+	}
 
 	switch decision {
 	case DecisionAllow:
@@ -331,4 +339,33 @@ func NormalizeWorkdir(dir string) string {
 		return "."
 	}
 	return filepath.Clean(dir)
+}
+
+// shellEquivalent returns the bash call that a process start stands for.
+// The second result is false for every other tool and action.
+func shellEquivalent(call Call) (Call, bool) {
+	if call.Tool != "process" {
+		return Call{}, false
+	}
+	action, _ := call.Args["action"].(string)
+	if !strings.EqualFold(strings.TrimSpace(action), "start") {
+		return Call{}, false
+	}
+	command, ok := call.Args["command"].(string)
+	if !ok || strings.TrimSpace(command) == "" {
+		return Call{}, false
+	}
+	return Call{Tool: "bash", Args: map[string]any{"command": command}}, true
+}
+
+// decisionRank orders decisions by how much they restrict a call.
+func decisionRank(d Decision) int {
+	switch d {
+	case DecisionDeny:
+		return 2
+	case DecisionAsk:
+		return 1
+	default:
+		return 0
+	}
 }

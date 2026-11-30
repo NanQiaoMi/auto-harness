@@ -35,6 +35,7 @@ llm/                  统一 LLM API：中立消息模型、流式事件、模�
   catalog.go            模型目录 + provider 推断/工厂
 tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具集   ← pi.registerTool
   bash.go / fs.go       内置工具：bash / read / write / edit
+  process.go            后台进程：start / status / logs / stop / list
   schema.go             零依赖 JSON Schema 子集校验（执行前、模型可读错误）
   limits.go             结果上限与 UTF-8 安全截断
   todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
@@ -432,6 +433,24 @@ OS 沙箱与 Docker 后端互斥：前者限制宿主进程，后者需要 daemo
 P2-1 的已知边界：委派子代理和验证命令仍在宿主执行（与容器共享 bind mount，文件一致）；
 Git/checkpoint 也在宿主；SSH 后端计划为 P2-1b。安全边界、镜像要求和测试方式见
 [docs/executor.md](docs/executor.md)。
+
+### 后台进程：开发服务器与 watch（[tools/process.go](tools/process.go)、[docs/processes.md](docs/processes.md)）
+
+`process` 工具让一个命令在两次工具调用之间继续运行，适合开发服务器、`watch` 模式和
+长构建：
+
+```text
+process start  command="npm run dev"
+process logs   id=p1          # 确认服务已就绪
+bash           command="curl -s localhost:5173 | head"
+process stop   id=p1
+```
+
+进程跟随执行器：本地后端在宿主运行，Docker 后端在同一个容器里运行。每个进程有
+64 KiB 环形缓冲和完整日志文件，`start` 会短暂等待，让立刻失败的命令直接显示退出码。
+权限上 `start` 会再按 `bash` 规则判定一次，`rm -rf` 等拒绝规则无法绕过；OS 沙箱开启时
+后台进程被禁用（否则会绕过沙箱）。运行结束时所有进程统一停止，切换或新建会话时进程表
+也会清空。
 
 ### Prompt 模板、项目上下文与 Skills
 
