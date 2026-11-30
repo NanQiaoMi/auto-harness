@@ -41,6 +41,32 @@ func TestProfileRoutingMergesOverGlobal(t *testing.T) {
 	}
 }
 
+func TestProfileExecutorMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "container",
+	  "executor": {"backend": "docker", "image": "golang:1.26"}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	cfg := &config.Config{
+		Executor: &config.ExecutorConfig{Backend: "local", Network: "bridge"},
+	}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Executor == nil {
+		t.Fatal("executor block was dropped")
+	}
+	if cfg.Executor.Backend != "docker" || cfg.Executor.Image != "golang:1.26" {
+		t.Fatalf("executor = %+v", cfg.Executor)
+	}
+	if cfg.Executor.Network != "bridge" {
+		t.Fatalf("global network was not kept: %+v", cfg.Executor)
+	}
+}
+
 func TestProfileRoutingRejectsDuplicates(t *testing.T) {
 	document := `{
 	  "schema_version": 1,

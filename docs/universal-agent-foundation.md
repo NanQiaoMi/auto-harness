@@ -411,6 +411,7 @@ auto-harness 已经具备一个优秀 agent 底座的**骨架**：内核循环�
 ```go
 type Executor interface {
     Name() string
+    Workspace() string // 执行器命名空间下的工具根目录
     Run(ctx context.Context, req Command) (Result, error)
     ReadFile(ctx context.Context, path string) ([]byte, error)
     WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode) error
@@ -419,9 +420,10 @@ type Executor interface {
 }
 ```
 
-- 后端：`local`（现有行为）、`docker`（调用 docker/podman CLI；工作区 bind mount；默认 `--network none`；CPU/内存限制）、`ssh`（ssh CLI + rsync 同步）。
+- 后端：`local`（现有行为）、`docker`（调用 docker CLI；工作区 bind mount；默认 `--network none`；CPU/内存限制）、`ssh`（ssh CLI + rsync 同步，P2-1b）。
 - `bash`/`read`/`write`/`edit` 绑定到执行器与工作区根目录；本地行为不变。
 - 验收：同一评测任务在 local 与 docker 上结果一致；取消时容器/远端进程被清理。
+- 状态：已完成 local + docker（ssh 推迟到 P2-1b）。新增 `executor/`：`Executor` 接口、`Local`（宿主 `/bin/bash -c`，独立进程组，取消时整组 KILL）和 `Docker`（首次调用时 `docker run -d --rm --init --security-opt no-new-privileges --network none -v <workspace>:<mount> -w <mount>`，长驻一个容器；`Close` 时 `docker rm -f`）。容器内命令走 `/bin/sh -c`；`read`/`write`/`edit` 经 `docker exec` 执行，工具根目录是容器挂载点，因此模型看到的路径是 `/workspace/...`，宿主绝对路径不会泄漏到工具结果。写文件自动建父目录并 `chmod`；`Stat` 用 shell 内建判断目录 + `wc -c` 取大小，`stat -c` 可用时补 mtime/权限，缺失时不影响读取。取消时除杀掉 docker CLI 外，还会按 `AH_RUN_ID` 扫描容器 `/proc` 对继承标记的进程 TERM→KILL；`Close` 用 `docker rm -f` 删除容器，`--rm` 负责容器自身退出（harness 被 SIGKILL 时长驻容器可能残留，文档给出按 label 排查的命令）。配置：顶层 `executor`（backend/image/network/cpus/memory/docker/workspace），profile 同名块合并覆盖，默认 local；Docker 与 OS 沙箱互斥并在启动时报错。兼容性：本地执行器保持原有的无根目录主 agent 行为与子代理 symlink 安全路径解析；Docker 使用词法路径约束（容器根不是宿主路径，不能 EvalSymlinks）。测试：`executor/docker_test.go` 用测试二进制自身冒充 docker CLI，覆盖 run 参数（挂载、network none）、路径翻译、读写/stat、退出码、越界拒绝、取消和 rm；`executor/docker_integration_test.go` 在 daemon 与镜像可用时做 local/docker 对照，否则跳过且不自动 pull；`tools/executor_test.go` 验证工具路径策略、图片读取、read 缓存与 bash 退出码映射。已知边界：子代理与验证命令仍在宿主执行（与容器共享 bind mount，文件一致；启动时告警），Git/checkpoint 在宿主；容器内 root 创建文件的 UID 对齐未单独配置。文档：[executor.md](executor.md)。
 
 ### P2-2 后台进程工具（`tools/process.go`）
 

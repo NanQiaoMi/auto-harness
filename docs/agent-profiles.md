@@ -98,6 +98,11 @@ you would review its extension list.
   "planning": {
     "enabled": false
   },
+  "executor": {
+    "backend": "docker",
+    "image": "golang:1.26",
+    "network": "none"
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -128,6 +133,7 @@ environment.
 | `prompt_cache` | Stable-prefix caching; merges over the global block. See [prompt-cache.md](prompt-cache.md). |
 | `routing` | Primary/fallback models, utility model and per-run cost cap; merges over the global block. See [routing.md](routing.md). |
 | `planning` | Whether a utility-model call seeds the initial task plan; merges over the global block. See [structured-output.md](structured-output.md). |
+| `executor` | Where bash and file tools run; merges over the global block. See [executor.md](executor.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -217,6 +223,17 @@ setting. The plan is generated on the utility model, is never written
 over an existing plan, and a failed call only logs a warning. The
 schema, trigger rules and repair semantics are in
 [structured-output.md](structured-output.md).
+
+## Executor
+
+An `executor` block chooses where shell commands and the file tools run.
+It merges over the global block, so a profile can switch only the image
+or the network without repeating the backend. A profile that sets
+`"backend": "docker"` needs an image; the container receives the
+workspace as its only mount, and the tools see `/workspace` paths. The
+OS shell sandbox and the Docker backend cannot be combined. Backend
+behavior, security boundaries and the P2-1 limits (delegated agents and
+verification still run on the host) are in [executor.md](executor.md).
 
 ## Environment expansion
 
