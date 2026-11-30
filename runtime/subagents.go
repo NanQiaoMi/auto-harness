@@ -12,6 +12,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/agent"
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/contextmgr"
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/gitkit"
 	"github.com/NanQiaoMi/auto-harness/llm"
@@ -268,11 +269,15 @@ func replaceAgentTools(registry *tools.Registry, workspace string, checkpointMgr
 	} else {
 		bash = tools.NewBashToolAt(workspace)
 	}
+	childExec := executor.NewLocal(workspace)
 	for _, tool := range []*tools.Tool{
 		bash,
 		tools.NewReadToolAt(workspace),
 		tools.NewWriteToolAt(workspace),
 		tools.NewEditToolAt(workspace),
+		tools.NewGrepTool(childExec, workspace),
+		tools.NewRepoMapTool(childExec, workspace),
+		tools.NewApplyPatchTool(childExec, workspace),
 		gitkit.NewGitTool(workspace),
 		gitkit.NewCheckpointTool(checkpointMgr),
 	} {

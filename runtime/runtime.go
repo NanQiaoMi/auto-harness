@@ -438,11 +438,20 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, err
 	}
 	r.knowledge = knowledgeMgr
+	// The coding tools are rooted at the executor workspace even for a
+	// local executor, so a patch or search cannot be pointed outside it.
+	codeRoot := exec.Workspace()
+	if codeRoot == "" {
+		codeRoot = toolRoot
+	}
 	builtins := []*tools.Tool{
 		bashTool,
 		tools.NewReadToolWithExecutor(exec, toolRoot),
 		tools.NewWriteToolWithExecutor(exec, toolRoot),
 		tools.NewEditToolWithExecutor(exec, toolRoot),
+		tools.NewGrepTool(exec, codeRoot),
+		tools.NewRepoMapTool(exec, codeRoot),
+		tools.NewApplyPatchTool(exec, codeRoot),
 		gitkit.NewGitTool(workdir),
 		gitkit.NewCheckpointTool(checkpoints),
 	}

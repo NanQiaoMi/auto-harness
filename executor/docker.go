@@ -109,6 +109,49 @@ func (d *Docker) Run(ctx context.Context, req Command) (Result, error) {
 	return res, nil
 }
 
+// RunArgv implements ArgvRunner. The program runs inside the container
+// without a shell between the harness and the argument list.
+func (d *Docker) RunArgv(ctx context.Context, argv []string, workdir string) (Result, error) {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return Result{}, fmt.Errorf("executor: empty argv")
+	}
+	id, err := d.containerID(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	wd, err := d.containerPath(workdir)
+	if err != nil {
+		return Result{}, err
+	}
+	marker := "ah-" + randomHex(8)
+	args := []string{"exec", "-w", wd, "-e", "AH_RUN_ID=" + marker, id}
+	args = append(args, argv...)
+
+	cmd := exec.CommandContext(ctx, d.cfg.Docker, args...)
+	cmd.WaitDelay = waitDelay
+	configureProcessGroup(cmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err = cmd.Run()
+	res := Result{Output: stdout.String()}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		d.stopRun(id, marker)
+		res.Output += stderr.String()
+		return res, ctxErr
+	}
+	if err != nil {
+		res.Output += stderr.String()
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+			return res, nil
+		}
+		return res, fmt.Errorf("executor: docker exec: %w", err)
+	}
+	return res, nil
+}
+
 // ReadFile implements Executor.
 func (d *Docker) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	path, err := d.containerPath(path)
@@ -387,3 +430,6 @@ func randomHex(n int) string {
 	}
 	return hex.EncodeToString(buf)
 }
+
+// RunArgv is part of the optional ArgvRunner capability.
+var _ ArgvRunner = (*Docker)(nil)

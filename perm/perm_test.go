@@ -738,6 +738,32 @@ func TestBuiltinMemoryAccess(t *testing.T) {
 	}
 }
 
+// TestBuiltinCodeTools verifies searching and mapping the workspace are
+// allowed, applying a patch asks, and a user rule can forbid either.
+func TestBuiltinCodeTools(t *testing.T) {
+	for _, name := range []string{"grep", "repo_map"} {
+		d, rule := Builtin().Evaluate(Call{Tool: name})
+		if d != DecisionAllow {
+			t.Errorf("%s decision = %s, want allow", name, d)
+		}
+		if rule == nil || rule.Name != "code search and map" {
+			t.Errorf("%s rule = %+v", name, rule)
+		}
+	}
+	if d, rule := Builtin().Evaluate(Call{Tool: "apply_patch"}); d != DecisionAsk {
+		t.Errorf("apply_patch decision = %s, want ask", d)
+	} else if rule == nil || rule.Name != "patch application" {
+		t.Errorf("apply_patch rule = %+v", rule)
+	}
+
+	set := NewSet(ActionAsk)
+	set.Rules = []Rule{{Name: "no patches", Tools: []string{"apply_patch"}, Action: ActionDeny}}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+	if d, _ := set.Evaluate(Call{Tool: "apply_patch"}); d != DecisionDeny {
+		t.Errorf("apply_patch decision = %s, want the user deny", d)
+	}
+}
+
 // TestBuiltinKnowledgeAccess verifies searching and listing the local
 // store are allowed, ingesting asks, and a user rule can forbid either.
 func TestBuiltinKnowledgeAccess(t *testing.T) {

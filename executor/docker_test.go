@@ -276,3 +276,24 @@ func readHelperLog(t *testing.T) string {
 	}
 	return string(data)
 }
+
+func TestDockerRunArgvPassesArgumentsVerbatim(t *testing.T) {
+	docker, _ := newFakeDocker(t)
+	defer docker.Close()
+
+	res, err := docker.RunArgv(context.Background(), []string{"printf", "%s", "a; echo b"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output != "a; echo b" {
+		t.Fatalf("argv was reinterpreted by a shell: %q", res.Output)
+	}
+
+	res, err = docker.RunArgv(context.Background(), []string{"sh", "-c", "exit 5"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 5 {
+		t.Fatalf("exit code = %d", res.ExitCode)
+	}
+}
