@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "docs",
+  "description": "Documentation work from local sources and the public web",
+  "max_turns": 30,
+  "tools": ["read", "write", "edit", "grep", "webfetch", "knowledge_search", "todo"],
+  "mcp_servers": [],
+  "context": {
+    "compact_at": 0.7,
+    "keep_recent_messages": 6
+  }
+}

@@ -40,7 +40,7 @@ type permSetup struct {
 // interactive says whether a user is present to approve a call. When it
 // is false the calls that need confirmation are blocked: pi's rule is
 // to fail safe when there is no UI to confirm.
-func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, interactive bool, trusted bool) *permSetup {
+func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, interactive bool, trusted bool, packRules []perm.Rule) *permSetup {
 	setup := &permSetup{
 		userPath:    perm.DefaultUserPath(),
 		projectPath: perm.DefaultProjectPath(projectRoot),
@@ -68,6 +68,28 @@ func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string
 		if cfg.Permissions.Default != "" {
 			set.Default = cfg.Permissions.Default
 		}
+	}
+	// Pack rules go after the user's and the project's own rules but
+	// before the built-in defaults: a pack may narrow what its domain
+	// does, and the safety floor still wins.
+	if len(packRules) > 0 {
+		rules := make([]perm.Rule, len(packRules))
+		copy(rules, packRules)
+		for i := range rules {
+			rules[i].Pack = true
+		}
+		at := len(set.Rules)
+		for i, rule := range set.Rules {
+			if rule.Builtin {
+				at = i
+				break
+			}
+		}
+		merged := make([]perm.Rule, 0, len(set.Rules)+len(rules))
+		merged = append(merged, set.Rules[:at]...)
+		merged = append(merged, rules...)
+		merged = append(merged, set.Rules[at:]...)
+		set.Rules = merged
 	}
 	setup.set = set
 
@@ -169,7 +191,7 @@ func (s *permSetup) allowPath(path string) error {
 	// stay in the binary, where they can be updated.
 	userRules := make([]perm.Rule, 0, len(s.set.Rules))
 	for _, r := range s.set.Rules {
-		if r.Builtin {
+		if r.Builtin || r.Pack {
 			continue
 		}
 		userRules = append(userRules, r)

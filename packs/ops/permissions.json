@@ -1,0 +1,13 @@
+{
+  "rules": [
+    {
+      "name": "read-only diagnostics",
+      "tools": ["bash"],
+      "args": {
+        "command": "^(ps|df|du|free|uptime|whoami|date|ls|cat|head|tail|grep|find|ss|netstat|dmesg|journalctl|systemctl status|kubectl get|kubectl describe)([[:space:]]|$)"
+      },
+      "action": "allow",
+      "reason": "inspecting system and service state does not change it"
+    }
+  ]
+}

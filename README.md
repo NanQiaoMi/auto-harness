@@ -60,6 +60,9 @@ ext/                  扩展系统：事件总线 + Extension API + 加载器   
   process.go            进程扩展客户端：握手、工具桥接、事件转发
   supervisor.go         进程级重启：生命周期上限、指数退避和健康状态
 plugins/              目录插件：plugin.json、签名 registry、依赖解析、安全安装、锁文件校验、旧插件兼容
+pack/                 领域 Pack：pack.json、校验、锁文件、本地/远程安装、profile/skills/prompts/权限叠加
+packs/                首批领域包：coding / research / ops / data / docs（含 smoke eval）
+
 envsubst/             严格 ${NAME} / ${NAME:-默认} 展开，未定义变量直接报错
 shellext/             `!` shell 快捷：用户直接跑命令，不经过模型
   shellext.go           解析 `!` / `!!`、user_bash 事件、结果格式化
@@ -350,6 +353,13 @@ export OPENAI_API_KEY=oc_sk-...
 ./bin/harness -profile ./examples/agent-profiles/coding.json
 ./bin/harness -list-profiles
 
+# 领域 Pack：一次选好某个领域的 profile、skills、prompts、权限和评测
+./bin/harness pack init -name my-pack ./my-pack
+./bin/harness pack validate ./packs/coding
+./bin/harness pack install ./packs/coding
+./bin/harness -pack coding
+./bin/harness pack eval coding
+
 # 管理插件：签名 registry → 依赖解析 → SHA-256 校验 → 原子安装 → lockfile
 ./bin/harness -plugin-trust acme=./publisher.pub
 ./bin/harness -plugin-trust-list
@@ -588,6 +598,33 @@ apply_patch patch="--- a/pkg/a.go ..."      # 修改 / 新建 / 删除，冲突�
   一段静态提示词，不破坏前缀缓存。
 
 完整参数、限制与边界见 [docs/code-intelligence.md](docs/code-intelligence.md)。
+
+### 领域 Pack：一个目录装好一套工作环境（[packs/](packs/)、[docs/packs.md](docs/packs.md)）
+
+领域 Pack 把「某一类工作需要的 profile、skills、prompt 模板、权限规则、
+插件/MCP 选择和评测套件」收进一个目录。换领域不用改代码，也不用每次重复
+`-profile`、`-skill` 之类的参数：
+
+```bash
+harness pack install ./packs/coding   # 复制到 ~/.harness/packs/coding，写 lockfile
+harness -pack coding                  # 加载 pack 的 profile、skills、prompts 和权限
+harness pack eval coding              # 用 pack 自己的 smoke eval 验证环境
+harness doctor                        # 检查已安装 pack 的锁、摘要、版本和依赖
+```
+
+- **只叠加、不夺权**：pack 的选择与 profile 取并集，`nil` 仍是“自动发现”，
+  显式空列表仍是“全不要”；pack 的权限规则插在用户/项目规则之后、内置默认
+  之前，且不会写回权限文件。插件与 MCP 仍走原来的信任和启动路径。
+- **安装有完整性校验**：本地安装是校验后复制，远程安装复用插件的签名 registry
+  和发布者密钥；`packs.lock.json` 记录版本与目录树摘要，手动改动会被 doctor
+  和 `pack list` 发现。
+- **评测跟着 pack 走**：`pack eval` 给每个子运行加 `-pack <目录>`，因此在隔离
+  配置下跑的也是这份 pack，而不是当前 shell 里临时拼的环境。
+- **首批五个包**：`coding`、`research`、`ops`、`data`、`docs`，每个都带 profile、
+  一个 skill、一个 prompt、真实依赖声明和一个 smoke 任务。
+
+pack 与 profile 的分工见 [docs/packs.md](docs/packs.md)；profile 字段本身见
+[docs/agent-profiles.md](docs/agent-profiles.md)。
 
 ### Prompt 模板、项目上下文与 Skills
 

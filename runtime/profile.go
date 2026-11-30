@@ -17,9 +17,15 @@ import (
 type profileSetup struct {
 	requested string
 	resolved  *agentprofile.Resolved
+	pack      *packSetup
 }
 
 // resolveProfile loads the requested profile.
+//
+// An activated pack supplies the profile when the selector names one of
+// its profiles, or the pack's default profile when no selector is
+// given. Any other selector resolves through the normal user/project
+// lookup.
 //
 // Project profiles are available only when the project was already
 // trusted (a saved decision or trust_project). A first-run interactive
@@ -27,8 +33,27 @@ type profileSetup struct {
 // must trust the project in one run before its profile can be selected
 // in the next. An explicit profile path remains available on the first
 // run because the user named it directly.
-func resolveProfile(selector, workdir string, trusted bool) (*profileSetup, error) {
-	setup := &profileSetup{requested: strings.TrimSpace(selector)}
+func resolveProfile(selector, workdir string, trusted bool, packs *packSetup) (*profileSetup, error) {
+	setup := &profileSetup{requested: strings.TrimSpace(selector), pack: packs}
+	if packs != nil && packs.pack != nil {
+		if setup.requested == "" {
+			name := packs.pack.DefaultProfile()
+			if name == "" {
+				return nil, fmt.Errorf("pack %s defines several profiles; choose one with -profile", packs.pack.Name())
+			}
+			setup.requested = name
+		}
+		if !profileLooksLikePath(setup.requested) {
+			resolved, ok, err := packs.profileByName(setup.requested)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				setup.resolved = resolved
+				return setup, nil
+			}
+		}
+	}
 	if setup.requested == "" {
 		return setup, nil
 	}
@@ -83,6 +108,10 @@ func listProfiles(workdir string) error {
 // is a reasonable place to reference a token, not to leak one into a
 // terminal transcript.
 func (p *profileSetup) report(cfg *config.Config, registry *tools.Registry, loader *extensionLoader, mcpSetup *mcpSetup, skillSetup *skillSetup, promptSetup *promptSetup, model, provider string) {
+	if p != nil && p.pack != nil && p.pack.pack != nil {
+		fmt.Printf("pack:               %s %s\n", p.pack.pack.Name(), p.pack.pack.Version())
+		fmt.Printf("pack path:          %s\n", p.pack.pack.Dir)
+	}
 	if p == nil || p.resolved == nil {
 		fmt.Println("agent profile: none")
 		fmt.Println("use -profile <name|path> or HARNESS_PROFILE to select one")
@@ -252,6 +281,12 @@ func (p *profileSetup) rpcPayload(cfg *config.Config, registry *tools.Registry, 
 		}
 		sort.Strings(payload.ActiveTools)
 		payload.AllTools = len(registry.GetAllTools())
+	}
+	if p != nil && p.pack != nil && p.pack.pack != nil {
+		payload.PackEnabled = true
+		payload.Pack = p.pack.pack.Name()
+		payload.PackVersion = p.pack.pack.Version()
+		payload.PackPath = p.pack.pack.Dir
 	}
 	if p == nil || p.resolved == nil {
 		payload.ActiveTools = nonNilStrings(payload.ActiveTools)

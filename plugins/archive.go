@@ -21,6 +21,12 @@ const (
 
 // extractArchive unpacks a plugin .tar.gz without allowing links,
 // devices, duplicate paths, absolute paths or directory traversal.
+// ExtractArchive unpacks one .tar.gz artifact into dest. It is the
+// package-extraction step shared by plugins and packs.
+func ExtractArchive(data []byte, dest string) error {
+	return extractArchive(data, dest)
+}
+
 func extractArchive(data []byte, dest string) error {
 	gzipReader, err := gzip.NewReader(bytes.NewReader(data))
 	if err != nil {
@@ -149,6 +155,13 @@ func pluginRoot(extracted string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("plugin archive must contain plugin.json at its root or inside one top-level directory")
+}
+
+// TreeDigest hashes every directory, file path, executable bit and file
+// body in an installed tree. It is the lockfile integrity value for
+// plugins and packs.
+func TreeDigest(root string) (string, error) {
+	return treeDigest(root)
 }
 
 // treeDigest hashes every directory, file path, executable bit and file

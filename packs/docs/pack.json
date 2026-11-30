@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "docs",
+  "version": "0.1.0",
+  "domain": "docs",
+  "description": "Turn source material into accurate documentation readers can act on.",
+  "profiles": ["docs"],
+  "skills": ["docs"],
+  "prompts": ["docs"],
+  "evals": "evals"
+}

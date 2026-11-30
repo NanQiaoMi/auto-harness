@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "coding",
+  "version": "0.1.0",
+  "domain": "coding",
+  "description": "Repository work: locate code, patch it, and verify before finishing.",
+  "profiles": ["coding"],
+  "skills": ["coding"],
+  "prompts": ["coding"],
+  "evals": "evals",
+  "requires": {
+    "binaries": ["git"]
+  }
+}

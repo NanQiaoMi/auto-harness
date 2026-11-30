@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "ops",
+  "description": "Service diagnosis with shell, logs and background processes",
+  "max_turns": 40,
+  "tools": ["bash", "read", "write", "grep", "process", "todo"],
+  "mcp_servers": [],
+  "context": {
+    "compact_at": 0.7,
+    "keep_recent_messages": 6
+  }
+}

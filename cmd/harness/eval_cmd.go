@@ -20,6 +20,7 @@ type evalSuiteFlags struct {
 	Keep          bool
 	UseUserConfig bool
 	Verify        bool
+	ExtraArgs     []string
 }
 
 // runEvalSuite runs an eval suite and returns a process exit code.
@@ -41,6 +42,7 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		Filter:         flags.Filter,
 		KeepWorkspace:  flags.Keep,
 		HarnessVersion: version,
+		ExtraArgs:      flags.ExtraArgs,
 		Env:            providerEnv(cfg),
 		UseUserConfig:  flags.UseUserConfig,
 		Verify:         flags.Verify,

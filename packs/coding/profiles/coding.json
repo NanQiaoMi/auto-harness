@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "coding",
+  "description": "Repository work with search, patching and automatic verification",
+  "max_turns": 40,
+  "tools": ["bash", "read", "write", "edit", "grep", "repo_map", "apply_patch", "git", "checkpoint", "todo"],
+  "mcp_servers": [],
+  "context": {
+    "compact_at": 0.7,
+    "keep_recent_messages": 6
+  },
+  "verification": {
+    "enabled": true,
+    "auto_detect": true,
+    "max_attempts": 2
+  }
+}

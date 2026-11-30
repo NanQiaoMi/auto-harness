@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "research",
+  "version": "0.1.0",
+  "domain": "research",
+  "description": "Read local sources and the public web, then write a sourced brief.",
+  "profiles": ["research"],
+  "skills": ["research"],
+  "prompts": ["research"],
+  "evals": "evals"
+}

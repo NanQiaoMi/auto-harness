@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "data-pack-region-totals",
+  "name": "Compute region totals from a CSV",
+  "suite": "data",
+  "domain": "data",
+  "prompt": "Read sales.csv and write totals.txt with one line per region in the form region=total, sorted by region name. The total is the sum of the amount column. Do not change sales.csv.",
+  "limits": {
+    "max_turns": 20,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "totals.txt"},
+    {"type": "file_contains", "path": "totals.txt", "pattern": "east=150"},
+    {"type": "file_contains", "path": "totals.txt", "pattern": "west=80"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "csv"]
+}

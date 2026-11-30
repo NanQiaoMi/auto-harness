@@ -233,3 +233,48 @@ func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
 		t.Fatalf("malformed = %d, want 1", stats.Malformed)
 	}
 }
+
+func TestExtraArgsReachChildRuns(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args.txt")
+	script := `#!/bin/sh
+printf '%s\n' "$@" > "$ARGS_FILE"
+cat <<'JSON'
+{"schema_version":"1.0","type":"session","id":"fake","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"turn_end"}
+{"type":"agent_end","usage":{"inputTokens":1,"outputTokens":1}}
+{"type":"agent_settled"}
+JSON
+exit 0
+`
+	harness := filepath.Join(dir, "fake-harness")
+	if err := os.WriteFile(harness, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := writeSuite(t, map[string]any{
+		"schema_version": 1,
+		"id":             "args",
+		"suite":          "unit",
+		"prompt":         "do nothing",
+		"checks": []any{
+			map[string]any{"type": "file_exists", "path": "hello.txt"},
+		},
+	}, map[string]string{"hello.txt": "hi"})
+
+	if _, err := RunSuite(context.Background(), Options{
+		Dir:         root,
+		HarnessPath: harness,
+		ExtraArgs:   []string{"-pack", "/tmp/example-pack"},
+		Env:         []string{"ARGS_FILE=" + argsFile},
+	}); err != nil {
+		t.Fatalf("RunSuite: %v", err)
+	}
+	data, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read child args: %v", err)
+	}
+	args := string(data)
+	if !strings.Contains(args, "-pack\n/tmp/example-pack\n") {
+		t.Fatalf("child args = %q, want the pack activation flags", args)
+	}
+}

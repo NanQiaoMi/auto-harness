@@ -7,11 +7,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
+	"github.com/NanQiaoMi/auto-harness/pack"
 	"github.com/NanQiaoMi/auto-harness/sandbox"
 )
 
@@ -44,6 +46,7 @@ func runDoctor(cfg *config.Config, workdir string, asJSON bool) int {
 		checkSandbox(),
 		checkMCP(workdir),
 		checkPlugins(),
+		checkPacks(),
 		checkWorkspace(workdir),
 	}
 	ok := true
@@ -208,6 +211,60 @@ func checkPlugins() doctorCheck {
 		detail += "; no lockfile (unmanaged or legacy install)"
 	}
 	return doctorCheck{Name: "plugins", Status: "ok", Detail: detail}
+}
+
+// checkPacks verifies the installed packs against their lockfile. A
+// missing required binary is a failure because the pack's tasks cannot
+// run; a missing environment variable is a warning because it may only
+// gate one optional tool.
+func checkPacks() doctorCheck {
+	root := pack.DefaultDir()
+	if _, err := os.Stat(root); err != nil {
+		if os.IsNotExist(err) {
+			return doctorCheck{Name: "packs", Status: "ok", Detail: "no installed packs"}
+		}
+		return doctorCheck{Name: "packs", Status: "fail", Detail: fmt.Sprintf("%s: %v", root, err)}
+	}
+	installed, issues, err := pack.Inspect(root)
+	if err != nil {
+		return doctorCheck{Name: "packs", Status: "fail", Detail: fmt.Sprintf("%s: %v", root, err)}
+	}
+	var failures, warnings []string
+	for _, item := range installed {
+		if !item.Healthy {
+			failures = append(failures, fmt.Sprintf("%s: %s", item.Name, item.Problem))
+			continue
+		}
+		p, err := pack.Load(filepath.Join(root, item.Name))
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", item.Name, err))
+			continue
+		}
+		missing := p.CheckRequires()
+		if len(missing.MissingBinaries) > 0 {
+			failures = append(failures,
+				fmt.Sprintf("%s: missing binaries %s", item.Name, strings.Join(missing.MissingBinaries, ", ")))
+		}
+		if len(missing.MissingEnv) > 0 {
+			warnings = append(warnings,
+				fmt.Sprintf("%s: missing environment %s", item.Name, strings.Join(missing.MissingEnv, ", ")))
+		}
+	}
+	for _, issue := range issues {
+		warnings = append(warnings, issue.String())
+	}
+	detail := fmt.Sprintf("%d installed pack(s)", len(installed))
+	if len(failures) > 0 {
+		detail += "; " + strings.Join(failures, "; ")
+		if len(warnings) > 0 {
+			detail += "; " + strings.Join(warnings, "; ")
+		}
+		return doctorCheck{Name: "packs", Status: "fail", Detail: detail}
+	}
+	if len(warnings) > 0 {
+		return doctorCheck{Name: "packs", Status: "warn", Detail: detail + "; " + strings.Join(warnings, "; ")}
+	}
+	return doctorCheck{Name: "packs", Status: "ok", Detail: detail}
 }
 
 func checkWorkspace(workdir string) doctorCheck {

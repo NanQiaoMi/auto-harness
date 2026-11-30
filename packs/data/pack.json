@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "data",
+  "version": "0.1.0",
+  "domain": "data",
+  "description": "Inspect local datasets, compute summaries and write reproducible scripts.",
+  "profiles": ["data"],
+  "skills": ["data"],
+  "prompts": ["data"],
+  "evals": "evals"
+}
