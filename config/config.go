@@ -38,6 +38,9 @@ type Config struct {
 	// by default with private addresses refused; searching needs a
 	// provider and a key.
 	Web *WebConfig `json:"web,omitempty"`
+	// Memory configures durable notes across runs. Recall and extraction
+	// are on by default; notes stay in local JSONL files.
+	Memory *MemoryConfig `json:"memory,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
@@ -396,6 +399,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Web != nil {
 		dst.Web = dst.Web.Merge(src.Web)
+	}
+	if src.Memory != nil {
+		dst.Memory = dst.Memory.Merge(src.Memory)
 	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns

@@ -40,6 +40,7 @@ func (r *Runtime) RegisterCommands(out io.Writer, quiet *bool) {
 	registerTreeCommands(commands, &treeSession{sess: sess, ag: ag, dir: cfg.SessionDir, bus: r.Bus})
 	registerGitCommands(commands, checkpointMgr, ag, sess, out)
 	registerAgentCommands(commands, subagents, out)
+	registerMemoryCommands(commands, r.memory)
 	commands.Register("trust", &ext.Command{
 		Description: "show or set the project trust decision",
 		Handler: func(ctx context.Context, args string) error {

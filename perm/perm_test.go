@@ -711,3 +711,29 @@ func TestBuiltinWebAccess(t *testing.T) {
 		t.Errorf("decision = %s, want deny from the user rule", d)
 	}
 }
+
+// TestBuiltinMemoryAccess verifies reading and writing notes are
+// allowed, deleting one asks, and a user rule can forbid either.
+func TestBuiltinMemoryAccess(t *testing.T) {
+	for _, name := range []string{"memory_search", "memory_write"} {
+		d, rule := Builtin().Evaluate(Call{Tool: name})
+		if d != DecisionAllow {
+			t.Errorf("%s decision = %s, want allow", name, d)
+		}
+		if rule == nil || rule.Name != "memory search and write" {
+			t.Errorf("%s rule = %+v", name, rule)
+		}
+	}
+	if d, rule := Builtin().Evaluate(Call{Tool: "memory_forget"}); d != DecisionAsk {
+		t.Errorf("memory_forget decision = %s, want ask", d)
+	} else if rule == nil || rule.Name != "memory forget" {
+		t.Errorf("memory_forget rule = %+v", rule)
+	}
+
+	set := NewSet(ActionAsk)
+	set.Rules = []Rule{{Name: "no notes", Tools: []string{"memory_write"}, Action: ActionDeny}}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+	if d, _ := set.Evaluate(Call{Tool: "memory_write"}); d != DecisionDeny {
+		t.Errorf("memory_write decision = %s, want the user deny", d)
+	}
+}

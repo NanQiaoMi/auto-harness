@@ -37,6 +37,7 @@ tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具
   bash.go / fs.go       内置工具：bash / read / write / edit
   process.go            后台进程：start / status / logs / stop / list
   web.go                Web 工具：webfetch / websearch，结果按不可信内容包裹
+  memory.go             记忆工具：memory_search / memory_write / memory_forget
   schema.go             零依赖 JSON Schema 子集校验（执行前、模型可读错误）
   limits.go             结果上限与 UTF-8 安全截断
   todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
@@ -102,6 +103,7 @@ perm/                权限层（内核无内置权限，作为扩展挂在 tool
 sandbox/             跨平台进程沙箱（可插拔 Backend：macOS Seatbelt + Linux Landlock/seccomp）
 executor/            执行后端：local / Docker 容器（工作区 bind mount，工具路径 /workspace）
 web/                 Web 访问：抓取与 SSRF 防护、HTML→文本、搜索 provider（零依赖）
+memory/              记忆：耐久笔记的 JSONL 存储、BM25 索引、召回与抽取
 telemetry/           厂商中立遥测契约（对齐 pi-telemetry）               ← pi-telemetry
   telemetry.go         Context/Span/Metrics/Propagation/Store 接口 + Noop 实现
   metrics.go           counter / upDownCounter / histogram + 类型化绑定
@@ -488,6 +490,41 @@ webfetch  url="https://go.dev/blog/generics" max_chars=20000
 也可以写在 Agent profile 里，块与全局配置按字段合并。Web 请求由 harness 自己发出，不受
 bash 沙箱或 Docker 后端影响；完整配置、provider 细节与已知限制见
 [docs/web.md](docs/web.md)。
+
+### 记忆：跨会话的耐久笔记（[memory/](memory/)、[docs/memory.md](docs/memory.md)）
+
+模型不必每一轮重新了解「这个仓库用 pnpm」「用户偏好中文回复」。每次 run 开始时，
+harness 用当前提示召回少量相关笔记；正常结束后，用 utility 模型抽取新的耐久事实：
+
+```text
+memory_search query="package manager"     # 召回相关笔记
+memory_write  text="这个仓库统一用 pnpm" scope="project" kind="decision"
+memory_forget id="m_6f1c2a9b4d8e0f31"     # 删除；默认需要确认
+```
+
+- **本地存储**：`~/.harness/memory/` 下按 user / project / session 分 JSONL，
+  目录 0700、文件 0600；同一作用域按文本去重，每域默认上限 2000 条。
+- **检索**：BM25（中文按二元组切分）+ 30 天半衰期 + 作用域权重，召回块作为瞬时
+  尾部消息注入，不写进会话历史，也不破坏 prompt 缓存前缀。
+- **抽取**：只读用户和助手的文本，不读工具结果，网页内容无法把自己写进长期记忆；
+  每次最多 5 条，拒绝密钥形态，压缩摘要不参与。
+- **可控**：`memory.enabled` / `memory.extract` / `memory.recall` /
+  `memory.recall_tokens` 等字段可调；工具内置 allow（删除默认 ask）。
+- **不做 embedding**：v1 不把记忆文本发往第三方端点；检索完全在本机完成。
+
+```json
+{
+  "memory": {
+    "recall": 5,
+    "recall_tokens": 800,
+    "half_life_days": 30,
+    "max_records": 2000
+  }
+}
+```
+
+`/memory` 查看、搜索和删除笔记；完整字段、存储布局与边界见
+[docs/memory.md](docs/memory.md)。
 
 ### Prompt 模板、项目上下文与 Skills
 
@@ -887,6 +924,15 @@ judge 在 check/task 都没指定模型时也用它，初始计划生成同样�
       "endpoint": "",               // 覆盖官方地址（网关或本地 mock）
       "count": 5                    // 请求结果数，最多 10
     }
+  },
+  "memory": {                       // 记忆（省略 = 开启；详见 docs/memory.md）
+    "enabled": true,                // false = 不注册工具、不召回、不抽取
+    "extract": true,                // false = 保留工具与召回，只关闭自动抽取
+    "dir": "",                      // 默认 ~/.harness/memory
+    "recall": 5,                    // 每次召回的条数，最多 20
+    "recall_tokens": 800,           // 召回块预算，100–4000
+    "half_life_days": 30,           // 时间衰减半衰期
+    "max_records": 2000             // 每个作用域的上限
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions
@@ -1307,6 +1353,9 @@ anti-rollback/freshness、自动更新和回滚通道仍是后续工作。
 | `edit` | `path`, `old_string`, `new_string`, `replace_all?` | 精确字符串替换（不唯一时报错） |
 | `webfetch` | `url`, `max_chars?` | 抓取公开页面并转成文本；默认拒绝私网/loopback，超时与大小有上限 |
 | `websearch` | `query`, `count?` | 搜索（Brave/Tavily/SerpAPI）；未配置 provider 或 key 时不暴露 |
+| `memory_search` | `query`, `scope?`, `limit?` | 检索跨会话的耐久笔记（user / project / session） |
+| `memory_write` | `text`, `scope?`, `kind?`, `tags?` | 写入一条耐久笔记；拒绝密钥形态的文本 |
+| `memory_forget` | `id` | 按 id 删除一条笔记；默认需要确认 |
 | `git` | `args[]`, `stdin?`, `workdir?`, `timeout_ms?` | 非交互执行任意 Git 子命令；参数数组直接传 Git，不经过 shell；修改型调用先建检查点 |
 | `checkpoint` | `action`, `label?`, `id?`, `limit?`, `reset_head?` | 列出/创建/恢复 Git 工作区检查点；默认同时恢复 HEAD 与 refs |
 | `agent` | `action`, `id?`, `prompt?`, `name?`, `model?`, `isolation?`, `timeout_ms?` | spawn/send/wait/status/list/cancel 隔离子代理 |

@@ -109,6 +109,13 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	// may be a different worktree, so a child would start servers it
 	// cannot clean up and the parent cannot see.
 	_ = childRegistry.Unregister("process")
+	// Memory belongs to the primary conversation: a child's session
+	// scope would point at the parent's session file, and two writers
+	// to the same store are not worth the coordination. The child still
+	// has the rest of the cloned registry.
+	_ = childRegistry.Unregister("memory_search")
+	_ = childRegistry.Unregister("memory_write")
+	_ = childRegistry.Unregister("memory_forget")
 	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
 		return orchestrator.Prepared{}, err
 	}
