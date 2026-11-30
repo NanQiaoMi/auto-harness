@@ -104,6 +104,14 @@ func (p *profileSetup) report(cfg *config.Config, registry *tools.Registry, load
 	if cfg.MaxTokens > 0 {
 		fmt.Printf("max output tokens:  %d\n", cfg.MaxTokens)
 	}
+	if cfg.Executor != nil && cfg.Executor.Backend != "" {
+		if cfg.Executor.Backend == "docker" {
+			fmt.Printf("executor:           docker (%s, workspace %s, network %s)\n",
+				cfg.Executor.Image, executorWorkspace(cfg.Executor), executorNetwork(cfg.Executor))
+		} else {
+			fmt.Printf("executor:           %s\n", cfg.Executor.Backend)
+		}
+	}
 	if cfg.Context != nil {
 		compactAt := cfg.Context.CompactAt
 		if compactAt == 0 {

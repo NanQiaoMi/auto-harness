@@ -22,6 +22,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/agent"
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/contextmgr"
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/gitkit"
 	"github.com/NanQiaoMi/auto-harness/llm"
@@ -130,6 +131,7 @@ type Runtime struct {
 	trust      *trustSetup
 	subagentRT *subagentRuntime
 	recorder   *llm.Recorder
+	executor   executor.Executor
 	resumed    bool
 
 	closeOnce sync.Once
@@ -224,6 +226,20 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			rt = nil
 		}
 	}()
+
+	// --- execution backend ---------------------------------------------
+	// The tools run on the host by default. A docker block puts shell
+	// commands and file operations in a container that sees only the
+	// workspace. The executor is lazy: the container starts with the
+	// first tool call and is removed by Close.
+	exec, err := buildExecutor(cfg, workdir)
+	if err != nil {
+		return nil, err
+	}
+	r.executor = exec
+	if executor.IsDocker(exec) && !opts.Quiet && (!opts.NoSubagents || cfg.Verification != nil) {
+		fmt.Fprintln(os.Stderr, "[warn] docker executor: delegated agents and verification commands still run on the host")
+	}
 
 	// --- model registry: one harness, many providers ------------------
 	llmReg := llm.NewRegistry()
@@ -388,16 +404,22 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	r.Checkpoints = checkpoints
 
-	// The bash tool runs inside the sandbox when one is configured.
-	bashTool := tools.NewBashTool()
+	// The bash tool runs inside the sandbox when one is configured, and
+	// in the executor otherwise. A container root is a path the host
+	// does not have, so the tools are rooted at the mount point.
+	toolRoot := ""
+	if executor.IsDocker(exec) {
+		toolRoot = exec.Workspace()
+	}
+	bashTool := tools.NewBashToolWithExecutor(exec, toolRoot)
 	if runner := perms.sandboxRunner(); runner != nil {
-		bashTool = tools.NewSandboxedBashTool(runner)
+		bashTool = tools.NewSandboxedBashToolAt(toolRoot, runner)
 	}
 	for _, t := range []*tools.Tool{
 		bashTool,
-		tools.NewReadTool(),
-		tools.NewWriteTool(),
-		tools.NewEditTool(),
+		tools.NewReadToolWithExecutor(exec, toolRoot),
+		tools.NewWriteToolWithExecutor(exec, toolRoot),
+		tools.NewEditToolWithExecutor(exec, toolRoot),
 		gitkit.NewGitTool(workdir),
 		gitkit.NewCheckpointTool(checkpoints),
 	} {
@@ -555,13 +577,17 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	artifactStore := contextmgr.NewFileArtifactStore(artifactDir)
 
+	systemPrompt := skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt))
+	if executor.IsDocker(exec) {
+		systemPrompt += dockerEnvironmentPrompt(exec.Workspace(), cfg.Executor.Image)
+	}
 	ag := agent.New(agent.Config{
 		Provider:  provider,
 		Model:     cfg.Model,
 		Artifacts: artifactStore,
 		// The project context files fold into the system prompt, and
 		// the skills are advertised in it.
-		SystemPrompt:   skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt)),
+		SystemPrompt:   systemPrompt,
 		MaxTokens:      cfg.MaxTokens,
 		ContextWindow:  configuredWindow,
 		MaxTurns:       cfg.MaxTurns,
@@ -739,6 +765,9 @@ func (r *Runtime) Start(ctx context.Context) error {
 // path are both safe.
 func (r *Runtime) Close() error {
 	r.closeOnce.Do(func() {
+		if r.executor != nil {
+			r.closeErr = errors.Join(r.closeErr, r.executor.Close())
+		}
 		if r.verify != nil {
 			r.verify.Close()
 		}

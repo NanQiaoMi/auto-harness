@@ -62,6 +62,10 @@ type Profile struct {
 	Prompts          []string              `json:"prompts,omitempty"`
 	PromptDirs       []string              `json:"prompt_dirs,omitempty"`
 	Context          *config.ContextConfig `json:"context,omitempty"`
+	// Executor overrides where shell commands and file tools run. A
+	// present block merges over the global configuration: fields it
+	// leaves empty keep the global value.
+	Executor *config.ExecutorConfig `json:"executor,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -435,6 +439,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 		}
 		overlayContext(&next, p.Context)
 		cfg.Context = &next
+	}
+	if p.Executor != nil {
+		cfg.Executor = cfg.Executor.Merge(p.Executor)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification

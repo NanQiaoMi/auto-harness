@@ -49,6 +49,48 @@ func TestContextConfigJSONAndMerge(t *testing.T) {
 	}
 }
 
+func TestExecutorConfigJSONAndMerge(t *testing.T) {
+	raw := []byte(`{
+		"model": "test-model",
+		"executor": {
+			"backend": "docker",
+			"image": "golang:1.26",
+			"network": "bridge",
+			"cpus": "2",
+			"memory": "4g",
+			"docker": "/usr/local/bin/docker",
+			"workspace": "/src"
+		}
+	}`)
+	var src Config
+	if err := json.Unmarshal(raw, &src); err != nil {
+		t.Fatal(err)
+	}
+	if src.Executor == nil || src.Executor.Image != "golang:1.26" || src.Executor.Workspace != "/src" {
+		t.Fatalf("executor config = %+v", src.Executor)
+	}
+	var dst Config
+	merge(&dst, src)
+	if dst.Executor == nil || dst.Executor.Backend != "docker" {
+		t.Fatalf("merged config = %+v", dst)
+	}
+
+	over := &ExecutorConfig{Image: "alpine:3.20", Network: "none"}
+	merged := dst.Executor.Merge(over)
+	if merged.Backend != "docker" || merged.Image != "alpine:3.20" || merged.Network != "none" {
+		t.Fatalf("overlay = %+v", merged)
+	}
+	if merged.CPUs != "2" || merged.Memory != "4g" || merged.Workspace != "/src" {
+		t.Fatalf("overlay dropped global fields: %+v", merged)
+	}
+	if dst.Executor.Image != "golang:1.26" {
+		t.Fatalf("merge mutated the source: %+v", dst.Executor)
+	}
+	if (*ExecutorConfig)(nil).Merge(nil) != nil {
+		t.Fatal("merging two nil blocks did not stay nil")
+	}
+}
+
 func TestProviderEnvironmentFollowsFinalProvider(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "openai-key")
 	t.Setenv("OPENAI_BASE_URL", "https://openai.example/v1")

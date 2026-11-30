@@ -30,6 +30,10 @@ type Config struct {
 	// Context controls request-level context budgeting and automatic
 	// compaction. Zero values use model metadata and safe defaults.
 	Context *ContextConfig `json:"context,omitempty"`
+	// Executor selects where shell commands and file tools run. It is
+	// local by default; a docker block runs them in a container whose
+	// only host mount is the workspace.
+	Executor *ExecutorConfig `json:"executor,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
@@ -196,6 +200,64 @@ type ContextConfig struct {
 	EstimateCalibration *bool `json:"estimate_calibration,omitempty"`
 }
 
+// ExecutorConfig configures the command and file execution backend.
+type ExecutorConfig struct {
+	// Backend is "local" or "docker". Empty means local.
+	Backend string `json:"backend,omitempty"`
+	// Image is the container image for the docker backend. It must
+	// provide /bin/sh, cat, chmod, mkdir, wc and ideally stat.
+	Image string `json:"image,omitempty"`
+	// Network is the container's --network value; default "none".
+	// Builds that download dependencies must opt in with "bridge".
+	Network string `json:"network,omitempty"`
+	// CPUs and Memory are optional docker run limits, e.g. "2" and
+	// "4g".
+	CPUs   string `json:"cpus,omitempty"`
+	Memory string `json:"memory,omitempty"`
+	// Docker is the docker CLI executable; default "docker".
+	Docker string `json:"docker,omitempty"`
+	// Workspace is the container mount point; default /workspace.
+	Workspace string `json:"workspace,omitempty"`
+}
+
+// Merge overlays a profile's executor block on the global one. Fields
+// the profile leaves empty keep the global value, so a profile can
+// switch only the image or the network.
+func (c *ExecutorConfig) Merge(over *ExecutorConfig) *ExecutorConfig {
+	if c == nil && over == nil {
+		return nil
+	}
+	merged := ExecutorConfig{}
+	if c != nil {
+		merged = *c
+	}
+	if over == nil {
+		return &merged
+	}
+	if over.Backend != "" {
+		merged.Backend = over.Backend
+	}
+	if over.Image != "" {
+		merged.Image = over.Image
+	}
+	if over.Network != "" {
+		merged.Network = over.Network
+	}
+	if over.CPUs != "" {
+		merged.CPUs = over.CPUs
+	}
+	if over.Memory != "" {
+		merged.Memory = over.Memory
+	}
+	if over.Docker != "" {
+		merged.Docker = over.Docker
+	}
+	if over.Workspace != "" {
+		merged.Workspace = over.Workspace
+	}
+	return &merged
+}
+
 // SubagentConfig configures delegated agents.
 type SubagentConfig struct {
 	// MaxConcurrent is the number of child agents allowed to run at
@@ -324,6 +386,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Context != nil {
 		dst.Context = src.Context
+	}
+	if src.Executor != nil {
+		dst.Executor = src.Executor
 	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns

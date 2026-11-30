@@ -98,6 +98,7 @@ perm/                权限层（内核无内置权限，作为扩展挂在 tool
   guard.go             Guard：tool_call 钩子、审批器、统计
   input.go             共享输入流（REPL 与审批提示共用一个 reader）
 sandbox/             跨平台进程沙箱（可插拔 Backend：macOS Seatbelt + Linux Landlock/seccomp）
+executor/            执行后端：local / Docker 容器（工作区 bind mount，工具路径 /workspace）
 telemetry/           厂商中立遥测契约（对齐 pi-telemetry）               ← pi-telemetry
   telemetry.go         Context/Span/Metrics/Propagation/Store 接口 + Noop 实现
   metrics.go           counter / upDownCounter / histogram + 类型化绑定
@@ -405,6 +406,32 @@ profile 不绕过信任和权限：项目 profile 只有在项目已被持久信
 `/profile` 查看当前装配，`/plugins` 查看插件来源、版本、加载和进程监督状态，RPC 提供
 `get_profile` / `get_plugins`。完整 schema、插件清单和能力边界见
 [docs/agent-profiles.md](docs/agent-profiles.md)。
+
+### 执行器：本地或 Docker（[executor/](executor/)、[docs/executor.md](docs/executor.md)）
+
+默认仍是本地执行，`bash`/`read`/`write`/`edit` 的行为与之前一致。把执行后端换成 Docker
+后，这四个工具改在容器里运行，容器只挂载工作区，因此 `rm -rf`、构建脚本和依赖安装看不到
+宿主的家目录、SSH key 和其他项目：
+
+```json
+{
+  "executor": {
+    "backend": "docker",
+    "image": "golang:1.26",
+    "network": "none"
+  }
+}
+```
+
+也可以写在 Agent profile 里，块会与全局配置合并。默认 `--network none`；需要下载依赖时
+显式设为 `bridge`。容器在第一次工具调用时启动，`Runtime.Close` 时删除；取消的命令会按
+运行标记清理容器内进程。模型看到的路径是 `/workspace/...`，系统提示词会说明执行环境。
+OS 沙箱与 Docker 后端互斥：前者限制宿主进程，后者需要 daemon socket 和网络，同时开启会
+启动报错。
+
+P2-1 的已知边界：委派子代理和验证命令仍在宿主执行（与容器共享 bind mount，文件一致）；
+Git/checkpoint 也在宿主；SSH 后端计划为 P2-1b。安全边界、镜像要求和测试方式见
+[docs/executor.md](docs/executor.md)。
 
 ### Prompt 模板、项目上下文与 Skills
 
@@ -779,6 +806,15 @@ judge 在 check/task 都没指定模型时也用它，初始计划生成同样�
   },
   "planning": {                     // 初始计划（省略 = 开启；详见 docs/structured-output.md）
     "enabled": true                 // false = 保留 todo 工具，但不预生成计划
+  },
+  "executor": {                     // 执行后端（省略 = 本地；详见 docs/executor.md）
+    "backend": "local",             // local | docker
+    "image": "",                    // docker 必填，如 "golang:1.26"
+    "network": "none",              // docker 默认无网络；需要下载依赖时设 "bridge"
+    "cpus": "",                     // 可选 docker run --cpus
+    "memory": "",                   // 可选 docker run --memory
+    "docker": "docker",             // docker CLI 路径
+    "workspace": "/workspace"       // 容器内挂载点
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions

@@ -5,13 +5,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/llm"
 )
 
@@ -49,6 +49,14 @@ func NewReadTool() *Tool {
 // paths resolve from root and a path outside it is rejected.
 func NewReadToolAt(root string) *Tool {
 	return newReadTool(root)
+}
+
+// NewReadToolWithExecutor returns a read tool whose bytes come from the
+// executor. A Docker executor makes root a container path; the tool
+// then resolves paths lexically because host symlinks say nothing about
+// the container filesystem.
+func NewReadToolWithExecutor(ex executor.Executor, root string) *Tool {
+	return newReadToolWith(root, ex)
 }
 
 // readCacheEntry records the content identity of one read range.
@@ -94,6 +102,13 @@ func readCacheKey(path string, offset, limit int) string {
 }
 
 func newReadTool(root string) *Tool {
+	return newReadToolWith(root, executor.NewLocal(root))
+}
+
+func newReadToolWith(root string, ex executor.Executor) *Tool {
+	if ex == nil {
+		ex = executor.NewLocal(root)
+	}
 	cache := newReadCache()
 	return &Tool{
 		Name:          "read",
@@ -133,16 +148,28 @@ func newReadTool(root string) *Tool {
 			if err := decodeArgs(args, &params); err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
-			path, err := resolveWorkspacePath(root, params.Path)
+			path, err := resolveToolPath(root, params.Path, ex)
 			if err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
-			if imgRes, ok := readImageIfSupported(path); ok {
-				return imgRes, nil
-			}
-			data, err := os.ReadFile(path)
+			data, err := ex.ReadFile(ctx, path)
 			if err != nil {
 				return Result{Content: fmt.Sprintf("read %s: %v", path, err), IsError: true}, nil
+			}
+			if llm.DetectImageMIME(data) != "" {
+				if len(data) > llm.MaxImageBytes {
+					return Result{Content: fmt.Sprintf("read %s: image exceeds %d bytes (%d bytes)",
+						path, llm.MaxImageBytes, len(data)), IsError: true}, nil
+				}
+				img, imgErr := llm.ImageFromBytes(data, "", filepath.Base(path))
+				if imgErr != nil {
+					return Result{Content: fmt.Sprintf("read %s: %v", path, imgErr), IsError: true}, nil
+				}
+				return Result{
+					Content: fmt.Sprintf("Read image %s (%s, %dx%d, %d bytes)",
+						filepath.Base(path), img.MediaType, img.Width, img.Height, img.ByteSize),
+					Images: []llm.Image{img},
+				}, nil
 			}
 			lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 			offset := params.Offset
@@ -172,9 +199,9 @@ func newReadTool(root string) *Tool {
 			hash := sha256.Sum256(data)
 			key := readCacheKey(path, offset, limit)
 			entry := readCacheEntry{hash: hash, size: int64(len(data))}
-			if info, statErr := os.Stat(path); statErr == nil {
-				entry.mtime = info.ModTime()
-				entry.size = info.Size()
+			if info, statErr := ex.Stat(ctx, path); statErr == nil {
+				entry.mtime = info.ModTime
+				entry.size = info.Size
 			}
 			if cache.check(key, hash, entry) {
 				where := fmt.Sprintf("lines %d-%d of %d, %d bytes", start+1, end, len(lines), len(data))
@@ -195,44 +222,6 @@ func newReadTool(root string) *Tool {
 	}
 }
 
-func readImageIfSupported(path string) (Result, bool) {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return Result{}, false
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return Result{}, false
-	}
-	var header [16]byte
-	n, err := io.ReadFull(f, header[:])
-	_ = f.Close()
-	if err != nil && err != io.ErrUnexpectedEOF {
-		return Result{}, false
-	}
-	mime := llm.DetectImageMIME(header[:n])
-	if mime == "" {
-		return Result{}, false
-	}
-	if info.Size() > llm.MaxImageBytes {
-		return Result{
-			Content: fmt.Sprintf("read %s: image exceeds %d bytes (%d bytes)", path, llm.MaxImageBytes, info.Size()),
-			IsError: true,
-		}, true
-	}
-	img, err := llm.LoadImageFile(path)
-	if err != nil {
-		return Result{
-			Content: fmt.Sprintf("read %s: %v", path, err),
-			IsError: true,
-		}, true
-	}
-	return Result{
-		Content: fmt.Sprintf("Read image %s (%s, %dx%d, %d bytes)", filepath.Base(path), img.MediaType, img.Width, img.Height, img.ByteSize),
-		Images:  []llm.Image{img},
-	}, true
-}
-
 // NewWriteTool returns the file-writing tool.
 func NewWriteTool() *Tool {
 	return newWriteTool("")
@@ -243,7 +232,20 @@ func NewWriteToolAt(root string) *Tool {
 	return newWriteTool(root)
 }
 
+// NewWriteToolWithExecutor returns a write tool whose bytes go to the
+// executor.
+func NewWriteToolWithExecutor(ex executor.Executor, root string) *Tool {
+	return newWriteToolWith(root, ex)
+}
+
 func newWriteTool(root string) *Tool {
+	return newWriteToolWith(root, executor.NewLocal(root))
+}
+
+func newWriteToolWith(root string, ex executor.Executor) *Tool {
+	if ex == nil {
+		ex = executor.NewLocal(root)
+	}
 	return &Tool{
 		Name:          "write",
 		Label:         "Write File",
@@ -275,7 +277,7 @@ func newWriteTool(root string) *Tool {
 			if err := decodeArgs(args, &params); err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
-			path, err := resolveWorkspacePath(root, params.Path)
+			path, err := resolveToolPath(root, params.Path, ex)
 			if err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
@@ -283,13 +285,7 @@ func newWriteTool(root string) *Tool {
 			// with an edit of the same file.
 			var writeErr error
 			err = WithFileMutation(path, func() error {
-				if dir := filepath.Dir(path); dir != "" {
-					if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
-						writeErr = fmt.Errorf("write %s: %w", path, mkErr)
-						return nil
-					}
-				}
-				if wErr := os.WriteFile(path, []byte(params.Content), 0o644); wErr != nil {
+				if wErr := ex.WriteFile(ctx, path, []byte(params.Content), 0o644); wErr != nil {
 					writeErr = fmt.Errorf("write %s: %w", path, wErr)
 				}
 				return nil
@@ -315,7 +311,21 @@ func NewEditToolAt(root string) *Tool {
 	return newEditTool(root)
 }
 
+// NewEditToolWithExecutor returns an edit tool that reads and writes
+// through the executor. The read-modify-write still holds the file's
+// mutation queue, so two edits in one turn cannot interleave.
+func NewEditToolWithExecutor(ex executor.Executor, root string) *Tool {
+	return newEditToolWith(root, ex)
+}
+
 func newEditTool(root string) *Tool {
+	return newEditToolWith(root, executor.NewLocal(root))
+}
+
+func newEditToolWith(root string, ex executor.Executor) *Tool {
+	if ex == nil {
+		ex = executor.NewLocal(root)
+	}
 	return &Tool{
 		Name:          "edit",
 		Label:         "Edit File",
@@ -357,7 +367,7 @@ func newEditTool(root string) *Tool {
 			if err := decodeArgs(args, &params); err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
-			path, err := resolveWorkspacePath(root, params.Path)
+			path, err := resolveToolPath(root, params.Path, ex)
 			if err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
@@ -367,7 +377,7 @@ func newEditTool(root string) *Tool {
 			var editErr error
 			var replaced int
 			err = WithFileMutation(path, func() error {
-				data, readErr := os.ReadFile(path)
+				data, readErr := ex.ReadFile(ctx, path)
 				if readErr != nil {
 					editErr = fmt.Errorf("edit %s: %w", path, readErr)
 					return nil
@@ -390,7 +400,7 @@ func newEditTool(root string) *Tool {
 					updated = strings.Replace(content, params.OldString, params.NewString, 1)
 					replaced = 1
 				}
-				if wErr := os.WriteFile(path, []byte(updated), 0o644); wErr != nil {
+				if wErr := ex.WriteFile(ctx, path, []byte(updated), 0o644); wErr != nil {
 					editErr = fmt.Errorf("edit %s: %w", path, wErr)
 				}
 				return nil
@@ -404,6 +414,39 @@ func newEditTool(root string) *Tool {
 			return Result{Content: fmt.Sprintf("Replaced %d occurrence(s) in %s", replaced, path)}, nil
 		},
 	}
+}
+
+// resolveToolPath picks the containment rule for the executor. A
+// container root is a path the host does not have, so symlink
+// resolution must not run: containment is lexical. The local executor
+// keeps the historical symlink-safe rule.
+func resolveToolPath(root, path string, ex executor.Executor) (string, error) {
+	if executor.IsDocker(ex) {
+		return resolveContainerPath(root, path)
+	}
+	return resolveWorkspacePath(root, path)
+}
+
+// resolveContainerPath resolves a path inside a container workspace
+// without touching the host filesystem.
+func resolveContainerPath(root, path string) (string, error) {
+	if root == "" {
+		return path, nil
+	}
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("path must not be empty")
+	}
+	candidate := path
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, filepath.FromSlash(candidate))
+	}
+	candidate = filepath.Clean(candidate)
+	cleanRoot := filepath.Clean(root)
+	rel, err := filepath.Rel(cleanRoot, candidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path %s is outside the delegated workspace %s", path, root)
+	}
+	return candidate, nil
 }
 
 // resolveWorkspacePath resolves path against root and rejects escapes.
