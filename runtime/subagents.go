@@ -116,6 +116,10 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	_ = childRegistry.Unregister("memory_search")
 	_ = childRegistry.Unregister("memory_write")
 	_ = childRegistry.Unregister("memory_forget")
+	// Ingesting documents is a deliberate, parent-level action: it
+	// writes the shared store and may fetch the network. A child may
+	// still search and list what the parent ingested.
+	_ = childRegistry.Unregister("knowledge_ingest")
 	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
 		return orchestrator.Prepared{}, err
 	}

@@ -113,6 +113,30 @@ func TestProfileMemoryMergesOverGlobal(t *testing.T) {
 	}
 }
 
+func TestProfileKnowledgeMergesOverGlobal(t *testing.T) {
+	document := `{
+	  "schema_version": 1,
+	  "name": "reader",
+	  "knowledge": {"chunk_tokens": 500, "search_tokens": 3000}
+	}`
+	p, err := Parse([]byte(document), t.TempDir())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	cfg := &config.Config{
+		Knowledge: &config.KnowledgeConfig{Dir: "/tmp/kb", ChunkTokens: 300, MaxDocs: 50},
+	}
+	resolved := &Resolved{Profile: p}
+	resolved.ApplyToConfig(cfg)
+	if cfg.Knowledge == nil || cfg.Knowledge.ChunkTokenizer() != 500 ||
+		cfg.Knowledge.SearchTokenLimit() != 3000 {
+		t.Fatalf("knowledge = %+v", cfg.Knowledge)
+	}
+	if cfg.Knowledge.Directory() != "/tmp/kb" || cfg.Knowledge.DocsCap() != 50 {
+		t.Fatalf("global fields were not kept: %+v", cfg.Knowledge)
+	}
+}
+
 func TestProfileRoutingRejectsDuplicates(t *testing.T) {
 	document := `{
 	  "schema_version": 1,

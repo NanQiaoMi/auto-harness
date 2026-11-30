@@ -16,7 +16,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -204,27 +203,4 @@ func LooksSensitive(text string) bool {
 		}
 	}
 	return false
-}
-
-// EstimateTokens approximates the prompt cost of a note: one token per
-// CJK rune, one per four other characters. It is deliberately crude but
-// stable, and it only decides how many notes fit a budget.
-func EstimateTokens(text string) int {
-	cjk, other := 0, 0
-	for _, r := range text {
-		if isCJK(r) {
-			cjk++
-		} else {
-			other++
-		}
-	}
-	tokens := cjk + other/4
-	if tokens < 1 {
-		return 1
-	}
-	return tokens
-}
-
-func isCJK(r rune) bool {
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }

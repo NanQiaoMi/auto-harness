@@ -41,6 +41,9 @@ type Config struct {
 	// Memory configures durable notes across runs. Recall and extraction
 	// are on by default; notes stay in local JSONL files.
 	Memory *MemoryConfig `json:"memory,omitempty"`
+	// Knowledge configures the local document store behind the knowledge
+	// tools. It is on by default and empty until something is ingested.
+	Knowledge *KnowledgeConfig `json:"knowledge,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
@@ -402,6 +405,9 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Memory != nil {
 		dst.Memory = dst.Memory.Merge(src.Memory)
+	}
+	if src.Knowledge != nil {
+		dst.Knowledge = dst.Knowledge.Merge(src.Knowledge)
 	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns

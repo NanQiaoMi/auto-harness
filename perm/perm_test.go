@@ -737,3 +737,29 @@ func TestBuiltinMemoryAccess(t *testing.T) {
 		t.Errorf("memory_write decision = %s, want the user deny", d)
 	}
 }
+
+// TestBuiltinKnowledgeAccess verifies searching and listing the local
+// store are allowed, ingesting asks, and a user rule can forbid either.
+func TestBuiltinKnowledgeAccess(t *testing.T) {
+	for _, name := range []string{"knowledge_search", "knowledge_list"} {
+		d, rule := Builtin().Evaluate(Call{Tool: name})
+		if d != DecisionAllow {
+			t.Errorf("%s decision = %s, want allow", name, d)
+		}
+		if rule == nil || rule.Name != "knowledge search and list" {
+			t.Errorf("%s rule = %+v", name, rule)
+		}
+	}
+	if d, rule := Builtin().Evaluate(Call{Tool: "knowledge_ingest"}); d != DecisionAsk {
+		t.Errorf("knowledge_ingest decision = %s, want ask", d)
+	} else if rule == nil || rule.Name != "knowledge ingest" {
+		t.Errorf("knowledge_ingest rule = %+v", rule)
+	}
+
+	set := NewSet(ActionAsk)
+	set.Rules = []Rule{{Name: "no ingest", Tools: []string{"knowledge_ingest"}, Action: ActionDeny}}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+	if d, _ := set.Evaluate(Call{Tool: "knowledge_ingest"}); d != DecisionDeny {
+		t.Errorf("knowledge_ingest decision = %s, want the user deny", d)
+	}
+}
