@@ -3,10 +3,10 @@ package memory
 import (
 	"math"
 	"sort"
-	"strings"
 	"sync"
 	"time"
-	"unicode"
+
+	"github.com/NanQiaoMi/auto-harness/textutil"
 )
 
 // Hit is one recalled note with the components of its score. The
@@ -109,7 +109,7 @@ func (i *Index) Search(query string, now time.Time, halfLife time.Duration, allo
 	if limit <= 0 {
 		limit = 5
 	}
-	tokens := uniqueTokens(Tokenize(query))
+	tokens := textutil.UniqueTokens(textutil.Tokenize(query))
 	if len(tokens) == 0 || len(i.docs) == 0 {
 		return nil
 	}
@@ -196,68 +196,12 @@ func scopeWeight(scope Scope) float64 {
 // docTokens indexes the text, the kind and the tags. Including tags lets
 // "pnpm" find a note tagged pnpm even when the wording differs.
 func docTokens(rec Record) []string {
-	tokens := Tokenize(rec.Text)
-	tokens = append(tokens, Tokenize(string(rec.Kind))...)
+	tokens := textutil.Tokenize(rec.Text)
+	tokens = append(tokens, textutil.Tokenize(string(rec.Kind))...)
 	for _, tag := range rec.Tags {
-		tokens = append(tokens, Tokenize(tag)...)
+		tokens = append(tokens, textutil.Tokenize(tag)...)
 	}
 	return tokens
-}
-
-// Tokenize splits text into lowercase words. CJK runs contribute both
-// their single characters and their adjacent pairs: Chinese has no
-// spaces, so a pair is the smallest unit that carries meaning without a
-// dictionary.
-func Tokenize(text string) []string {
-	var tokens []string
-	var word []rune
-	var cjk []rune
-
-	flushWord := func() {
-		if len(word) > 0 {
-			tokens = append(tokens, strings.ToLower(string(word)))
-			word = word[:0]
-		}
-	}
-	flushCJK := func() {
-		for idx, r := range cjk {
-			tokens = append(tokens, string(r))
-			if idx+1 < len(cjk) {
-				tokens = append(tokens, string(cjk[idx:idx+2]))
-			}
-		}
-		cjk = cjk[:0]
-	}
-
-	for _, r := range text {
-		switch {
-		case isCJK(r):
-			flushWord()
-			cjk = append(cjk, r)
-		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_':
-			flushCJK()
-			word = append(word, r)
-		default:
-			flushWord()
-			flushCJK()
-		}
-	}
-	flushWord()
-	flushCJK()
-	return tokens
-}
-
-func uniqueTokens(tokens []string) []string {
-	seen := map[string]bool{}
-	out := tokens[:0]
-	for _, token := range tokens {
-		if token == "" || seen[token] {
-			continue
-		}
-		seen[token] = true
-		out = append(out, token)
-	}
-	return out
 }
 
 // allScopes is the default recall filter.

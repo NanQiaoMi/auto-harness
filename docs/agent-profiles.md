@@ -111,6 +111,10 @@ you would review its extension list.
     "recall": 10,
     "extract": false
   },
+  "knowledge": {
+    "chunk_tokens": 600,
+    "search_tokens": 3000
+  },
   "env": {
     "PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools",
     "LOG_LEVEL": "info"
@@ -144,6 +148,7 @@ environment.
 | `executor` | Where bash and file tools run; merges over the global block. See [executor.md](executor.md). |
 | `web` | Fetch limits, SSRF policy and search provider for `webfetch`/`websearch`; merges over the global block. See [web.md](web.md). |
 | `memory` | Recall budget, half-life, store directory and extraction for durable notes; merges over the global block. See [memory.md](memory.md). |
+| `knowledge` | Chunk size, overlap, file and document limits, store directory and search budget for the knowledge base; merges over the global block. See [knowledge.md](knowledge.md). |
 | `env` | Variables passed only to plugin and MCP child processes. |
 
 CLI flags win over the profile. The profile in turn wins over the
@@ -264,6 +269,15 @@ field over the global block: a research profile can recall more notes
 while a batch profile keeps extraction off to avoid the extra utility
 model call. The store directory, scope layout and extraction rules are
 in [memory.md](memory.md).
+
+## Knowledge
+
+A `knowledge` block tunes the document store for a profile. It merges
+field by field over the global block: a research profile can use smaller
+chunks and a larger search budget, while a coding profile can leave the
+defaults. `enabled: false` removes the three knowledge tools for that
+run. The store layout, incremental ingest and citation rules are in
+[knowledge.md](knowledge.md).
 
 ## Environment expansion
 

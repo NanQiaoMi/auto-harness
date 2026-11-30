@@ -110,6 +110,20 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "knowledge search and list",
+				Tools:   []string{"knowledge_search", "knowledge_list"},
+				Action:  ActionAllow,
+				Reason:  "searching and listing the local knowledge store does not change anything",
+				Builtin: true,
+			},
+			{
+				Name:    "knowledge ingest",
+				Tools:   []string{"knowledge_ingest"},
+				Action:  ActionAsk,
+				Reason:  "ingesting reads arbitrary files or fetches a URL and writes the knowledge store",
+				Builtin: true,
+			},
+			{
 				Name:    "web access",
 				Tools:   []string{"webfetch", "websearch"},
 				Action:  ActionAllow,

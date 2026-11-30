@@ -25,6 +25,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/gitkit"
+	"github.com/NanQiaoMi/auto-harness/knowledge"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/orchestrator"
 	"github.com/NanQiaoMi/auto-harness/perm"
@@ -134,6 +135,7 @@ type Runtime struct {
 	executor   executor.Executor
 	processes  *tools.ProcessManager
 	memory     *memoryRuntime
+	knowledge  *knowledge.Manager
 	resumed    bool
 
 	closeOnce sync.Once
@@ -431,6 +433,11 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if err != nil {
 		return nil, err
 	}
+	knowledgeMgr, knowledgeTools, err := buildKnowledge(ctx, cfg, workdir, opts.Quiet)
+	if err != nil {
+		return nil, err
+	}
+	r.knowledge = knowledgeMgr
 	builtins := []*tools.Tool{
 		bashTool,
 		tools.NewReadToolWithExecutor(exec, toolRoot),
@@ -441,6 +448,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	builtins = append(builtins, webTools...)
 	builtins = append(builtins, memoryTools...)
+	builtins = append(builtins, knowledgeTools...)
 	for _, t := range builtins {
 		if err := registry.Register(t); err != nil {
 			return nil, err

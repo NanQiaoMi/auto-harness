@@ -73,6 +73,9 @@ type Profile struct {
 	// Memory overrides the memory block for this profile: recall budget,
 	// extraction and the store directory.
 	Memory *config.MemoryConfig `json:"memory,omitempty"`
+	// Knowledge overrides the knowledge base block for this profile:
+	// chunking, limits and the search budget.
+	Knowledge *config.KnowledgeConfig `json:"knowledge,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -455,6 +458,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Memory != nil {
 		cfg.Memory = cfg.Memory.Merge(p.Memory)
+	}
+	if p.Knowledge != nil {
+		cfg.Knowledge = cfg.Knowledge.Merge(p.Knowledge)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification

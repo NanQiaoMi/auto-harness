@@ -38,6 +38,7 @@ tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具
   process.go            后台进程：start / status / logs / stop / list
   web.go                Web 工具：webfetch / websearch，结果按不可信内容包裹
   memory.go             记忆工具：memory_search / memory_write / memory_forget
+  knowledge.go          知识库工具：knowledge_search / knowledge_ingest / knowledge_list
   schema.go             零依赖 JSON Schema 子集校验（执行前、模型可读错误）
   limits.go             结果上限与 UTF-8 安全截断
   todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
@@ -104,6 +105,8 @@ sandbox/             跨平台进程沙箱（可插拔 Backend：macOS Seatbelt 
 executor/            执行后端：local / Docker 容器（工作区 bind mount，工具路径 /workspace）
 web/                 Web 访问：抓取与 SSRF 防护、HTML→文本、搜索 provider（零依赖）
 memory/              记忆：耐久笔记的 JSONL 存储、BM25 索引、召回与抽取
+knowledge/           知识库：文档分块、JSONL 清单与分片、BM25 检索与摄入
+textutil/            共享文本工具：分词（中英文/CJK）、token 估算
 telemetry/           厂商中立遥测契约（对齐 pi-telemetry）               ← pi-telemetry
   telemetry.go         Context/Span/Metrics/Propagation/Store 接口 + Noop 实现
   metrics.go           counter / upDownCounter / histogram + 类型化绑定
@@ -526,6 +529,42 @@ memory_forget id="m_6f1c2a9b4d8e0f31"     # 删除；默认需要确认
 `/memory` 查看、搜索和删除笔记；完整字段、存储布局与边界见
 [docs/memory.md](docs/memory.md)。
 
+### 知识库：可追溯的文档检索（[knowledge/](knowledge/)、[docs/knowledge.md](docs/knowledge.md)）
+
+把项目文档、规范或网页摄入本地知识库，模型检索后拿到带**路径/URL 与行号区间**
+的原文摘录，可以逐条核对：
+
+```text
+knowledge_ingest source="docs/"            # 摄入目录（增量的，未变文件跳过）
+knowledge_search query="缓存怎么淘汰"        # 返回摘录 + 出处 + 行号
+knowledge_list   prefix="docs/"            # 查看已入库文档
+```
+
+- **分块**：Markdown 按标题层级分节，约 800 token、15% 重叠；代码围栏不会被
+  拆开；每个分片记录标题路径与起止行号。
+- **本地存储**：`~/.harness/knowledge/<项目哈希>/` 下 `manifest.json` + 每个
+  文档一个 JSONL；目录 0700、文件 0600，删除立即从索引消失。
+- **增量**：文件按大小/mtime 再按内容哈希跳过；URL 走与 `webfetch` 相同的
+  抓取器（私网拒绝、超时与大小上限一致），内容未变不重新分块。
+- **注入防护**：检索结果包在 `<untrusted-knowledge>` 中，文档无法提前闭合；
+  提示词要求引用出处、核对行号。
+- **不做 embedding**：v1 检索完全在本机用 BM25 完成，不把文档发往第三方。
+
+```json
+{
+  "knowledge": {
+    "chunk_tokens": 800,
+    "chunk_overlap": 0.15,
+    "max_file_bytes": 4194304,
+    "max_docs": 500,
+    "search_tokens": 2000
+  }
+}
+```
+
+`/knowledge` 支持 `list` / `search` / `ingest` / `remove`；完整规则、权限与
+边界见 [docs/knowledge.md](docs/knowledge.md)。
+
 ### Prompt 模板、项目上下文与 Skills
 
 ```bash
@@ -933,6 +972,15 @@ judge 在 check/task 都没指定模型时也用它，初始计划生成同样�
     "recall_tokens": 800,           // 召回块预算，100–4000
     "half_life_days": 30,           // 时间衰减半衰期
     "max_records": 2000             // 每个作用域的上限
+  },
+  "knowledge": {                    // 知识库（省略 = 开启但为空；详见 docs/knowledge.md）
+    "enabled": true,                // false = 不注册工具、不打开存储
+    "dir": "",                      // 默认 ~/.harness/knowledge（每个项目一个子目录）
+    "chunk_tokens": 800,            // 分片目标大小，100–4000
+    "chunk_overlap": 0.15,          // 相邻分片重叠比例，0–0.5
+    "max_file_bytes": 4194304,      // 单文件上限，默认 4 MiB
+    "max_docs": 500,                // 每个项目的文档上限
+    "search_tokens": 2000           // 单次检索返回的文本预算
   },
   "system_prompt": "",              // 覆盖内置系统提示词
   "session_dir": "",                // 默认 ~/.harness/sessions
@@ -1356,6 +1404,9 @@ anti-rollback/freshness、自动更新和回滚通道仍是后续工作。
 | `memory_search` | `query`, `scope?`, `limit?` | 检索跨会话的耐久笔记（user / project / session） |
 | `memory_write` | `text`, `scope?`, `kind?`, `tags?` | 写入一条耐久笔记；拒绝密钥形态的文本 |
 | `memory_forget` | `id` | 按 id 删除一条笔记；默认需要确认 |
+| `knowledge_search` | `query`, `path_prefix?`, `limit?` | 检索知识库，返回路径/URL、行号与章节；结果按不可信内容包裹 |
+| `knowledge_ingest` | `source`, `force?` | 摄入文件、目录或 URL；默认需要确认，未变来源自动跳过 |
+| `knowledge_list` | `prefix?` | 列出已入库文档、分片数与来源 |
 | `git` | `args[]`, `stdin?`, `workdir?`, `timeout_ms?` | 非交互执行任意 Git 子命令；参数数组直接传 Git，不经过 shell；修改型调用先建检查点 |
 | `checkpoint` | `action`, `label?`, `id?`, `limit?`, `reset_head?` | 列出/创建/恢复 Git 工作区检查点；默认同时恢复 HEAD 与 refs |
 | `agent` | `action`, `id?`, `prompt?`, `name?`, `model?`, `isolation?`, `timeout_ms?` | spawn/send/wait/status/list/cancel 隔离子代理 |

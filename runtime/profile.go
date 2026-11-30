@@ -118,6 +118,9 @@ func (p *profileSetup) report(cfg *config.Config, registry *tools.Registry, load
 	if cfg.Memory != nil {
 		fmt.Printf("memory:             %s\n", memorySummary(cfg))
 	}
+	if cfg.Knowledge != nil {
+		fmt.Printf("knowledge:          %s\n", knowledgeSummary(cfg))
+	}
 	if cfg.Context != nil {
 		compactAt := cfg.Context.CompactAt
 		if compactAt == 0 {
