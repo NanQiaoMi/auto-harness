@@ -920,6 +920,10 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		a.Tools.IsActive("knowledge_list")) {
 		systemPrompt += "\n\n" + tools.KnowledgePromptRules
 	}
+	if a.Tools != nil && (a.Tools.IsActive("grep") || a.Tools.IsActive("repo_map") ||
+		a.Tools.IsActive("apply_patch")) {
+		systemPrompt += "\n\n" + tools.CodePromptRules
+	}
 	if cfg.Verification {
 		systemPrompt += "\n\n" + verify.PromptRules
 	}

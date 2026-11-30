@@ -124,6 +124,20 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "code search and map",
+				Tools:   []string{"grep", "repo_map"},
+				Action:  ActionAllow,
+				Reason:  "searching and mapping the workspace only reads it",
+				Builtin: true,
+			},
+			{
+				Name:    "patch application",
+				Tools:   []string{"apply_patch"},
+				Action:  ActionAsk,
+				Reason:  "a patch changes workspace files and may create or delete them",
+				Builtin: true,
+			},
+			{
 				Name:    "web access",
 				Tools:   []string{"webfetch", "websearch"},
 				Action:  ActionAllow,

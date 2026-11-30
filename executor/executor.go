@@ -56,6 +56,19 @@ type Result struct {
 	ExitCode int
 }
 
+// ArgvRunner is an optional capability: running one program directly,
+// without a shell.
+//
+// The tools use it for fixed binaries whose arguments may carry
+// model-provided text, such as a search pattern. A shell would interpret
+// that text; an argv array passes it through verbatim.
+type ArgvRunner interface {
+	// RunArgv runs argv in workdir (a path in the executor's own
+	// namespace, empty for its default). A non-zero exit code is a
+	// normal result.
+	RunArgv(ctx context.Context, argv []string, workdir string) (Result, error)
+}
+
 // FileInfo is the subset of file metadata the tools use.
 type FileInfo struct {
 	Path    string

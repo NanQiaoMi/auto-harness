@@ -107,3 +107,50 @@ func TestClosedExecutorRejectsWork(t *testing.T) {
 		t.Fatalf("read error = %v, want ErrClosed", err)
 	}
 }
+
+func TestLocalRunArgvPassesArgumentsVerbatim(t *testing.T) {
+	ex := NewLocal(t.TempDir())
+	defer ex.Close()
+
+	res, err := ex.RunArgv(context.Background(), []string{"printf", "%s", "a; echo b $(id) `date`"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Output != "a; echo b $(id) `date`" {
+		t.Fatalf("argv was reinterpreted by a shell: %q", res.Output)
+	}
+
+	res, err = ex.RunArgv(context.Background(), []string{"sh", "-c", "exit 3"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 3 {
+		t.Fatalf("exit code = %d", res.ExitCode)
+	}
+	if _, err := ex.RunArgv(context.Background(), nil, ""); err == nil {
+		t.Fatal("an empty argv was accepted")
+	}
+}
+
+func TestLocalWriteFileLeavesNoTempFile(t *testing.T) {
+	root := t.TempDir()
+	ex := NewLocal(root)
+	defer ex.Close()
+	path := filepath.Join(root, "a.txt")
+	if err := ex.WriteFile(context.Background(), path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ex.WriteFile(context.Background(), path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "a.txt" {
+		t.Fatalf("entries = %v", entries)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "two" {
+		t.Fatalf("content = %q", data)
+	}
+}

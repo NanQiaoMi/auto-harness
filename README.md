@@ -39,6 +39,7 @@ tools/                工具系统：JSON Schema 参数 + Execute + 活跃工具
   web.go                Web 工具：webfetch / websearch，结果按不可信内容包裹
   memory.go             记忆工具：memory_search / memory_write / memory_forget
   knowledge.go          知识库工具：knowledge_search / knowledge_ingest / knowledge_list
+  grep.go / repomap.go / patch.go  编码工具：grep / repo_map / apply_patch
   schema.go             零依赖 JSON Schema 子集校验（执行前、模型可读错误）
   limits.go             结果上限与 UTF-8 安全截断
   todo.go               计划/待办：会话快照 + 尾部状态块 + todo_update 事件
@@ -564,6 +565,29 @@ knowledge_list   prefix="docs/"            # 查看已入库文档
 
 `/knowledge` 支持 `list` / `search` / `ingest` / `remove`；完整规则、权限与
 边界见 [docs/knowledge.md](docs/knowledge.md)。
+
+### 编码智能：仓库地图、内容检索与补丁（[tools/](tools/)、[docs/code-intelligence.md](docs/code-intelligence.md)）
+
+做代码任务时先看地图、再按名字定位、最后用一次可校验的补丁改完：
+
+```text
+repo_map path="internal/" max_tokens=8000   # 文件树 + 顶层符号，按入口与浅层排序
+grep pattern="NewRuntime\\(" glob="*.go" context=2
+apply_patch patch="--- a/pkg/a.go ..."      # 修改 / 新建 / 删除，冲突时零写入
+```
+
+- **多后端**：`grep` 优先 ripgrep，容器内退回 `grep -r`，宿主再退回纯 Go 遍历；
+  `repo_map` 的符号先试 ctags，再试 rg 正则，最后逐文件读取。三个工具都通过
+  argv 直接调用外部程序，模式里的 shell 元字符不会被解释。
+- **补丁安全**：整份 diff 先完整校验再落盘，行号允许 ±100 行漂移、匹配必须
+  唯一；LF 补丁能应用到 CRLF 文件并保留原行尾；`.git`、`.ssh`、`.env` 等
+  路径直接拒绝。每个文件原子写入，失败不会留下半写文件。
+- **权限**：`grep` / `repo_map` 只读、内置 allow；`apply_patch` 可能改多个文件
+  或删除文件，内置 ask。`edit` 保留，单处替换仍可用它。
+- **不自动注入**：地图按需调用，不占每轮请求的固定 token；工具活跃时只追加
+  一段静态提示词，不破坏前缀缓存。
+
+完整参数、限制与边界见 [docs/code-intelligence.md](docs/code-intelligence.md)。
 
 ### Prompt 模板、项目上下文与 Skills
 
@@ -1399,6 +1423,9 @@ anti-rollback/freshness、自动更新和回滚通道仍是后续工作。
 | `read` | `path`, `offset?`, `limit?` | 带行号读取文本文件 |
 | `write` | `path`, `content` | 写文件（自动建目录） |
 | `edit` | `path`, `old_string`, `new_string`, `replace_all?` | 精确字符串替换（不唯一时报错） |
+| `grep` | `pattern`, `path?`, `glob?`, `context?`, `max_matches?`, `ignore_case?` | 正则搜索文件内容；rg / grep / 纯 Go 三档后端，结果带行号与上下文 |
+| `repo_map` | `path?`, `max_tokens?` | 按入口与浅层排序的仓库地图，文件行附顶层符号；默认 4000 token |
+| `apply_patch` | `patch` | 应用统一 diff（修改/新建/删除）；整份校验后写入，冲突不落盘，默认需要确认 |
 | `webfetch` | `url`, `max_chars?` | 抓取公开页面并转成文本；默认拒绝私网/loopback，超时与大小有上限 |
 | `websearch` | `query`, `count?` | 搜索（Brave/Tavily/SerpAPI）；未配置 provider 或 key 时不暴露 |
 | `memory_search` | `query`, `scope?`, `limit?` | 检索跨会话的耐久笔记（user / project / session） |

@@ -82,6 +82,44 @@ func (l *Local) Run(ctx context.Context, req Command) (Result, error) {
 	return res, nil
 }
 
+// RunArgv implements ArgvRunner. The program is started directly, so an
+// argument is never parsed as shell syntax.
+func (l *Local) RunArgv(ctx context.Context, argv []string, workdir string) (Result, error) {
+	if err := l.check(); err != nil {
+		return Result{}, err
+	}
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return Result{}, fmt.Errorf("executor: empty argv")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	dir := workdir
+	if dir == "" {
+		dir = l.root
+	} else if !filepath.IsAbs(dir) && l.root != "" {
+		dir = filepath.Join(l.root, dir)
+	}
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.WaitDelay = waitDelay
+	configureProcessGroup(cmd)
+
+	out, err := cmd.CombinedOutput()
+	res := Result{Output: string(out)}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return res, ctxErr
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			res.ExitCode = exitErr.ExitCode()
+			return res, nil
+		}
+		return res, fmt.Errorf("executor: run %s: %w", argv[0], err)
+	}
+	return res, nil
+}
+
 // ReadFile implements Executor.
 func (l *Local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := l.check(); err != nil {
@@ -104,12 +142,37 @@ func (l *Local) WriteFile(ctx context.Context, path string, data []byte, mode fs
 	if mode == 0 {
 		mode = 0o644
 	}
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(path, data, mode)
+	// Write a sibling file and rename it into place: a cancelled or
+	// failed write leaves the old content intact, not a truncated file.
+	tmp, err := os.CreateTemp(dir, ".ah-write-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		// Windows cannot replace an existing file with a rename.
+		os.Remove(path)
+		return os.Rename(tmpName, path)
+	}
+	return nil
 }
 
 // Stat implements Executor.
@@ -159,3 +222,6 @@ func (l *Local) check() error {
 // waitDelay bounds how long a killed command's output pipes may stay
 // open when a grandchild inherited them.
 const waitDelay = 2 * time.Second
+
+// RunArgv is part of the optional ArgvRunner capability.
+var _ ArgvRunner = (*Local)(nil)
