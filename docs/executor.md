@@ -65,6 +65,9 @@
   docker ps --filter label=auto-harness.executor=1
   docker rm -f <container>
   ```
+- 后台进程（`process` 工具）同样通过执行器启动：本地后端是宿主进程组，Docker 后端
+  是保持打开的 `docker exec` 会话，停止时按 `AH_RUN_ID` 清理容器内进程。详见
+  [processes.md](processes.md)。
 - 系统提示词会追加一段执行环境说明，告诉模型工作区在 `/workspace`。
 
 ## 安全边界

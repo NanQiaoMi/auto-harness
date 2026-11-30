@@ -104,6 +104,11 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	// it would update the wrong transcript, so the tool is not exposed
 	// to subagents; they still get the rest of the cloned registry.
 	_ = childRegistry.Unregister("todo")
+	// Background processes are parent-session state as well: the table
+	// and its logs outlive one delegated task, and a child's workspace
+	// may be a different worktree, so a child would start servers it
+	// cannot clean up and the parent cannot see.
+	_ = childRegistry.Unregister("process")
 	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
 		return orchestrator.Prepared{}, err
 	}

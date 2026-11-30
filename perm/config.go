@@ -109,6 +109,21 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "background process inspection",
+				Tools:   []string{"process"},
+				Args:    map[string]string{"action": `^(status|logs|list)$`},
+				Action:  ActionAllow,
+				Reason:  "inspecting background processes does not change the workspace",
+				Builtin: true,
+			},
+			{
+				Name:    "background process control",
+				Tools:   []string{"process"},
+				Action:  ActionAsk,
+				Reason:  "background processes run shell commands and can change anything the user can",
+				Builtin: true,
+			},
+			{
 				Name:    "destructive shell commands",
 				Tools:   []string{"bash"},
 				Args:    map[string]string{"command": `(?i)\brm\s+(-[a-z]*[rf]|--recursive)`},

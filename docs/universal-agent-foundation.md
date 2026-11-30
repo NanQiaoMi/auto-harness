@@ -431,6 +431,7 @@ type Executor interface {
 - 会话级进程表；输出环形缓冲 + artifact；会话结束清理。
 - 用途：开发服务器、watch 模式、长构建。
 - 验收：启动 dev server → 用 bash 请求 → 读日志 → 停止；异常退出可见。
+- 状态：已完成（离线验证；真实模型与真实 Docker 场景待环境）。`executor` 增加可选能力 `ProcessStarter`：`StartProcess(ctx, Command, io.Writer) (Process, error)`，`Process` 提供 `PID` / `Wait`（退出码，被信号杀死为 -1）/ `Stop`。`Local` 用独立进程组（`setpgid`，不绑定启动 ctx，后台进程可超出工具调用存活），`Stop` 先 TERM 整组、ctx 到期后 KILL；`Docker` 让 `docker exec` CLI 在 harness 内长驻以保持输出流，`Stop` 先按 `AH_RUN_ID` 扫描容器 `/proc` 结束容器侧进程，再杀 CLI 进程组。`tools.ProcessManager` 是会话级进程表：id 为 `p1`、`p2`…（恢复会话时按已有 `pN.log` 续号），每个进程有 64 KiB 环形缓冲（`dropped` 标记）和 `artifact 目录/processes/pN.log` 完整日志（0600），单 run 最多 8 个同时运行。`start` 最多等 500ms 让立即失败的命令以「exited with code N」返回并附最近输出；`logs` 默认 80 行、可调至 1000；`status` 返回状态与日志路径，`list` 返回进程表，`stop` 返回最终状态。`Runtime.Close` 在关闭执行器之前停止所有进程（Docker 容器仍可执行清理）；`/resume` 切会话时 `Reset` 停掉并清空进程表。权限：`process` 的 `status`/`logs`/`list` 内置 allow，其余 ask；`start` 在 guard 中按 `bash` 规则再判一次并取更严格结果，因此 `rm -rf` 等内置 deny 无法借后台进程绕过，用户对 bash 的拒绝/确认也照样生效。OS 沙箱开启时 `start` 明确拒绝（否则会绕过沙箱），检查类动作仍可用。子代理不暴露 `process`（进程表属于父会话，子代理可能在不同 worktree）。测试：`executor/local_process_test.go`、`executor/docker_process_test.go`（假 docker CLI）覆盖输出/退出码/停止/启动 ctx 取消不影响进程；`tools/process_test.go` 覆盖立即失败可见、运行中日志/列表/停止、续号、上限、Reset、不支持后台的执行器、环形缓冲；`perm/perm_test.go` 覆盖内置规则与 bash 规则叠加。文档：[processes.md](processes.md)。
 
 ### P2-3 Web 工具（`tools/web.go`）
 

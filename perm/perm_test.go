@@ -607,3 +607,86 @@ func TestSaveAndLoadUserConfig(t *testing.T) {
 		t.Errorf("decision = %s, want deny", d)
 	}
 }
+
+// TestBuiltinProcessRules verifies inspection is free and control asks.
+func TestBuiltinProcessRules(t *testing.T) {
+	for _, action := range []string{"status", "logs", "list"} {
+		d, rule := Builtin().Evaluate(Call{Tool: "process", Args: map[string]any{"action": action}})
+		if d != DecisionAllow {
+			t.Errorf("%s decision = %s, want allow", action, d)
+		}
+		if rule == nil || rule.Name != "background process inspection" {
+			t.Errorf("%s rule = %+v", action, rule)
+		}
+	}
+	d, rule := Builtin().Evaluate(Call{Tool: "process", Args: map[string]any{"action": "start", "command": "ls"}})
+	if d != DecisionAsk {
+		t.Errorf("start decision = %s, want ask", d)
+	}
+	if rule == nil || rule.Name != "background process control" {
+		t.Errorf("start rule = %+v", rule)
+	}
+}
+
+// TestGuardAppliesBashRulesToProcessStart verifies a background process
+// cannot launder a command the bash rules deny, even when the user
+// allowed the process tool.
+func TestGuardAppliesBashRulesToProcessStart(t *testing.T) {
+	set := NewSet(ActionAllow)
+	set.Rules = []Rule{
+		{Name: "allow every process", Tools: []string{"process"}, Action: ActionAllow},
+		{Name: "allow ls", Tools: []string{"bash"}, Args: map[string]string{"command": "^ls$"}, Action: ActionAllow},
+	}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+
+	guard := NewGuard(set, t.TempDir())
+	ev := &ext.Event{
+		Type:     ext.EventToolCall,
+		ToolCall: &llm.ToolCall{Name: "process", Arguments: json.RawMessage(`{"action":"start","command":"rm -rf /tmp/x"}`)},
+	}
+	guard.check(ev)
+	if !ev.Block {
+		t.Fatal("a destructive background command was not blocked")
+	}
+	if ev.BlockReason != "recursive removal is destructive" {
+		t.Errorf("reason = %q", ev.BlockReason)
+	}
+
+	// A harmless command under the same allow rule is allowed.
+	ev = &ext.Event{
+		Type:     ext.EventToolCall,
+		ToolCall: &llm.ToolCall{Name: "process", Arguments: json.RawMessage(`{"action":"start","command":"ls"}`)},
+	}
+	guard.check(ev)
+	if ev.Block {
+		t.Fatalf("harmless start blocked: %s", ev.BlockReason)
+	}
+}
+
+// TestGuardProcessStartIsStricterThanBashAllow verifies that a bash
+// allow rule does not skip the confirmation a background process needs.
+func TestGuardProcessStartIsStricterThanBashAllow(t *testing.T) {
+	set := NewSet(ActionAsk)
+	set.Rules = []Rule{
+		{Name: "allow ls", Tools: []string{"bash"}, Args: map[string]string{"command": "^ls$"}, Action: ActionAllow},
+	}
+	set.Rules = append(set.Rules, Builtin().Rules...)
+
+	guard := NewGuard(set, t.TempDir())
+	asked := 0
+	guard.Approver = ApproverFunc(func(ctx context.Context, call Call, rule *Rule) (bool, error) {
+		asked++
+		return false, nil
+	})
+	ev := &ext.Event{
+		Type:     ext.EventToolCall,
+		ToolCall: &llm.ToolCall{Name: "process", Arguments: json.RawMessage(`{"action":"start","command":"ls"}`)},
+	}
+	guard.check(ev)
+	if asked != 1 {
+		t.Fatalf("asked = %d, want 1", asked)
+	}
+	if !ev.Block {
+		t.Fatal("the denied confirmation let the call through")
+	}
+}

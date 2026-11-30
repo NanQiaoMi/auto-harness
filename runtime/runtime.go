@@ -132,6 +132,7 @@ type Runtime struct {
 	subagentRT *subagentRuntime
 	recorder   *llm.Recorder
 	executor   executor.Executor
+	processes  *tools.ProcessManager
 	resumed    bool
 
 	closeOnce sync.Once
@@ -412,8 +413,14 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		toolRoot = exec.Workspace()
 	}
 	bashTool := tools.NewBashToolWithExecutor(exec, toolRoot)
+	// The OS sandbox confines the bash tool, and a background process
+	// would run outside it. In that mode the process tool stays
+	// inspectable but refuses to start anything, rather than becoming a
+	// way around the sandbox.
+	processDisabled := ""
 	if runner := perms.sandboxRunner(); runner != nil {
 		bashTool = tools.NewSandboxedBashToolAt(toolRoot, runner)
+		processDisabled = "background processes are unavailable while the OS sandbox is enabled; run the command with bash instead"
 	}
 	for _, t := range []*tools.Tool{
 		bashTool,
@@ -564,18 +571,19 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	// result cap: both keep oversized output in the same session
 	// directory, so a truncated tool result and a compacted conversation
 	// point at readable files rather than losing content.
-	artifactDir := ""
-	if cfg.Context != nil {
-		artifactDir = cfg.Context.ArtifactDir
-	}
-	if artifactDir == "" {
-		sessionDir := cfg.SessionDir
-		if sessionDir == "" {
-			sessionDir = filepath.Dir(r.Session.Path)
-		}
-		artifactDir = filepath.Join(sessionDir, "artifacts", r.Session.Meta.ID)
-	}
+	artifactDir := r.artifactDirectory(r.Session)
 	artifactStore := contextmgr.NewFileArtifactStore(artifactDir)
+
+	// Background processes are session state: the table lives with this
+	// runtime, full logs sit beside the artifacts, and Close stops what
+	// is left. The tool runs commands through the same executor as
+	// bash, so a container-backed run keeps its servers in the
+	// container.
+	r.processes = tools.NewProcessManager(exec, filepath.Join(artifactDir, "processes"))
+	r.processes.DisabledReason = processDisabled
+	if err := registry.Register(tools.NewProcessTool(exec, toolRoot, r.processes)); err != nil {
+		return nil, err
+	}
 
 	systemPrompt := skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt))
 	if executor.IsDocker(exec) {
@@ -765,6 +773,11 @@ func (r *Runtime) Start(ctx context.Context) error {
 // path are both safe.
 func (r *Runtime) Close() error {
 	r.closeOnce.Do(func() {
+		// Background processes stop before the executor closes: a
+		// Docker process needs its container to be ended.
+		if r.processes != nil {
+			r.closeErr = errors.Join(r.closeErr, r.processes.Close())
+		}
 		if r.executor != nil {
 			r.closeErr = errors.Join(r.closeErr, r.executor.Close())
 		}
@@ -832,6 +845,18 @@ func (r *Runtime) ExpandSkill(line string) (string, bool) {
 // NotifySessionChange keeps the delegated-agent manager pointed at the
 // session the RPC server is currently on.
 func (r *Runtime) NotifySessionChange(sess *session.Session) {
+	if r.processes != nil && sess != nil {
+		// The process table belongs to the session that started it. A
+		// resumed conversation must not inherit servers from another
+		// one, and their logs point at a transcript the model is no
+		// longer reading.
+		if err := r.processes.Reset(); err != nil {
+			fmt.Fprintf(os.Stderr, "[warn] stopping background processes: %v\n", err)
+		}
+		if dir := r.artifactDirectory(sess); dir != "" {
+			r.processes.SetLogDir(filepath.Join(dir, "processes"))
+		}
+	}
 	if r.subagentRT != nil && sess != nil {
 		r.subagentRT.parentSessionPath.set(sess.Path)
 	}
@@ -887,4 +912,26 @@ func sessionReason(resumed bool) string {
 		return "resume"
 	}
 	return "new"
+}
+
+// artifactDirectory is where a session keeps artifacts too large for
+// the model's context. The configured directory wins; otherwise the
+// artifacts sit beside the session files, one directory per session.
+func (r *Runtime) artifactDirectory(sess *session.Session) string {
+	if r.Config != nil && r.Config.Context != nil {
+		if dir := strings.TrimSpace(r.Config.Context.ArtifactDir); dir != "" {
+			return dir
+		}
+	}
+	if sess == nil {
+		return ""
+	}
+	sessionDir := ""
+	if r.Config != nil {
+		sessionDir = r.Config.SessionDir
+	}
+	if sessionDir == "" {
+		sessionDir = filepath.Dir(sess.Path)
+	}
+	return filepath.Join(sessionDir, "artifacts", sess.Meta.ID)
 }
