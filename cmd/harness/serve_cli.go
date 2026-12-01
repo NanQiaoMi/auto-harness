@@ -34,6 +34,8 @@ options:
   -pack <name>        domain pack
   -no-subagents       disable delegated background agents
   -no-git-checkpoints disable automatic workspace checkpoints
+  -runs-dir <path>    run metadata journal directory (default ~/.harness/runs)
+  -no-run-log         do not persist run metadata
 
 endpoints:
   POST /v1/runs                     start a run in a new session
@@ -41,10 +43,17 @@ endpoints:
   GET  /v1/runs/{id}/events         server-sent events (the JSON output stream)
   POST /v1/runs/{id}/abort          stop a run
   POST /v1/runs/{id}/prompt         queue a follow-up message
-  GET  /v1/runs, GET /v1/sessions   inventories
+  GET  /v1/runs, GET /v1/sessions   inventories, including runs from earlier
+                                    processes (read-only: 410 on abort/prompt)
   GET  /v1/approvals                permission questions
   POST /v1/approvals/{id}           answer one ({"allow": true|false})
   GET  /healthz, /metrics, /openapi.json, /
+
+Run metadata (id, session, prompt summary, timestamps, status, exit reason and
+an event count) is appended to <runs-dir>/runs.jsonl, so a restart still lists
+the runs that came before. The event stream itself is not copied: it is already
+in the session file. A run still marked running when the process died is
+recovered as "interrupted".
 
 The event records are the same shape as ` + "`--mode json`" + `: the harness's own
 event names, one JSON object per server-sent event. A question nobody answers
@@ -64,6 +73,8 @@ func runServeCommand(args []string) (int, error) {
 	packName := flags.String("pack", "", "domain pack")
 	noSubagents := flags.Bool("no-subagents", false, "disable delegated agents")
 	noCheckpoints := flags.Bool("no-git-checkpoints", false, "disable checkpoints")
+	runsDir := flags.String("runs-dir", serve.DefaultRunsDir(), "run metadata journal directory")
+	noRunLog := flags.Bool("no-run-log", false, "disable run metadata persistence")
 	if err := flags.Parse(args); err != nil {
 		fmt.Fprint(os.Stderr, serveUsage)
 		return 1, err
@@ -88,12 +99,21 @@ func runServeCommand(args []string) (int, error) {
 		NoSubagents:      *noSubagents,
 		NoGitCheckpoints: *noCheckpoints,
 	}
-	server := newServeServer(base, serve.Options{Addr: *addr, Token: *token})
+	options := serve.Options{Addr: *addr, Token: *token, RunsDir: *runsDir}
+	if *noRunLog {
+		options.RunsDir = ""
+	}
+	server := newServeServer(base, options)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *token == "" {
 		fmt.Fprintln(os.Stderr, "[warn] serve: no token set; any local process can drive this server")
+	}
+	if err := server.JournalError(); err != nil {
+		// A journal that cannot be opened must not stop the service; it only
+		// means a restart will not find these runs.
+		fmt.Fprintf(os.Stderr, "[warn] serve: run metadata is not persisted: %v\n", err)
 	}
 	fmt.Fprintf(os.Stderr, "harness serve: listening on http://%s\n", server.Addr())
 	if err := server.ListenAndServe(ctx); err != nil {
