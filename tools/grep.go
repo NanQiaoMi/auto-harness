@@ -179,7 +179,7 @@ func (g *grepRunner) detect(ctx context.Context) string {
 	g.once.Do(func() {
 		runner, ok := g.ex.(executor.ArgvRunner)
 		if !ok {
-			if !executor.IsDocker(g.ex) {
+			if !executor.IsRemote(g.ex) {
 				g.kind = "go"
 			}
 			return
@@ -188,7 +188,7 @@ func (g *grepRunner) detect(ctx context.Context) string {
 			g.kind = "rg"
 			return
 		}
-		if !executor.IsDocker(g.ex) {
+		if !executor.IsRemote(g.ex) {
 			// The built-in walker understands globs and binary files
 			// better than a fallback grep, and needs no second process.
 			g.kind = "go"

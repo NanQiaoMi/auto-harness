@@ -25,6 +25,7 @@ import (
 const (
 	BackendLocal  = "local"
 	BackendDocker = "docker"
+	BackendSSH    = "ssh"
 )
 
 // Defaults for a Docker executor.
@@ -32,6 +33,15 @@ const (
 	DefaultDockerWorkspace = "/workspace"
 	DefaultDockerNetwork   = "none"
 	DefaultDockerCLI       = "docker"
+)
+
+// Defaults for an SSH executor.
+const (
+	// DefaultSSHRemoteRoot is the prefix of the remote workspace
+	// directory. A random suffix keeps two runs on the same host apart.
+	DefaultSSHRemoteRoot = "/tmp/auto-harness-"
+	DefaultSSHCLI        = "ssh"
+	DefaultRsyncCLI      = "rsync"
 )
 
 // ErrClosed is returned when an operation uses a closed executor.
@@ -113,6 +123,26 @@ type Config struct {
 	// Workspace is the container mount point. Empty means
 	// /workspace.
 	Workspace string
+
+	// SSHHost is the ssh destination for the ssh backend: "host" or
+	// "user@host".
+	SSHHost string
+	// SSHPort, SSHIdentity, SSHOptions and SSHConnectTimeout refine the
+	// connection.
+	SSHPort           string
+	SSHIdentity       string
+	SSHOptions        []string
+	SSHConnectTimeout int
+	// SSH is the ssh CLI; default "ssh".
+	SSH string
+	// Rsync is the rsync CLI used to move the workspace; default "rsync".
+	Rsync string
+	// RemoteRoot is the remote workspace directory. Empty means a
+	// generated directory under DefaultSSHRemoteRoot.
+	RemoteRoot string
+	// SSHPullBack copies the remote workspace back on Close. Nil means
+	// yes: a run that edits files remotely should leave them on the host.
+	SSHPullBack *bool
 }
 
 // Normalize fills the defaults.
@@ -141,7 +171,24 @@ func (c Config) Normalize() Config {
 	if c.Workspace == "" {
 		c.Workspace = DefaultDockerWorkspace
 	}
+	c.SSHHost = strings.TrimSpace(c.SSHHost)
+	c.SSHPort = strings.TrimSpace(c.SSHPort)
+	c.SSHIdentity = strings.TrimSpace(c.SSHIdentity)
+	c.SSH = strings.TrimSpace(c.SSH)
+	if c.SSH == "" {
+		c.SSH = DefaultSSHCLI
+	}
+	c.Rsync = strings.TrimSpace(c.Rsync)
+	if c.Rsync == "" {
+		c.Rsync = DefaultRsyncCLI
+	}
+	c.RemoteRoot = strings.TrimSpace(c.RemoteRoot)
 	return c
+}
+
+// PullBack reports whether Close copies the remote workspace onto the host.
+func (c Config) PullBack() bool {
+	return c.SSHPullBack == nil || *c.SSHPullBack
 }
 
 // Validate checks a normalized configuration.
@@ -157,8 +204,19 @@ func (c Config) Validate() error {
 			return fmt.Errorf("executor: workspace %q must be an absolute container path", c.Workspace)
 		}
 		return nil
+	case BackendSSH:
+		if c.SSHHost == "" {
+			return fmt.Errorf("executor: backend ssh requires ssh_host (user@host)")
+		}
+		if strings.HasPrefix(c.SSHHost, "-") || strings.ContainsAny(c.SSHHost, " \t") {
+			return fmt.Errorf("executor: ssh_host %q is not a valid destination", c.SSHHost)
+		}
+		if c.RemoteRoot != "" && !strings.HasPrefix(c.RemoteRoot, "/") {
+			return fmt.Errorf("executor: remote_root %q must be an absolute POSIX path", c.RemoteRoot)
+		}
+		return nil
 	default:
-		return fmt.Errorf("executor: unknown backend %q (use %q or %q)", c.Backend, BackendLocal, BackendDocker)
+		return fmt.Errorf("executor: unknown backend %q (use %q, %q or %q)", c.Backend, BackendLocal, BackendDocker, BackendSSH)
 	}
 }
 
@@ -173,6 +231,8 @@ func New(cfg Config, hostRoot string) (Executor, error) {
 	switch cfg.Backend {
 	case BackendDocker:
 		return newDocker(cfg, hostRoot)
+	case BackendSSH:
+		return newSSH(cfg, hostRoot)
 	default:
 		return NewLocal(hostRoot), nil
 	}
@@ -183,6 +243,15 @@ func New(cfg Config, hostRoot string) (Executor, error) {
 // resolution.
 func IsDocker(e Executor) bool {
 	return e != nil && e.Name() == BackendDocker
+}
+
+// IsRemote reports whether the executor runs somewhere other than the host,
+// so its workspace paths are not host paths.
+func IsRemote(e Executor) bool {
+	if e == nil {
+		return false
+	}
+	return e.Name() == BackendDocker || e.Name() == BackendSSH
 }
 
 // absRoot returns the absolute host root, falling back to the input.
