@@ -17,6 +17,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	"github.com/NanQiaoMi/auto-harness/pack"
+	"github.com/NanQiaoMi/auto-harness/plugins"
 	"github.com/NanQiaoMi/auto-harness/sandbox"
 )
 
@@ -214,6 +215,29 @@ func checkPlugins() doctorCheck {
 	detail := fmt.Sprintf("%d managed plugin(s)", len(names))
 	if _, err := os.Stat(lock); os.IsNotExist(err) && len(names) > 0 {
 		detail += "; no lockfile (unmanaged or legacy install)"
+	}
+	// Revocations are checked against what is installed: a plugin that was
+	// revoked after installation is still on disk and still loads.
+	revocations, revErr := plugins.LoadRevocations(plugins.RevocationPath(plugins.InstallDir()))
+	if revErr != nil {
+		return doctorCheck{Name: "plugins", Status: "fail", Detail: fmt.Sprintf("%v", revErr)}
+	}
+	installed, listErr := plugins.ListInstalled(plugins.InstallDir())
+	if listErr != nil {
+		return doctorCheck{Name: "plugins", Status: "fail", Detail: fmt.Sprintf("%v", listErr)}
+	}
+	var revoked []string
+	for _, item := range installed {
+		if !item.Healthy {
+			continue
+		}
+		if err := revocations.Check(item.Name, item.Version, item.SignerKeyID); err != nil {
+			revoked = append(revoked, item.Name+" "+item.Version)
+		}
+	}
+	if len(revoked) > 0 {
+		return doctorCheck{Name: "plugins", Status: "fail",
+			Detail: detail + "; revoked: " + strings.Join(revoked, ", ")}
 	}
 	return doctorCheck{Name: "plugins", Status: "ok", Detail: detail}
 }

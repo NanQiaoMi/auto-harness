@@ -16,7 +16,7 @@ func webToolNames(list []*tools.Tool) []string {
 }
 
 func TestBuildWebToolsFetchOnly(t *testing.T) {
-	got, err := buildWebTools(&config.Config{}, true)
+	got, err := buildWebTools(&config.Config{}, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestBuildWebToolsCanDisableFetch(t *testing.T) {
 	cfg := &config.Config{Web: &config.WebConfig{
 		Fetch: &config.WebFetchConfig{Enabled: &disabled},
 	}}
-	got, err := buildWebTools(cfg, true)
+	got, err := buildWebTools(cfg, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestBuildWebToolsSearchWithoutKeyIsAbsent(t *testing.T) {
 	cfg := &config.Config{Web: &config.WebConfig{
 		Search: &config.WebSearchConfig{Provider: "brave", APIKeyEnv: "AH_TEST_MISSING_KEY"},
 	}}
-	got, err := buildWebTools(cfg, true)
+	got, err := buildWebTools(cfg, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestBuildWebToolsSearchWithKey(t *testing.T) {
 	cfg := &config.Config{Web: &config.WebConfig{
 		Search: &config.WebSearchConfig{Provider: "brave", APIKeyEnv: "AH_TEST_BRAVE_KEY", Count: 3},
 	}}
-	got, err := buildWebTools(cfg, true)
+	got, err := buildWebTools(cfg, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestBuildWebToolsRejectsUnknownProvider(t *testing.T) {
 	cfg := &config.Config{Web: &config.WebConfig{
 		Search: &config.WebSearchConfig{Provider: "bing", APIKey: "key"},
 	}}
-	if _, err := buildWebTools(cfg, true); err == nil {
+	if _, err := buildWebTools(cfg, true, nil); err == nil {
 		t.Fatal("an unknown provider was accepted")
 	}
 }

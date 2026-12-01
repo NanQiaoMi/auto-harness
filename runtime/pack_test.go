@@ -89,7 +89,7 @@ func TestPackRulesSitBeforeBuiltins(t *testing.T) {
 			Name:   "pack diagnostics",
 			Tools:  []string{"bash"},
 			Action: perm.ActionAllow,
-		}})
+		}}, nil)
 	packIndex, builtinIndex := -1, -1
 	for i, rule := range setup.set.Rules {
 		if rule.Name == "pack diagnostics" {

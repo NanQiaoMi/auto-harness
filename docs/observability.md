@@ -1,0 +1,126 @@
+# 可观测与审计：看得见，也查得到
+
+遥测回答「多快、多贵、多频繁」，审计回答「**谁**允许了这件事」。问题不同，要求也不同：
+遥测可以采样、聚合、丢弃；审计条目是「某个决定确实发生过」的证据，写不进去就是损失。
+
+这一层有三件东西：
+
+1. **两套词汇**：harness 自己的 `pi.harness.*` 与 OpenTelemetry GenAI 约定并存。
+2. **审计日志**：追加写 + 哈希链，`harness audit verify` 能指出第一处断裂。
+3. **轨迹查看器**：`harness trace` 把 JSONL 事件流变成一页自包含 HTML。
+
+## 1. 两套词汇（[telemetry/genai.go](../telemetry/genai.go)）
+
+同一个 span 同时带两套属性：
+
+| 含义 | harness 词汇 | GenAI 约定 |
+|---|---|---|
+| 提供方族 | `pi.harness.provider` | `gen_ai.system` |
+| 请求模型 | `pi.harness.model` | `gen_ai.request.model` |
+| 操作 | （span 名） | `gen_ai.operation.name`（`chat` / `execute_tool`） |
+| 输入 token | `pi.harness.usage.input` | `gen_ai.usage.input_tokens` |
+| 输出 token | `pi.harness.usage.output` | `gen_ai.usage.output_tokens` |
+| 工具名 | `pi.harness.tool` | `gen_ai.tool.name` |
+
+为什么两套都留：`pi.harness.*` 是既有的、被测试和 dashboard 依赖的词汇；`gen_ai.*` 让
+认识 OTel 约定的后端（Grafana、Langfuse、各家 APM）不用映射表就能画模型与 token 面板。
+**新增属性是加法**，不是替换——测试同时断言两套都在。
+
+不发的键也写清楚了：`gen_ai.response.model`（只有网关会报）、`gen_ai.tool.call.id`
+（当前面板不用的高基数）、`gen_ai.agent.name`（用 `pi.harness.profile` 已有）。它们作为
+常量保留，需要时接上。schema 测试会检查**所有实际发出的 gen_ai 键都在 schema 里声明**，
+所以脱敏策略与文档不会漏掉它们。
+
+## 2. 审计日志（[audit/](../audit/)）
+
+```text
+~/.harness/audit/audit.jsonl       （目录 0700，文件 0600）
+```
+
+```json
+{"seq":2,"at":"2026-11-30T20:46:37.979Z","kind":"trust","subject":"/work/proj",
+ "action":"untrusted","detail":"no resources",
+ "prev":"adfe75…","hash":"e0f5aa…"}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `seq` | 从 1 开始的序号，必须连续 |
+| `kind` | `permission` / `tool` / `plugin` / `trust` / `session` |
+| `subject` | 工具名 / 插件名 / 项目路径 / 会话 id |
+| `action` | `allow`/`deny`/`approved`/`declined`、`ok`/`error`/`blocked`、`load`、`trusted`/`untrusted`、`start` |
+| `detail` | 规则原因、退出码、加载来源；不含参数、提示词、文件内容 |
+| `prev` / `hash` | 哈希链 |
+
+**哈希链覆盖**：`seq|at|kind|subject|action|detail|prev` 用 `\x1f` 连接后 SHA-256。
+改一行、删一行、换顺序，后面每一条都对不上。
+
+**打开即校验**：`Open` 先读全量并验证链，链断了就拒绝继续写——往一条已经断掉的链上追加，
+等于把断裂藏起来。`Verify` 报告 `broken_at` 与原因（序号跳跃 / prev 不匹配 / 内容与哈希不符）。
+
+这是**篡改证据**，不是**篡改免疫**：有写权限的人可以重写整个文件。它能做的是让安静的
+改动在 `harness audit verify` 面前显形。
+
+### 谁在写
+
+| 来源 | 触发 | 记录 |
+|---|---|---|
+| 权限守卫 | 每次判定 | `permission`：allow / deny / ask→approved / ask→declined，带规则名与原因 |
+| 工具执行 | `tool_execution_end` | `tool`：ok / error（带退出码）/ blocked（带原因） |
+| 扩展装载 | Build 时 | `plugin`：user / project 两组，按名字 |
+| 项目信任 | 信任判定后 | `trust`：trusted / untrusted + 判定来源 |
+| 会话 | Build 成功 / 结束时 | `session`：start（`provider/model`） |
+
+权限钩子是 `perm.Guard.OnDecision`（**数据**，不是日志文本）：解析 `Logf` 字符串来学
+「守卫决定了什么」是一种脆弱的做法。
+
+### 开关
+
+```json
+{"audit": {"enabled": true, "path": "~/.harness/audit/audit.jsonl"}}
+```
+
+默认**开启**：需要先打开才有的审计日志，往往在需要它的那一刻不在。打不开（目录不可写）
+时打一行警告并**关闭本次运行**的日志，而不是让整次运行失败——磁盘问题不该拦住工作，但
+也不能静默。
+
+```bash
+harness audit verify            # 默认路径
+harness audit tail -n 20        # 最近 20 条
+```
+
+## 3. 轨迹查看器（[traceview/](../traceview/)）
+
+```bash
+harness --mode json "…" > run.jsonl
+harness trace run.jsonl            # 生成 run.html
+harness trace - -o out.html        # 从 stdin
+```
+
+页面是**一个自包含文件**：时间线（序号 / 类型 / 时间戳 + 一行摘要）、按类型过滤、按文本
+过滤、点开任意一行看原始 JSON。没有服务端、没有构建步骤、不联网。
+
+摘要从记录自身字段提炼（`session` → id + cwd，工具 → 名字 + 错误标记，`message_update`
+→ 增量文本…）。**坏行不丢**：不是合法 JSON 的行会以 `unparsed` 类型保留——恰好在出问题时，
+静默丢一行的查看器最没用。
+
+注入安全：记录里可能带模型输出，而这些记录被内嵌在 `<script type="application/json">`
+块里。Go 的 JSON 编码把 `<`、`>`、`&` 转成 `\u003c` 等，测试用
+`</script><script>alert(1)</script>` 断言无法逃逸。
+
+## 已知边界
+
+- `gen_ai.response.model` / `tool.call.id` / `agent.name` 未发出（见上）。
+- 审计不含**工具参数、提示词、文件内容**；需要回放内容用 `-record`（显式、带警告）。
+- 审计没有轮转与远端汇聚：单文件追加，长期运行需要外部 logrotate 或换成远端 sink。
+- 哈希链不防有写权限的攻击者；需要更强保证时把 `hash` 定期抄送到外部系统。
+- traceview 只读 JSONL，不读会话树（`~/.harness/sessions` 的树结构另有一套格式）。
+
+## 测试
+
+```bash
+go test ./telemetry/ ./telemetryext/     # 两套词汇、schema 覆盖、脱敏
+go test ./audit/                         # 链、续写、篡改/删除检测、断链拒绝打开、越权写入拒绝
+go test ./runtime/ -run Audit            # 权限/工具/扩展接线与隐私边界
+go test ./traceview/                     # 解析、摘要、注入安全、空轨迹
+```

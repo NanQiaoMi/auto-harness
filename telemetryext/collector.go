@@ -185,13 +185,18 @@ func (c *Collector) startRequest(info ext.Request) {
 		stale()
 	}
 
+	attributes := telemetry.SpanAttributes{
+		"pi.harness.provider": info.Provider,
+		"pi.harness.model":    info.Model,
+		"pi.harness.tools":    info.Tools,
+	}
+	// The same span also carries the OpenTelemetry GenAI names.
+	for key, value := range telemetry.RequestAttributes(info.Provider, info.Model) {
+		attributes[key] = value
+	}
 	span, release := c.start(telemetry.SpanOptions{
-		Name: "pi.harness.request",
-		Attributes: telemetry.SpanAttributes{
-			"pi.harness.provider": info.Provider,
-			"pi.harness.model":    info.Model,
-			"pi.harness.tools":    info.Tools,
-		},
+		Name:       "pi.harness.request",
+		Attributes: attributes,
 	}, parent)
 
 	c.mu.Lock()
@@ -223,13 +228,17 @@ func (c *Collector) endRequest(info ext.Request) {
 		return
 	}
 	span.AddEvent("pi.harness.first_chunk", nil)
-	span.SetAttributes(telemetry.SpanAttributes{
+	end := telemetry.SpanAttributes{
 		"pi.harness.stop":              info.StopReason,
 		"pi.harness.usage.input":       info.Usage.InputTokens,
 		"pi.harness.usage.output":      info.Usage.OutputTokens,
 		"pi.harness.usage.cache_read":  info.Usage.CacheReadTokens,
 		"pi.harness.usage.cache_write": info.Usage.CacheWriteTokens,
-	})
+	}
+	for key, value := range telemetry.UsageAttributes(info.Usage.InputTokens, info.Usage.OutputTokens) {
+		end[key] = value
+	}
+	span.SetAttributes(end)
 	span.SetStatus(telemetry.SpanStatus{Code: telemetry.StatusOK})
 	if release != nil {
 		release()
@@ -259,12 +268,16 @@ func (c *Collector) startTool(e *ext.Event) {
 	}
 	c.mu.Unlock()
 
+	toolAttributes := telemetry.SpanAttributes{
+		"pi.harness.tool":         e.ToolCall.Name,
+		"pi.harness.tool_blocked": e.Block,
+	}
+	for key, value := range telemetry.ToolAttributes(e.ToolCall.Name) {
+		toolAttributes[key] = value
+	}
 	span, release := c.start(telemetry.SpanOptions{
-		Name: "pi.harness.tool",
-		Attributes: telemetry.SpanAttributes{
-			"pi.harness.tool":         e.ToolCall.Name,
-			"pi.harness.tool_blocked": e.Block,
-		},
+		Name:       "pi.harness.tool",
+		Attributes: toolAttributes,
 	}, parent)
 
 	c.mu.Lock()

@@ -121,3 +121,33 @@ func TestDoctorEnvironmentFlagsMissingShell(t *testing.T) {
 		t.Fatal("the environment check must explain itself")
 	}
 }
+
+// TestDoctorFailsOnABrokenRevocationList keeps the supply-chain check honest:
+// a revocation list that cannot be read must not look like "nothing revoked".
+func TestDoctorFailsOnABrokenRevocationList(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	pluginsDir := filepath.Join(home, ".harness", "plugins")
+	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginsDir, "revoked.json"), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := checkPlugins()
+	if check.Status != "fail" {
+		t.Fatalf("check = %+v", check)
+	}
+	if !strings.Contains(check.Detail, "revoked.json") {
+		t.Fatalf("detail = %q", check.Detail)
+	}
+
+	// A valid, empty list is fine.
+	if err := os.WriteFile(filepath.Join(pluginsDir, "revoked.json"),
+		[]byte(`{"schema_version":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if check := checkPlugins(); check.Status != "ok" {
+		t.Fatalf("check = %+v", check)
+	}
+}

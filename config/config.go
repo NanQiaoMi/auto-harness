@@ -13,6 +13,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	"github.com/NanQiaoMi/auto-harness/perm"
+	"github.com/NanQiaoMi/auto-harness/secret"
 )
 
 // Config is the effective harness configuration.
@@ -49,6 +50,13 @@ type Config struct {
 	// project, <workdir>/.harness/tools are always scanned; these extra
 	// directories are the user's explicit choice.
 	ToolDirs []string `json:"tool_dirs,omitempty"`
+	// Egress limits which hosts the network tools may reach. Empty means
+	// unrestricted, which is the developer-machine default.
+	Egress *EgressConfig `json:"egress,omitempty"`
+	// Audit controls the append-only decision log: permission verdicts,
+	// tool outcomes, trust and plugin loads, chained by hash. It is on by
+	// default.
+	Audit *AuditConfig `json:"audit,omitempty"`
 	// Environment controls the environment probe behind `harness env`,
 	// `harness doctor` and the <environment> block in the system prompt.
 	Environment *EnvironmentConfig `json:"environment,omitempty"`
@@ -236,6 +244,7 @@ type ExecutorConfig struct {
 	Docker string `json:"docker,omitempty"`
 	// Workspace is the container mount point; default /workspace.
 	Workspace string `json:"workspace,omitempty"`
+
 	// SSHHost is the ssh destination ("host" or "user@host") for the ssh
 	// backend. The workspace is copied to RemoteRoot with rsync, commands
 	// run there, and Close copies the result back.
@@ -408,6 +417,42 @@ func Load() (*Config, error) {
 		cfg.Provider = llm.GuessProvider(cfg.Model)
 	}
 	return cfg, nil
+}
+
+// ResolveSecrets replaces secret:// references in the configuration with
+// their values and registers each value in the redactor.
+//
+// It runs before the provider is built, so a reference behaves exactly like an
+// inline key from that point on. Every resolved value is added to the
+// redactor: keeping the key out of the file is pointless if it then appears in
+// an event stream.
+func (c *Config) ResolveSecrets(redactor *secret.Redactor) error {
+	if c == nil {
+		return nil
+	}
+	resolve := func(field *string, label string) error {
+		if !secret.IsReference(*field) {
+			return nil
+		}
+		value, err := secret.Resolve(*field)
+		if err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		*field = value
+		if redactor != nil {
+			redactor.Add(value)
+		}
+		return nil
+	}
+	if err := resolve(&c.APIKey, "api_key"); err != nil {
+		return err
+	}
+	if c.Web != nil && c.Web.Search != nil {
+		if err := resolve(&c.Web.Search.APIKey, "web.search.api_key"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ResolveProviderEnvironment fills empty provider credentials from the

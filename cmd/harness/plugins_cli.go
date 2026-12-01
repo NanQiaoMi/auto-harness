@@ -18,6 +18,9 @@ type pluginCommandOptions struct {
 	Untrust       string
 	TrustList     bool
 	AllowUnsigned bool
+	// AllowDowngrade accepts installing an older version than the lock
+	// records. The revocation list is always honoured.
+	AllowDowngrade bool
 }
 
 // runPluginCommand handles the standalone plugin-management actions
@@ -71,7 +74,9 @@ func runPluginCommand(options pluginCommandOptions) (bool, int, error) {
 			fmt.Fprintln(os.Stderr,
 				"warning: installing from an unsigned remote registry because -plugin-allow-unsigned is set")
 		}
-		records, err := plugins.Install(root, catalog, name, constraint)
+		records, err := plugins.InstallWith(root, catalog, name, constraint, plugins.InstallOptions{
+			AllowDowngrade: options.AllowDowngrade,
+		})
 		if err != nil {
 			return true, 1, err
 		}
