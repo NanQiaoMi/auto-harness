@@ -94,6 +94,8 @@
 | [roadmap-v3.md](roadmap-v3.md) | v3 后续计划：收口 → 实证 → 补缺 → 演进，按卡号拆的待办与背景。 |
 | [roadmap-v3-execution.md](roadmap-v3-execution.md) | v3 的多智能体执行版：24 张卡拆成 4 个波次，写清依赖、隔离方式、验收命令与证据要求。 |
 
+| [coverage-baseline.md](coverage-baseline.md) | 覆盖率基线：56 个包的实测覆盖率（合计 71.1%）、低于 50% 的核心包与补测建议；`scripts/coverage.sh` 可重算。 |
+
 ## 维护这份索引
 
 1. 新增一份 `docs/*.md`，就在对应分组里加一行；找不到组时先问「使用者拿它做什么」，别为一份文档新开一个分组。
