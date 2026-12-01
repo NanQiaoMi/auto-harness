@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -38,6 +39,10 @@ type fakeEnv struct {
 	dirs  map[string]bool
 	envs  map[string]string
 	runs  map[string]string
+
+	// calls is appended from several probe goroutines at once, so the
+	// fixture needs the same discipline the real executor has.
+	mu    sync.Mutex
 	calls []string
 }
 
@@ -86,7 +91,9 @@ func (f *fakeEnv) options(workdir string) Options {
 			// The probe runs a tool by its resolved path; the fixture keys
 			// commands by name so a test reads like a shell session.
 			key := strings.TrimSpace(filepath.Base(name) + " " + strings.Join(args, " "))
+			f.mu.Lock()
 			f.calls = append(f.calls, key)
+			f.mu.Unlock()
 			if out, ok := f.runs[key]; ok {
 				return strings.TrimSpace(out), nil
 			}

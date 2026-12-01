@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -102,6 +103,24 @@ type Run interface {
 type Backend interface {
 	Start(ctx context.Context, req StartRequest, approvals Approver, runID string) (Run, error)
 }
+
+// SessionBackend is a Backend that can append a run to a session that already
+// exists.
+//
+// The endpoint is only offered when the backend implements it. A backend that
+// quietly ignored the session would start a fresh conversation and let the
+// client believe it was the old one, which is the failure this feature exists
+// to prevent; refusing is better than pretending.
+type SessionBackend interface {
+	Backend
+	// StartSession starts a run that continues sessionID. It reports
+	// ErrSessionNotFound when the session does not exist.
+	StartSession(ctx context.Context, sessionID string, req StartRequest, approvals Approver, runID string) (Run, error)
+}
+
+// ErrSessionNotFound reports that a backend was asked to continue a session it
+// does not have. A SessionBackend returns it, wrapped or not.
+var ErrSessionNotFound = errors.New("no such session")
 
 // Options configures the server.
 type Options struct {
@@ -263,6 +282,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /v1/runs/{id}/abort", s.handleAbort)
 	s.mux.HandleFunc("POST /v1/runs/{id}/prompt", s.handlePrompt)
 	s.mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
+	s.mux.HandleFunc("POST /v1/sessions/{id}/runs", s.handleStartSessionRun)
 	s.mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
 	s.mux.HandleFunc("POST /v1/approvals/{id}", s.handleApprovalDecision)
 	s.workflowRoutes()
@@ -287,8 +307,30 @@ func (s *Server) auth(next http.Handler) http.Handler {
 	})
 }
 
-// handleStartRun accepts one prompt and starts a run.
+// handleStartRun accepts one prompt and starts a run in a new session.
 func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
+	s.startRun(w, r, "")
+}
+
+// handleStartSessionRun appends a run to a session that already exists.
+//
+// The request body is the one POST /v1/runs takes: the session is named by the
+// path, so a client that can start a run already knows how to continue one.
+// Loading the transcript is the backend's job — the CLI's `-session` and this
+// endpoint must see the same history, and the only way to guarantee that is to
+// share the loader instead of re-reading the file here.
+func (s *Server) handleStartSessionRun(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if !validSessionID(sessionID) {
+		writeError(w, http.StatusNotFound, "no such session")
+		return
+	}
+	s.startRun(w, r, sessionID)
+}
+
+// startRun is the shared path of both start endpoints: sessionID is empty for
+// a run that opens a new session, and the session to continue otherwise.
+func (s *Server) startRun(w http.ResponseWriter, r *http.Request, sessionID string) {
 	var request StartRequest
 	if err := decodeBody(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -302,24 +344,78 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "no backend is configured")
 		return
 	}
+	var resume SessionBackend
+	if sessionID != "" {
+		var ok bool
+		resume, ok = s.opts.Backend.(SessionBackend)
+		if !ok {
+			writeError(w, http.StatusNotImplemented, "this backend cannot resume a saved session")
+			return
+		}
+	}
 	id := newID()
+	// Claim the session before the backend is asked to start: checking and
+	// starting cannot be one step, so the store's lock makes the decision
+	// atomic. A second client that resumes the same conversation while the
+	// first run is alive gets 409 instead of two writers on one transcript.
+	if sessionID != "" && !s.runs.reserveSession(sessionID, id) {
+		writeError(w, http.StatusConflict, "the session is already running; wait for that run to finish")
+		return
+	}
 	approvals := &runApprover{runID: id, store: s.approvals, metrics: s.metrics}
 	// The run's lifetime is the server's, not this request's: a client that
 	// hangs up after POST must not cancel the work it just started.
-	run, err := s.opts.Backend.Start(s.base, request, approvals, id)
+	var run Run
+	var err error
+	if resume != nil {
+		run, err = resume.StartSession(s.base, sessionID, request, approvals, id)
+	} else {
+		run, err = s.opts.Backend.Start(s.base, request, approvals, id)
+	}
 	if err != nil {
+		// A claim that never became a run would lock the session forever.
+		s.runs.releaseSession(sessionID, id)
+		if errors.Is(err, ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "no such session: "+sessionID)
+			return
+		}
 		s.metrics.runsFailed.Add(1)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	state := s.runs.add(run, runMeta{prompt: summarizePrompt(request.Prompt)})
+	if sessionID != "" && run.SessionID() != sessionID {
+		// The backend asked for one session and reported another (or
+		// none). The claim on the requested id must not outlive the
+		// decision, or the session would stay busy for no reason.
+		s.runs.releaseSession(sessionID, id)
+	}
 	s.metrics.runsStarted.Add(1)
+	if sessionID != "" {
+		s.metrics.runsResumed.Add(1)
+	}
 	go s.pump(state)
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"id":         run.ID(),
 		"session_id": run.SessionID(),
 		"events":     "/v1/runs/" + run.ID() + "/events",
 	})
+}
+
+// validSessionID reports whether id can name a session file.
+//
+// The harness names sessions after the moment they started, so a path
+// separator or a parent reference is never legitimate. Rejecting them here
+// keeps an escaped path segment (`..%2F..%2Fetc`) from being resolved against
+// the session directory by a loader that only knows about ids.
+func validSessionID(id string) bool {
+	if id == "" || id == "." {
+		return false
+	}
+	if strings.ContainsAny(id, `/\`) || strings.Contains(id, "..") {
+		return false
+	}
+	return true
 }
 
 // pump forwards a run's records to its subscribers and records the result.
@@ -497,13 +593,34 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleListSessions lists the sessions the runs wrote to.
+//
+// One row per session, not per run: a resumed session is the same conversation
+// and should appear once, under its most recent run, with "busy" set while a
+// run is still writing to it (the state a second resume would answer 409 for).
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	runs := s.runs.all()
-	out := make([]map[string]any, 0, len(runs))
+	rows := make([]map[string]any, 0, len(runs))
+	index := make(map[string]int, len(runs))
 	for _, run := range runs {
-		out = append(out, map[string]any{"session_id": run.SessionID(), "run_id": run.ID()})
+		sessionID := run.SessionID()
+		if sessionID == "" {
+			continue
+		}
+		if at, ok := index[sessionID]; ok {
+			rows[at]["run_id"] = run.ID()
+			continue
+		}
+		index[sessionID] = len(rows)
+		rows = append(rows, map[string]any{"session_id": sessionID, "run_id": run.ID()})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+	for _, row := range rows {
+		sessionID, _ := row["session_id"].(string)
+		if owner, busy := s.runs.liveSession(sessionID); busy {
+			row["busy"] = true
+			row["run_id"] = owner
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": rows})
 }
 
 // handleListApprovals lists the questions waiting for an answer.
@@ -551,6 +668,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# TYPE harness_runs_started_total counter\nharness_runs_started_total %d\n", s.metrics.runsStarted.Load())
 	fmt.Fprintf(w, "# TYPE harness_runs_finished_total counter\nharness_runs_finished_total %d\n", s.metrics.runsFinished.Load())
 	fmt.Fprintf(w, "# TYPE harness_runs_failed_total counter\nharness_runs_failed_total %d\n", s.metrics.runsFailed.Load())
+	fmt.Fprintf(w, "# TYPE harness_runs_resumed_total counter\nharness_runs_resumed_total %d\n", s.metrics.runsResumed.Load())
 	fmt.Fprintf(w, "# TYPE harness_events_sent_total counter\nharness_events_sent_total %d\n", s.metrics.eventsSent.Load())
 	fmt.Fprintf(w, "# TYPE harness_workflows_started_total counter\nharness_workflows_started_total %d\n", s.metrics.workflowsStarted.Load())
 	fmt.Fprintf(w, "# TYPE harness_a2a_tasks_total counter\nharness_a2a_tasks_total %d\n", s.metrics.a2aTasks.Load())
@@ -610,6 +728,7 @@ type metrics struct {
 	runsStarted      atomic.Int64
 	runsFinished     atomic.Int64
 	runsFailed       atomic.Int64
+	runsResumed      atomic.Int64
 	eventsSent       atomic.Int64
 	workflowsStarted atomic.Int64
 	a2aTasks         atomic.Int64

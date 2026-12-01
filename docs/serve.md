@@ -16,12 +16,13 @@ harness serve -addr 127.0.0.1:8080 -token "$HARNESS_SERVE_TOKEN"
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | POST | `/v1/runs` | 起一次运行：`{"prompt": "...", "model"?, "profile"?, "pack"?, "images"?}` → `202 {id, session_id, events}` |
+| POST | `/v1/sessions/{id}/runs` | 在已有会话上续跑，body 与 `/v1/runs` 相同；会话不存在 404、正被别的运行占用 409 |
 | GET | `/v1/runs` | 本服务知道的运行：本进程起的，加上上次进程留下的历史运行（`history: true`，只读） |
 | GET | `/v1/runs/{id}` | 单次运行：是否结束、结果文本、StopReason、错误、记录数 |
 | GET | `/v1/runs/{id}/events` | SSE：记录流，`?from=N` 从第 N 条重放；结束时发 `event: end`。历史运行返回 410（记录在会话文件里） |
 | POST | `/v1/runs/{id}/abort` | 停止运行，并把它挂着的审批问题全部判否；历史运行返回 410 |
 | POST | `/v1/runs/{id}/prompt` | 往同一会话追加一条消息（跑完后返回 409；历史运行返回 410） |
-| GET | `/v1/sessions` | 运行写过的会话 |
+| GET | `/v1/sessions` | 运行写过的会话（每个会话一行，`busy` 表示正有运行在写它） |
 | GET | `/v1/approvals` | 等待回答的权限问题 |
 | POST | `/v1/approvals/{id}` | 回答一个：`{"allow": true|false, "reason"?}` |
 | GET | `/healthz` | 存活探针，**唯一不需要 token 的端点** |
@@ -88,14 +89,22 @@ guard → serve.Approver → approvalStore（悬挂的 channel）→ POST /v1/ap
 
 ## 接到真实 runtime 上
 
-`serve` 包不知道 runtime 存在，它只认两个接口：
+`serve` 包不知道 runtime 存在，它只认三个接口（`SessionBackend` 是可选的）：
 
 ```go
 type Backend interface { Start(ctx, StartRequest, Approver, runID) (Run, error) }
+type SessionBackend interface {
+    Backend
+    StartSession(ctx, sessionID string, StartRequest, Approver, runID) (Run, error)
+}
 type Run interface {
     ID() / SessionID() / Records() <-chan string / Prompt() / Abort() / Result() / Done() / Close()
 }
 ```
+
+后端没实现 `SessionBackend` 时，续跑端点答 501 而不是悄悄开一个新会话：客户端以为
+自己接上了旧对话、模型却没看到历史，正是这个功能要防的事。`StartSession` 用
+`serve.ErrSessionNotFound` 报告「没有这个会话」，端点据此回 404。
 
 `cmd/harness/serve_cli.go` 里的 `runtimeBackend` 是唯一知道两边的地方：它每跑一次就
 `runtime.Build`，把 `jsonout` 的 JSONL 拆成记录（`recordWriter`），把审批接到
@@ -170,8 +179,14 @@ id 后出现的行覆盖先出现的行**，顺序保持首次出现的顺序（
 
 ## 已知边界
 
-- **没有 `POST /v1/sessions`**：会话由运行创建，按 id 恢复需要一条「载入已有会话」的
-  运行路径，目前只有 CLI 的 `-session` 有；文档与 OpenAPI 都没有把它写进去。
+- **续跑复用 CLI 的载入路径**：`POST /v1/sessions/{id}/runs` 只把 id 交给
+  `runtime.Options.SessionID`，由 `session.Load` 读历史——和 `harness -session <id>`
+  同一段代码，没有第二套会话读取逻辑。会话不存在是 404，文件损坏仍是 502。
+- **占用判定只看本进程**：409 的依据是服务自己的运行表（会话 id → 活着的运行），
+  覆盖的是「同一个服务被两个客户端同时续跑」。另开一个 `harness` 进程或手工编辑会话
+  文件不在保护范围内。
+- **会话 id 从路径来**：只接受不含路径分隔符与 `..` 的 id（会话名是时间戳），
+  转义的分隔符（`..%2F..%2Fx`）到不了会话目录。
 - **单进程**：没有多租户、配额或用户体系；要这些请在前面加一层网关。
 - **事件环形缓冲 4096 条**：超出后最早的记录被丢弃，`?from=` 得到的起点会比请求的晚
   （客户端按收到的第一条记录对齐即可）。
@@ -204,6 +219,11 @@ curl -s -H 'Authorization: Bearer smoke' http://127.0.0.1:18083/v1/runs
 curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Authorization: Bearer smoke' \
      http://127.0.0.1:18083/v1/runs/<id>/abort          # 410
 head -1 ~/.harness/runs/runs.jsonl                      # 一行元数据，没有事件
+# 续跑同一会话：body 与 /v1/runs 一致，历史进入上下文
+curl -s -X POST -H 'Authorization: Bearer smoke' -H 'Content-Type: application/json' \
+     -d '{"prompt":"and now the other one"}' \
+     http://127.0.0.1:18083/v1/sessions/<session_id>/runs
+# → 202 {id, session_id, events}；同一个会话上已有运行在跑 → 409；id 不存在 → 404
 ```
 
 ## 测试

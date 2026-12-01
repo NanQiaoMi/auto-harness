@@ -26,6 +26,9 @@ type runState struct {
 	// history marks a run adopted from the journal. It has no backend behind
 	// it: it can be read, but not driven.
 	history bool
+	// store owns this state; a finished run releases its session claim
+	// through it.
+	store *runStore
 
 	mu      sync.Mutex
 	records []string
@@ -68,9 +71,18 @@ func newRunState(run Run, meta runMeta, created time.Time) *runState {
 // cheap to read as it was, and no handler waits on a disk flush.
 func (s *runStore) add(run Run, meta runMeta) *runState {
 	state := newRunState(run, meta, time.Now())
+	state.store = s
 	s.mu.Lock()
 	s.byID[run.ID()] = state
 	s.order = append(s.order, run.ID())
+	// Register the run as its session's owner. A session another live run
+	// already holds is left alone: the claim is what the resume endpoint
+	// answers 409 from, so it must not be stolen by a late starter.
+	if session := run.SessionID(); session != "" {
+		if owner, ok := s.sessions[session]; !ok || owner == run.ID() {
+			s.sessions[session] = run.ID()
+		}
+	}
 	s.mu.Unlock()
 	s.persist(state.entry())
 	return state
@@ -205,8 +217,16 @@ func (s *runState) entry() runEntry {
 }
 
 // finish closes the done channel and every subscriber, exactly once.
+//
+// The session claim is dropped first: a client that observes the end of a run
+// (through the result endpoint or the stream's end frame) must be able to
+// resume that session immediately, and a claim released after those signals
+// would race it.
 func (s *runState) finish() {
 	s.closing.Do(func() {
+		if s.store != nil {
+			s.store.releaseSession(s.run.SessionID(), s.run.ID())
+		}
 		s.mu.Lock()
 		s.finished = true
 		subs := make([]chan string, 0, len(s.subs))
@@ -299,7 +319,7 @@ func (h *historicRun) Abort(string) {}
 // Close does nothing: a restored run holds no resources.
 func (h *historicRun) Close() error { return nil }
 
-// runStore indexes runs by id.
+// runStore indexes runs by id and by the session they write to.
 type runStore struct {
 	mu    sync.Mutex
 	byID  map[string]*runState
@@ -308,10 +328,59 @@ type runStore struct {
 	// persistence is off, which is the library default: an embedding program
 	// should not write into someone's home directory unasked.
 	journal *runLog
+	// sessions maps a session id to the live run that owns it. A resumed
+	// run claims its session before it starts and drops the claim when it
+	// finishes, so two runs never append to one conversation at once.
+	// Reservations that never became a run are dropped by the handler.
+	sessions map[string]string
 }
 
 func newRunStore() *runStore {
-	return &runStore{byID: map[string]*runState{}}
+	return &runStore{byID: map[string]*runState{}, sessions: map[string]string{}}
+}
+
+// reserveSession claims a session for a run that is about to start.
+//
+// It reports false when a live run already owns the session. The claim is
+// taken before the backend is asked to start, because checking and starting
+// cannot be one step: the store's lock is what makes the decision atomic.
+func (s *runStore) reserveSession(sessionID, runID string) bool {
+	if sessionID == "" {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owner, ok := s.sessions[sessionID]; ok && owner != runID {
+		return false
+	}
+	s.sessions[sessionID] = runID
+	return true
+}
+
+// releaseSession drops a claim.
+//
+// A claim owned by another run is left alone: a run that finishes late must
+// not free the session its successor is using.
+func (s *runStore) releaseSession(sessionID, runID string) {
+	if sessionID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions[sessionID] == runID {
+		delete(s.sessions, sessionID)
+	}
+}
+
+// liveSession reports the run that currently owns a session.
+func (s *runStore) liveSession(sessionID string) (string, bool) {
+	if sessionID == "" {
+		return "", false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owner, ok := s.sessions[sessionID]
+	return owner, ok
 }
 
 // persist appends one metadata snapshot.

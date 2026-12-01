@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/tools"
 )
 
@@ -25,6 +26,9 @@ type Manager struct {
 	registry *tools.Registry
 	// onToolsChanged is called when a server's tool list changes.
 	onToolsChanged func(server string)
+	// egress is the outbound policy for HTTP servers. nil means the
+	// historical unrestricted behavior.
+	egress *egress.Policy
 }
 
 // NewManager creates a manager that registers bridged tools in the
@@ -34,6 +38,19 @@ func NewManager(registry *tools.Registry) *Manager {
 		clients:  map[string]*Client{},
 		registry: registry,
 	}
+}
+
+// SetEgressPolicy installs the outbound policy every HTTP server
+// connection must pass. A nil policy restores the unrestricted
+// behavior, which is what an unconfigured harness has.
+//
+// It is set before the servers connect; a policy installed later cannot
+// retroactively refuse a connection that is already open, so the
+// runtime installs it on the manager it is about to use.
+func (m *Manager) SetEgressPolicy(policy *egress.Policy) {
+	m.mu.Lock()
+	m.egress = policy
+	m.mu.Unlock()
 }
 
 // SetToolsChangedHandler installs a callback invoked when a server
@@ -52,7 +69,10 @@ func (m *Manager) Connect(ctx context.Context, cfg ServerConfig) error {
 	if !cfg.IsEnabled() {
 		return nil
 	}
-	client, err := Connect(ctx, cfg)
+	m.mu.RLock()
+	policy := m.egress
+	m.mu.RUnlock()
+	client, err := ConnectWithOptions(ctx, cfg, ConnectOptions{Egress: policy})
 	if err != nil {
 		return err
 	}

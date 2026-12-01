@@ -119,3 +119,33 @@ func TestProviderEnvironmentFollowsFinalProvider(t *testing.T) {
 		t.Fatalf("explicit values were replaced: %q/%q", cfg.APIKey, cfg.BaseURL)
 	}
 }
+
+// TestEgressConfigSurvivesMerge protects the file-level policy: an
+// "egress" block in config.json must reach the runtime, not be dropped by
+// the merge. A policy that is silently ignored is worse than none,
+// because the operator believes it is enforced.
+func TestEgressConfigSurvivesMerge(t *testing.T) {
+	raw := []byte(`{"model": "test-model",
+		"egress": {"allow": ["example.com"], "deny": ["*.internal.example"], "default": "deny"}}`)
+	var src Config
+	if err := json.Unmarshal(raw, &src); err != nil {
+		t.Fatal(err)
+	}
+	if src.Egress == nil {
+		t.Fatal("egress config was not decoded")
+	}
+	var dst Config
+	merge(&dst, src)
+	if dst.Egress == nil || !dst.Egress.IsEnabled() {
+		t.Fatalf("merged egress = %+v, want the file's rules", dst.Egress)
+	}
+	if len(dst.Egress.Allow) != 1 || dst.Egress.Allow[0] != "example.com" {
+		t.Fatalf("allow = %v", dst.Egress.Allow)
+	}
+	if len(dst.Egress.Deny) != 1 || dst.Egress.Deny[0] != "*.internal.example" {
+		t.Fatalf("deny = %v", dst.Egress.Deny)
+	}
+	if dst.Egress.Default != "deny" {
+		t.Fatalf("default = %q", dst.Egress.Default)
+	}
+}

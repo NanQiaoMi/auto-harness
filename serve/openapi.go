@@ -116,6 +116,17 @@ var openAPIDocument = map[string]any{
 				"type":       "object",
 				"properties": map[string]any{"error": map[string]any{"type": "string"}},
 			},
+			// StartedRun is what both start endpoints answer with: the run
+			// to follow and the session it writes to.
+			"StartedRun": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id":         map[string]any{"type": "string"},
+					"session_id": map[string]any{"type": "string"},
+					"events":     map[string]any{"type": "string"},
+				},
+				"required": []any{"id", "session_id", "events"},
+			},
 		},
 	},
 	"security": []any{map[string]any{"bearer": []any{}}},
@@ -146,18 +157,11 @@ var openAPIDocument = map[string]any{
 		},
 		"/v1/runs": map[string]any{
 			"post": map[string]any{
-				"summary":     "Start a run.",
+				"summary":     "Start a run in a new session.",
 				"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/StartRequest"}}}},
 				"responses": map[string]any{
 					"202": map[string]any{"description": "accepted", "content": map[string]any{
-						"application/json": map[string]any{"schema": map[string]any{
-							"type": "object",
-							"properties": map[string]any{
-								"id":         map[string]any{"type": "string"},
-								"session_id": map[string]any{"type": "string"},
-								"events":     map[string]any{"type": "string"},
-							},
-						}},
+						"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/StartedRun"}},
 					}},
 					"400": map[string]any{"description": "invalid request", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}},
 					"502": map[string]any{"description": "the backend could not start the run"},
@@ -228,8 +232,41 @@ var openAPIDocument = map[string]any{
 		},
 		"/v1/sessions": map[string]any{
 			"get": map[string]any{
-				"summary":   "The sessions the runs wrote to.",
-				"responses": map[string]any{"200": map[string]any{"description": "sessions"}},
+				"summary": "The sessions the runs wrote to, one row per session; busy is true while a run is still writing to it.",
+				"responses": map[string]any{"200": map[string]any{"description": "sessions", "content": map[string]any{
+					"application/json": map[string]any{"schema": map[string]any{
+						"type": "object",
+						"properties": map[string]any{"sessions": map[string]any{"type": "array", "items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"session_id": map[string]any{"type": "string"},
+								"run_id":     map[string]any{"type": "string"},
+								"busy":       map[string]any{"type": "boolean"},
+							},
+						}}},
+					}},
+				}}},
+			},
+		},
+		"/v1/sessions/{id}/runs": map[string]any{
+			"post": map[string]any{
+				"summary": "Continue a saved session: the body is the same StartRequest, and the run sees the session's history before the new prompt.",
+				"parameters": []any{map[string]any{
+					"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"},
+					"description": "Session id, as reported by GET /v1/sessions or by an earlier run's session_id.",
+				}},
+				"requestBody": map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/StartRequest"}}}},
+				"responses": map[string]any{
+					"202": map[string]any{"description": "accepted", "content": map[string]any{
+						"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/StartedRun"}},
+					}},
+					"400": map[string]any{"description": "invalid request", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}},
+					"404": map[string]any{"description": "no such session", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}},
+					"409": map[string]any{"description": "the session is already running; wait for that run to finish or abort it", "content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/Error"}}}},
+					"501": map[string]any{"description": "the configured backend cannot resume a saved session"},
+					"502": map[string]any{"description": "the backend could not start the run"},
+					"503": map[string]any{"description": "no backend is configured"},
+				},
 			},
 		},
 		"/v1/approvals": map[string]any{

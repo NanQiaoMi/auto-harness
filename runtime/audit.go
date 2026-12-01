@@ -31,7 +31,10 @@ func loadAudit(cfg *config.Config) *auditSetup {
 		return nil
 	}
 	path := cfg.Audit.FilePath()
-	logger, err := audit.Open(path)
+	logger, err := audit.OpenWithOptions(path, audit.Options{
+		MaxFileBytes: cfg.Audit.MaxFileSize(),
+		KeepFiles:    cfg.Audit.KeepFileCount(),
+	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[warn] audit: %v (the decision log is off for this run)\n", err)
 		return nil
