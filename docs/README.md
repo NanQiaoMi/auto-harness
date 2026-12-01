@@ -98,6 +98,7 @@
 | [ecosystem.md](ecosystem.md) | 生态两件事：多次评测汇总成榜单（pack index/search）、一次成功运行变成可审阅的 skill 草案。 |
 | [verification-status.md](verification-status.md) | 验证状态总账：哪些结论真跑过、哪些需要外部环境、哪些明确不做；引用路线图结论时以此为准。 |
 
+
 ## 规划与路线图
 
 > 这一组不是能力说明，是决策与执行记录。读「现在能干什么」看上面五组，读「为什么这么做、接下来做什么」看这里。
@@ -109,6 +110,11 @@
 | [roadmap-v3.md](roadmap-v3.md) | v3 后续计划：收口 → 实证 → 补缺 → 演进，按卡号拆的待办与背景。 |
 | [roadmap-v3-execution.md](roadmap-v3-execution.md) | v3 的多智能体执行版：24 张卡拆成 4 个波次，写清依赖、隔离方式、验收命令与证据要求。 |
 | [status-and-roadmap.md](status-and-roadmap.md) | 项目状态与 Roadmap：M1–M12 的落地与验证口径、已完成的深化项、明确不做的方向。 |
+
+| [architecture-review.md](architecture-review.md) | 包边界审视：真实依赖图、逻辑环、小包合并候选、过胖文件与分层反转，附按优先级排序的建议（只出报告，不重构）。 |
+| [versioning.md](versioning.md) | 版本策略：0.x 下 breaking 走 minor、breaking 判定表、版本号五处落点、发版流程与首版号建议。 |
+| [design/self-improvement-loop.md](design/self-improvement-loop.md) | 设计（待拍板）：评测失败 → skill 草案 → 人工审 → 回归对比，人始终是闭环里的执行器。 |
+| [design/plugin-load-parallel.md](design/plugin-load-parallel.md) | 设计（待拍板）：插件串行加载的并行化方案，先测量再决定，含 `ext.Extension` 接口变更的取舍。 |
 
 ## 维护这份索引
 
