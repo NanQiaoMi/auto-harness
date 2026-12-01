@@ -4,7 +4,7 @@
 package config
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +18,10 @@ import (
 
 // Config is the effective harness configuration.
 type Config struct {
+	// Version is the config file format version. A file without the key
+	// is version 1; the loader migrates it in memory to VersionCurrent.
+	// Only `harness config migrate` writes the file back.
+	Version int `json:"version,omitempty"`
 	// Provider: "openai" (OpenAI-compatible) or "anthropic".
 	Provider string `json:"provider"`
 	// Model ID passed to the provider.
@@ -359,9 +363,6 @@ func (c *Config) TelemetryTimeout() time.Duration {
 	return 10 * time.Second
 }
 
-// fileConfig mirrors Config for the on-disk JSON file.
-type fileConfig = Config
-
 // Dir returns the harness config directory (~/.harness).
 func Dir() string {
 	home, err := os.UserHomeDir()
@@ -371,33 +372,44 @@ func Dir() string {
 	return filepath.Join(home, ".harness")
 }
 
+// Path returns the config file Load reads: HARNESS_CONFIG when set,
+// otherwise ~/.harness/config.json.
+func Path() string {
+	// HARNESS_CONFIG lets a caller run with an isolated configuration
+	// instead of the user's ~/.harness/config.json. Evaluation runs use
+	// it so a user's global permissions or model do not silently change
+	// a benchmark.
+	if path := os.Getenv("HARNESS_CONFIG"); path != "" {
+		return path
+	}
+	return filepath.Join(Dir(), "config.json")
+}
+
 // Load builds the effective config. Precedence: built-in defaults <
 // config file < environment variables. CLI flags are applied by the
 // caller on top of the returned value. When Provider is not set
 // explicitly, it is inferred from the model ID ("claude*" -> anthropic,
 // anything else -> openai-compatible).
+//
+// A config file is read-only here: an older format is migrated in
+// memory and the user's file is left byte-for-byte untouched until they
+// run `harness config migrate`. A file from a newer harness is an
+// error, never a best-effort guess.
 func Load() (*Config, error) {
 	cfg := &Config{
-		Model: "claude-sonnet-5-5",
+		Version: VersionCurrent,
+		Model:   "claude-sonnet-5-5",
 	}
 
-	// HARNESS_CONFIG lets a caller run with an isolated configuration
-	// instead of the user's ~/.harness/config.json. Evaluation runs use
-	// it so a user's global permissions or model do not silently change
-	// a benchmark.
-	path := os.Getenv("HARNESS_CONFIG")
-	if path == "" {
-		path = filepath.Join(Dir(), "config.json")
-	}
-	data, err := os.ReadFile(path)
-	if err == nil {
-		var fc fileConfig
-		if err := json.Unmarshal(data, &fc); err != nil {
-			return nil, fmt.Errorf("config: %s: %w", path, err)
-		}
+	path := Path()
+	fc, _, err := LoadFile(path)
+	switch {
+	case err == nil:
 		merge(cfg, fc)
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("config: %w", err)
+	case errors.Is(err, os.ErrNotExist):
+		// No file: the defaults are the whole configuration.
+	default:
+		return nil, err
 	}
 
 	if v := os.Getenv("HARNESS_PROVIDER"); v != "" {

@@ -1265,9 +1265,14 @@ judge 在 check/task 都没指定模型时也用它，初始计划生成同样�
 
 优先级：内置默认 < `~/.harness/config.json` < 环境变量 < CLI flag。
 
+配置文件带 `version` 字段（省略 = 1，当前写 2）：旧格式只在内存里迁移、不覆写原文件，
+写回要显式跑 `harness config migrate`（先备份 `config.json.bak.<时间戳>`），来自更高版本
+harness 的文件直接拒绝。演进规则见 [docs/config.md](docs/config.md)。
+
 ```jsonc
 // ~/.harness/config.json
 {
+  "version": 2,                     // 省略 = 1；harness config migrate 写回当前值
   "provider": "anthropic",          // 可省略，按模型名推断
   "model": "claude-sonnet-5-5",
   "base_url": "",                   // 自定义网关
