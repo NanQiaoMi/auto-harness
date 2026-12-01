@@ -113,12 +113,15 @@ Wave 1  R0-2  M1–M12 按包依赖拆成 5 个堆叠分支（S1…S5），逐�
 4. 合并顺序：S1→S5 堆叠链按序；R2/R3 各卡互不冲突可任意顺序。
 5. 合并后 `main` 上重跑一次 `go build ./... && go vet ./... && go test ./...`，结果写回 `verification-status.md`。
 
-## 5. 完成定义（可勾选）
+## 5. 完成定义（2026-12-02 实际结果）
 
-- [ ] R0-1 PR 合入，`origin/main` 含 17 个提交，工作区干净
-- [ ] S1–S5 全部合入，每一阶段在合并前单独通过 build+vet+test
-- [ ] R2-1…R2-7 合入；R2-8 只交设计文档
-- [ ] R3-1…R3-7 合入；README ≤300 行
-- [ ] CI 有真实运行记录，含 Windows 观察 job 的结论
-- [ ] `docs/verification-status.md` 与 `docs/eval-baseline.json` 反映真实状态
-- [ ] R4 自我改进闭环设计文档完成，待所有者拍板
+- [x] R0-1 PR 合入，`origin/main` 含 17 个提交（`git log` 可见），工作区干净（PR #7）
+- [x] S1–S6 全部合入（PR #8–#13）；每阶段在合并前单独通过 build+vet+gofmt+test，脚本逐阶段验证
+- [x] R2-1…R2-7 合入（#18 #19 #14 #24 #23 #30 #25）；R2-8 只交设计文档（#17）
+- [x] R3-1…R3-7 合入（#26 #20 #15 #22 #28 #21 #27）；README 277 行（≤300）
+- [x] CI 有真实运行记录，Windows 观察 job 已跑出失败清单（PR #29，清单见 `verification-status.md` §四）
+- [x] `docs/verification-status.md` 已按真实状态重写；`docs/eval-baseline.json` 保持离线基线（模型数字仍空缺，无 key）
+- [x] R4 自我改进闭环设计文档完成（#16），待所有者拍板
+- [x] 计划外的修复：CI 的 Linux-only 失败（假 docker 信号语义，`#7` 内）、`envprobe` 测试数据竞争、插件握手预算（#31）
+
+**之外仍未完成**：R1-2（provider key）、R1-3（Docker/SSH 主机）、R1-4（collector/钥匙串）——都需要所有者提供资源。

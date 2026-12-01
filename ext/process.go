@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,24 @@ import (
 // handshakeTimeout bounds the manifest handshake with an extension
 // process.
 const handshakeTimeout = 10 * time.Second
+
+// handshakeBudget is the timeout the supervisor actually uses.
+//
+// The default is short because a plugin that cannot announce its manifest in
+// ten seconds is usually broken; but a build that compiles a plugin from
+// source on a loaded machine legitimately takes longer, so the test suite
+// raises it through HARNESS_PLUGIN_HANDSHAKE_TIMEOUT. A duration string that
+// does not parse is ignored rather than failing a startup.
+func handshakeBudget() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("HARNESS_PLUGIN_HANDSHAKE_TIMEOUT"))
+	if raw == "" {
+		return handshakeTimeout
+	}
+	if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+		return parsed
+	}
+	return handshakeTimeout
+}
 
 // consultTimeout bounds how long the harness waits for an extension's
 // answer to an event it is consulted about.

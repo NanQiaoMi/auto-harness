@@ -28,7 +28,7 @@ kill -HUP <pid>                        # 重新宣告资源/提示集合（见 l
 | 默认工具 | `read`、`grep`、`repo_map`、`webfetch`、`websearch`、`document`、`knowledge_search`、`knowledge_list`、`memory_search`（本 build 缺的自动略过） |
 | `-tools a,b` | 精确白名单；名字不存在 → 启动就报错（不是悄悄少一个工具） |
 | `-tools all` | 注册表里全部工具，但 `bash`/`process`/`tool_forge` 仍需 `-allow-shell` |
-| `-agent` | 追加 `ask_harness`：一句话驱动整个 agent，返回最终回答 |
+| `-agent` | 追加 `ask_harness`：一句话驱动整个 agent，返回最终回答；可选 `timeout_seconds`，上限是 `-timeout` |
 | resources（默认开） | 工作区的文本文件，`resources/list` 最多 200 条（细则见下） |
 | prompts（默认开） | 本次运行加载到的每个 skill 一个 prompt |
 
@@ -63,6 +63,37 @@ kill -HUP <pid>                        # 重新宣告资源/提示集合（见 l
 
 工具内部 panic 会被 `safeCall` 接住并变成 `-32603`：一个坏工具不该带走整个 server。
 调用是**串行**的——这些工具共享一个工作区，客户端想要并行可以开多个连接。
+
+## 按调用超时（`ask_harness`）
+
+`ask_harness` 的 `timeout_seconds` 是**可选整数秒**，语义固定在工具层：
+
+| 传值 | 行为 |
+|---|---|
+| 省略 / `0` / 负数 | 用服务端默认，即 `-timeout`（CLI 默认 120 秒） |
+| `0 < 值 <= -timeout` | 本次调用用这个预算 |
+| 值 `> -timeout` | 钳到 `-timeout`，结果文本带 `clamped` 说明，`structuredContent` 同时给出 `requested_timeout_seconds` / `timeout_seconds` / `max_timeout_seconds` |
+| 字符串、小数、布尔、数组等 | 工具错误（`isError: true`，`structuredContent.error = "invalid_timeout"`），不会 panic，也不会开始运行 |
+
+超时用 `context.WithTimeout` 从调用方 context 派生。等待运行结束的协程通过一个带缓冲的
+channel 回报结果，调用方在 `ctx.Done()` 时立即返回，不会卡在「等 agent 收尾」；取消信号
+一发出，遵守 context 的运行就会退出，协程不会滞留在 channel 发送上。
+
+超时的结构化形状（文本内容同时给出同一句话）：
+
+```json
+{
+  "error": "timeout",
+  "message": "ask_harness timed out after 1s (requested 1s; server maximum 120s)",
+  "timeout_seconds": 1,
+  "requested_timeout_seconds": 1,
+  "default_timeout_seconds": 120,
+  "max_timeout_seconds": 120
+}
+```
+
+`-timeout` 本身不是正数时，`ask_harness` 退回 2 分钟兜底（普通工具维持原来的「不设
+单调用超时」语义），这样参数上限始终是一个确定的数。
 
 ## resources：URI 方案、范围与上限
 
@@ -243,7 +274,9 @@ resources / prompts 都是只读盘点：读文件走的是 `executor.ReadFile`�
   常规的「越界文件存在 / 不存在」两种情况仍然完全同文（有测试钉着）。
 - `list_changed` 只由 SIGHUP / 内部 reload 触发，没有文件系统监听；工作区文件改动本身
   不发通知（列表本身实时，所以也不需要）。
-- `ask_harness` 的预算固定 10 分钟，没有按调用传入的 timeout。
+- `ask_harness` 的预算跟随 `-timeout`（不再是固定的 10 分钟），也可按调用传
+  `timeout_seconds`（上限就是 `-timeout`）；`-timeout <= 0` 时用 2 分钟兜底。超时只能
+  取消遵守 context 的运行，第三方代码硬忽略 context 时协程要等它自己返回。
 - 真实第三方宿主（Claude Desktop 等）未验证：验证手段是自己客户端 + 手工 stdio 回放。
 
 ## 测试
@@ -251,8 +284,9 @@ resources / prompts 都是只读盘点：读文件走的是 `executor.ReadFile`�
 ```bash
 gofmt -l mcp/
 go vet ./mcp/
-go test ./mcp/ -run 'Resource|Prompt|Server' -v
+go test ./mcp/ -run 'Resource|Prompt|Server|Ask|Timeout' -v
 go test ./mcp/ -count=1
+go test ./cmd/harness/ -run 'TestSelectServerTools|TestAdaptTool'
 ```
 
 ---
