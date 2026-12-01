@@ -55,6 +55,36 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "workflow" {
+		code, err := runWorkflowCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness workflow: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "mcp-serve" || os.Args[1] == "mcp-server") {
+		code, err := runMCPServeCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness mcp-serve: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		code, err := runServeCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness serve: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		code, err := runPluginScaffoldCommand(os.Args[2:])
 		if err != nil {
