@@ -51,6 +51,10 @@ type extensionLoader struct {
 	pluginFilter map[string]bool
 	// pluginEnv is inherited by plugin child processes.
 	pluginEnv map[string]string
+	// egressEnv points a plugin child process at the policy proxy. It is
+	// nil when no policy is configured, so an unconfigured harness
+	// leaves the child's environment alone.
+	egressEnv map[string]string
 	// sandboxPlugins confines every plugin child process with the
 	// operating-system sandbox.
 	sandboxPlugins bool
@@ -189,6 +193,7 @@ func (l *extensionLoader) build() []ext.Extension {
 		fields := strings.Fields(cmd)
 		if len(fields) > 0 {
 			pe := ext.NewProcessExtension(fields[0], fields[1:]...)
+			l.applyEgress(pe)
 			l.confine(pe)
 			exts = append(exts, pe)
 		}
@@ -199,6 +204,51 @@ func (l *extensionLoader) build() []ext.Extension {
 	l.selectedPlugins = map[string]bool{}
 	l.missingPlugins = nil
 	return append(exts, l.processExtensions(l.extensionDirs())...)
+}
+
+// applyEgress points a plugin child process at the policy proxy.
+//
+// It runs on every process extension, including the hand-configured
+// extension_command one: a proxy that covered only discovered plugins
+// would leave the one path a user set up by hand outside the policy, and
+// the setting would read like coverage it does not provide.
+func (l *extensionLoader) applyEgress(pe *ext.ProcessExtension) {
+	if pe == nil || len(l.egressEnv) == 0 {
+		return
+	}
+	pe.Env = withEgressEnv(pe.Env, l.egressEnv)
+}
+
+// withEgressEnv replaces the proxy variables in a child's environment
+// with the policy proxy's.
+//
+// The harness proxy is the last word on purpose: a plugin manifest that
+// sets its own HTTP_PROXY, and a profile that exported one, would both be
+// ways around a policy the user asked for. Every other variable is left
+// exactly as it was.
+func withEgressEnv(env []string, overrides map[string]string) []string {
+	if len(overrides) == 0 {
+		return env
+	}
+	out := make([]string, 0, len(env)+len(overrides))
+	for _, entry := range env {
+		key, _, found := strings.Cut(entry, "=")
+		if found {
+			if _, replaced := overrides[key]; replaced {
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	keys := make([]string, 0, len(overrides))
+	for key := range overrides {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		out = append(out, key+"="+overrides[key])
+	}
+	return out
 }
 
 // confine applies the plugin sandbox policy to a process extension.
@@ -255,6 +305,7 @@ func (l *extensionLoader) processExtensions(dirs []string) []ext.Extension {
 		l.selectedPlugins[candidate.Name()] = true
 		extension, err := candidate.Extension(l.pluginEnv)
 		if err == nil {
+			l.applyEgress(extension)
 			err = l.confineCandidate(extension, &candidate)
 		}
 		record.Extension = extension

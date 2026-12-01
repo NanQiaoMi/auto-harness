@@ -13,15 +13,18 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
+	"github.com/NanQiaoMi/auto-harness/skills"
 	"github.com/NanQiaoMi/auto-harness/tools"
 )
 
 const mcpServeUsage = `usage: harness mcp-serve [options]
 
 Exposes harness tools to another MCP host (an editor, a desktop client,
-another agent) over stdio.
+another agent) over stdio. The workspace is also exposed read-only as
+resources, and the loaded skills as prompts.
 
 options:
   -tools <list>       comma-separated tool names, or "all" (default: the
@@ -41,6 +44,12 @@ The default set is read-oriented on purpose. bash, process and tool_forge
 can run anything the user can, so they need -allow-shell even when named
 explicitly. Permission questions have no terminal here: a call that needs
 confirmation is denied, exactly like the other non-interactive modes.
+
+resources: the workspace's text files, as file:///absolute-path URIs,
+bounded by depth/count/size (see docs/mcp-serve.md). prompts: one per
+loaded skill. Nothing watches the filesystem: send SIGHUP to re-announce
+the lists (notifications/resources/list_changed and
+notifications/prompts/list_changed) after the skill library changes.
 `
 
 // defaultMCPTools is the read-oriented surface.
@@ -111,19 +120,74 @@ func runMCPServeCommand(args []string) (int, error) {
 		Version:      version,
 		Instructions: "Tools from an auto-harness workspace. Calls that would need confirmation are denied: this process has no terminal.",
 		Tools:        exposed,
-		Logf: func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "[mcp-serve] "+format+"\n", args...)
+		Resources:    workspaceResources(rt, logf),
+		Prompts: &mcp.SkillPrompts{
+			Skills: func(context.Context) ([]*skills.Skill, error) {
+				return rt.SkillList(), nil
+			},
 		},
+		Logf: logf,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// stdout belongs to the protocol; diagnostics are on stderr.
 	fmt.Fprintf(os.Stderr, "harness mcp-serve: exposing %d tool(s)\n", len(exposed))
+	go announceReloads(ctx, server)
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// logf writes one diagnostic line to stderr.
+func logf(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "[mcp-serve] "+format+"\n", args...)
+}
+
+// workspaceResources exposes the runtime's workspace as read-only resources.
+//
+// The path rule is the tool layer's, injected rather than reimplemented: a
+// resource that resolves here is a path the read tool could open, and an
+// escape is refused with the same message. The workspace root is the
+// executor's, so a docker run serves /workspace/... rather than the host
+// path that mounts it.
+func workspaceResources(rt *harnessruntime.Runtime, logf func(string, ...any)) mcp.ResourceSource {
+	ex := rt.Executor()
+	if ex == nil {
+		return nil
+	}
+	root := ex.Workspace()
+	return &mcp.WorkspaceResources{
+		Root:     root,
+		Remote:   executor.IsRemote(ex),
+		Resolve:  func(path string) (string, error) { return tools.ResolveToolPath(root, path, ex) },
+		ReadFile: ex.ReadFile,
+		Logf:     logf,
+	}
+}
+
+// announceReloads sends the list_changed notifications on SIGHUP.
+//
+// Nothing watches the workspace or the skills directory: the resource and
+// prompt lists are enumerated when the client asks, so the only thing a
+// watcher could do is turn every editor save into protocol traffic. The
+// explicit trigger is the operator's signal, which is also what a future
+// reload path would call through the same two methods.
+func announceReloads(ctx context.Context, server *mcp.Server) {
+	reload := make(chan os.Signal, 1)
+	signal.Notify(reload, syscall.SIGHUP)
+	defer signal.Stop(reload)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-reload:
+			resources := server.NotifyResourcesListChanged()
+			prompts := server.NotifyPromptsListChanged()
+			logf("reload: resources list_changed=%t prompts list_changed=%t", resources, prompts)
+		}
+	}
 }
 
 // selectServerTools resolves a selection into MCP tools.

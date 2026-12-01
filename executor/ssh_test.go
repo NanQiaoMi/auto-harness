@@ -54,6 +54,15 @@ func sshHelperMain(args []string) int {
 		case "-l":
 			index += 2
 			continue
+		case "-O":
+			// The multiplexing control command: `-O exit`. It consumes
+			// its own argument and reaches no remote command at all, so
+			// the shim only logs it and returns success.
+			index += 2
+			if index >= len(args) {
+				return 0
+			}
+			continue
 		}
 		if strings.HasPrefix(arg, "-") {
 			index++
@@ -66,6 +75,10 @@ func sshHelperMain(args []string) int {
 	if host == "" {
 		fmt.Fprintln(os.Stderr, "fake ssh: no host")
 		return 2
+	}
+	if index >= len(args) {
+		// `ssh -O … host`: the control command was handled above.
+		return 0
 	}
 	script := strings.Join(args[index:], " ")
 	remoteRoot := os.Getenv("AH_SSH_REMOTE_ROOT")
@@ -204,6 +217,13 @@ func sshShims(t *testing.T, remoteRoot, fakeRoot string) (string, string, string
 // newFakeSSH builds an ssh executor over a fake remote filesystem.
 func newFakeSSH(t *testing.T, pullBack *bool) (*SSH, string, string) {
 	t.Helper()
+	return newFakeSSHWith(t, func(cfg *Config) { cfg.SSHPullBack = pullBack })
+}
+
+// newFakeSSHWith is newFakeSSH with a hook to change the configuration before
+// the executor is built.
+func newFakeSSHWith(t *testing.T, mutate func(*Config)) (*SSH, string, string) {
+	t.Helper()
 	hostRoot := t.TempDir()
 	if err := os.WriteFile(filepath.Join(hostRoot, "local.txt"), []byte("local"), 0o644); err != nil {
 		t.Fatal(err)
@@ -211,14 +231,17 @@ func newFakeSSH(t *testing.T, pullBack *bool) (*SSH, string, string) {
 	fakeRoot := t.TempDir()
 	remoteRoot := "/tmp/auto-harness-test"
 	ssh, rsync, log := sshShims(t, remoteRoot, fakeRoot)
-	ex, err := New(Config{
-		Backend:     BackendSSH,
-		SSHHost:     "tester@example.test",
-		SSH:         ssh,
-		Rsync:       rsync,
-		RemoteRoot:  remoteRoot,
-		SSHPullBack: pullBack,
-	}, hostRoot)
+	cfg := Config{
+		Backend:    BackendSSH,
+		SSHHost:    "tester@example.test",
+		SSH:        ssh,
+		Rsync:      rsync,
+		RemoteRoot: remoteRoot,
+	}
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	ex, err := New(cfg, hostRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,6 +436,9 @@ func TestSSHOptionsBuiltFromConfig(t *testing.T) {
 		SSHConnectTimeout: 5, SSHOptions: []string{"ServerAliveInterval=30"},
 	}.Normalize()
 	sshExecutor := &SSH{cfg: cfg, remoteRoot: "/tmp/x"}
+	// The control directory is created lazily by sshOptions; Close removes
+	// it so the test leaves nothing in the temp directory.
+	defer sshExecutor.Close()
 	options := strings.Join(sshExecutor.sshOptions(), " ")
 	for _, want := range []string{"BatchMode=yes", "StrictHostKeyChecking=accept-new", "-p 2222", "-i /key", "ConnectTimeout=5", "ServerAliveInterval=30"} {
 		if !strings.Contains(options, want) {
