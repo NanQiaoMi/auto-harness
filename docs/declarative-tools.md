@@ -127,3 +127,30 @@ go test ./cmd/harness/ -run TestTool
 `toolspec` 的测试用 `executor.ArgvRunner` 的假实现记录 argv，所以「参数没被拼成一条
 shell 命令」这件事有断言守着；`harness tool` 的测试跑真实的 `echo`，覆盖脚手架 →
 校验 → 自测的完整回路。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「声明式工具：一个清单换一个工具（[toolspec/](../toolspec/)、[docs/declarative-tools.md](declarative-tools.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 声明式工具：一个清单换一个工具（[toolspec/](../toolspec/)、[docs/declarative-tools.md](declarative-tools.md)）
+
+```bash
+harness tool new tickets_search -description "Search the local ticket cache."
+harness tool test tickets_search      # 不需要模型：清单里的 cases 就是证据
+```
+
+加一个工具通常要写一个进程扩展、实现握手协议。多数工具只是「包一个程序 + 声明参数」，
+`tool.json` 就够了：`name`/`description`/`parameters`（JSON Schema）/`command`（argv
+模板）/`parse`（text·lines·json）/`cases`（自测）。
+
+格式强制而不是文档化四件事：argv **永不过 shell**（模型给的字符串只能是一个参数）、
+每个 `{占位符}` 都必须在 `parameters.properties` 里声明、`required` 的参数必须真的出现在
+命令里、未知字段直接报错（`readOnly` 拼错不会静默变成「有副作用」）。参数在执行前按
+schema 校验，坏参数是模型可读错误而不是一次半执行的命令。
+
+运行时它注册在内置工具之后、活跃工具集选定之前，所以 profile 的 `tools` 白名单能直接
+写工具名；目录优先级是 `config.tool_dirs` → profile `tool_dirs` → 项目
+`.harness/tools`（**信任之后**）→ `~/.harness/tools`。权限默认 `ask`，和任何未知工具
+一样。细节见 [docs/declarative-tools.md](declarative-tools.md)。

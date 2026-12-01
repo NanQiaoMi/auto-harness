@@ -134,3 +134,26 @@ curl -sN -H 'Authorization: Bearer smoke' http://127.0.0.1:18083/v1/runs/<id>/ev
 go test ./serve/...                       # 假 backend：启动、SSE、重放、审批、超时拒绝、中止、指标、UI、OpenAPI
 go test ./cmd/harness/ -run TestServe     # 记录切分、审批映射与 fail-closed、真实服务端点
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「HTTP 服务：把 harness 变成服务（[serve/](../serve/)、[docs/serve.md](serve.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### HTTP 服务：把 harness 变成服务（[serve/](../serve/)、[docs/serve.md](serve.md)）
+
+```bash
+harness serve -addr 127.0.0.1:8080 -token "$HARNESS_SERVE_TOKEN"
+curl -X POST -H 'Authorization: Bearer …' -d '{"prompt":"say hi"}' http://127.0.0.1:8080/v1/runs
+curl -N -H 'Authorization: Bearer …' http://127.0.0.1:8080/v1/runs/<id>/events
+```
+
+`POST /v1/runs` 起运行，`GET /v1/runs/{id}/events` 用 SSE 推**同一批 `--mode json`
+记录**（Web 客户端不用学第二套词汇），`GET /v1/approvals` + `POST /v1/approvals/{id}`
+回答权限问题，`/healthz`、`/metrics`（Prometheus 文本）、`/openapi.json`（3.1）和 `/`
+单页 UI 都在。默认只听 `127.0.0.1`，Bearer 用常量时间比较。
+
+两条设计要点：**运行属于服务而不是发起它的 POST**（把请求 ctx 交给运行会在客户端收到
+202 的瞬间取消它——实测踩过，有回归测试）；**审批 fail-closed**（超时、运行结束、服务
+停机、传输失败都判否，与「无交互会话就拒绝」同一条规则）。细节见 [docs/serve.md](serve.md)。

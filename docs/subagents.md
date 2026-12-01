@@ -188,3 +188,41 @@ is not silently resumed.
 - A worktree is based on `HEAD`; parent dirty files and untracked files
   are not visible to the child. This is intentional protection for the
   user's working tree.
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「委派子代理与独立上下文」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 委派子代理与独立上下文
+
+`orchestrator` 把“并行做一件相对独立的工作”变成内核能力，而不是让父模型自己
+开 shell 假装并行。父模型通过 `agent` 工具 `spawn` 一个任务；每个任务有独立的
+session、`contextmgr`、artifact 目录和工作区绑定工具。父上下文只收到一个有界
+最终摘要，子代理的完整转录留在自己的会话文件中。
+
+默认 `isolation=auto`：Git 仓库内创建 detached worktree，工作区外没有仓库时
+回退到 shared。worktree 从 `HEAD` 创建，**不会复制父工作区未提交的改动**；
+成功后保留，便于人工检查或合入，不会自动 merge、丢弃或删除。`worktree` 强制
+要求仓库，`shared` 是显式的不隔离模式。
+
+子代理共享父进程的扩展/权限/遥测事件总线，但事件带
+`delegation.agentId`、`delegation.parentAgentId` 和 `delegation.workspace`
+元数据；父 REPL、RPC 和 JSON 流不会把子代理事件误当成主对话。权限守卫按
+子代理工作区解析相对路径；需要交互确认但未预先配置 allow 的调用会
+fail-closed，不会抢父终端。
+
+```text
+/agents
+/agents show <id>
+/agents wait <id> [seconds]
+/agents cancel <id>
+```
+
+RPC 使用 `get_agents`、`get_agent`、`cancel_agent`。任务状态为
+`queued/running/completed/failed/cancelled/interrupted`。重启只恢复历史记录并把
+未完成任务标记为 `interrupted`，不会自动续跑未完成的运行。
+
+完整语义、隔离边界、权限规则和生命周期见
+[docs/subagents.md](subagents.md)。

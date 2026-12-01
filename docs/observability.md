@@ -124,3 +124,29 @@ go test ./audit/                         # 链、续写、篡改/删除检测、
 go test ./runtime/ -run Audit            # 权限/工具/扩展接线与隐私边界
 go test ./traceview/                     # 解析、摘要、注入安全、空轨迹
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「可观测与审计：两套词汇、一条链、一页轨迹（[telemetry/genai.go](../telemetry/genai.go)、[audit/](../audit/)、[traceview/](../traceview/)、[docs/observability.md](observability.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 可观测与审计：两套词汇、一条链、一页轨迹（[telemetry/genai.go](../telemetry/genai.go)、[audit/](../audit/)、[traceview/](../traceview/)、[docs/observability.md](observability.md)）
+
+遥测回答「多快多贵」，审计回答「**谁**允许了这件事」。同一个 span 现在同时带
+`pi.harness.*` 与 OpenTelemetry GenAI 的 `gen_ai.system` / `gen_ai.request.model` /
+`gen_ai.usage.*` / `gen_ai.tool.name`——既有 dashboard 不动，认识 OTel 约定的后端也不用
+映射表。实际发出的每个 gen_ai 键都在 schema 里声明（有测试盯着脱敏与文档）。
+
+审计日志（`~/.harness/audit/audit.jsonl`，默认开启）是追加写 JSONL + 哈希链：权限判定
+（allow/deny/ask→approved/declined）、工具结果（ok/error/blocked）、插件装载、项目信任、
+会话起止。改一行、删一行、换顺序，后面每条都对不上；`Open` 先验链，断了就拒绝继续写——
+往断链上追加等于把断裂藏起来。`harness audit verify` 指出第一处断裂。**篡改证据，不是
+篡改免疫**：有写权限者能重写全文件，文档写明了。
+
+```bash
+harness trace run.jsonl     # JSONL 事件流 → 自包含 HTML：时间线/按类型过滤/点开原始记录
+```
+
+坏行不丢（标 `unparsed`）；记录内嵌在 `<script type="application/json">` 里，用
+`</script><script>alert(1)</script>` 断言过无法逃逸。细节见 [docs/observability.md](observability.md)。

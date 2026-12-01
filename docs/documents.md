@@ -123,3 +123,32 @@ on a machine that has it installed.
   tracked changes are not merged.
 - Rendering is PDF-only; converting Office documents is left to the
   user or a pack that declares the conversion dependency.
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「文档阅读：PDF 与 Office（[tools/document.go](../tools/document.go)、[docs/documents.md](documents.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 文档阅读：PDF 与 Office（[tools/document.go](../tools/document.go)、[docs/documents.md](documents.md)）
+
+`document` 把 PDF 和 Office 文件变成模型能读的文本或图像：
+
+```text
+document path="reports/q2.pdf"                          # 提取文本
+document path="reports/q2.pdf" action="render" pages="1-2"
+```
+
+- **PDF**：文本优先 `pdftotext`、再 `mutool`；页面渲染优先 `pdftoppm`、再 `mutool`。
+  页面图像直接作为工具结果附件返回，视觉模型可以看表格、图表、签名和扫描件。
+- **Office 零依赖**：DOCX/PPTX/XLSX 用标准库 `archive/zip` + `encoding/xml` 解析，
+  不需要 Python、LibreOffice 或第三方库；XLSX 按行列输出 TSV。
+- **缺工具就明说**：没有 poppler/mupdf 时工具报错并给出 macOS/Debian/Fedora/Docker
+  的安装命令；`harness doctor` 的 `documents` 检查会提前告警，Office 提取仍然可用。
+- **有界**：单文件 64 MiB、文本 100k 字节、单次最多渲染 8 页、72–200 dpi、总图像
+  20 MiB、90 秒超时；临时页面文件在本地临时目录或容器 `/tmp` 中，用完删除。
+- **权限与执行器**：只读，内置 allow「document inspection」；通过执行器的 `ArgvRunner`
+  传参，路径和页码不会被 shell 解释；Docker 下会在容器内探测并执行 PDF 工具。
+
+扫描版 PDF 需要 OCR，本工具不做；旧版 `.doc/.xls/.ppt` 会明确提示先转换。评测见
+`evals/docs-core`。

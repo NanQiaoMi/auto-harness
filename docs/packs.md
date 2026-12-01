@@ -195,3 +195,36 @@ Not implemented in v1:
   already exist in the user or project MCP configuration.
 - Automatic plugin installs, or automatic permission loosening.
 - A pack-specific signature format; packs reuse the plugin registry's.
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「领域 Pack：一个目录装好一套工作环境（[packs/](../packs/)、[docs/packs.md](packs.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 领域 Pack：一个目录装好一套工作环境（[packs/](../packs/)、[docs/packs.md](packs.md)）
+
+领域 Pack 把「某一类工作需要的 profile、skills、prompt 模板、权限规则、
+插件/MCP 选择和评测套件」收进一个目录。换领域不用改代码，也不用每次重复
+`-profile`、`-skill` 之类的参数：
+
+```bash
+harness pack install ./packs/coding   # 复制到 ~/.harness/packs/coding，写 lockfile
+harness -pack coding                  # 加载 pack 的 profile、skills、prompts 和权限
+harness pack eval coding              # 用 pack 自己的 smoke eval 验证环境
+harness doctor                        # 检查已安装 pack 的锁、摘要、版本和依赖
+```
+
+- **只叠加、不夺权**：pack 的选择与 profile 取并集，`nil` 仍是“自动发现”，
+  显式空列表仍是“全不要”；pack 的权限规则插在用户/项目规则之后、内置默认
+  之前，且不会写回权限文件。插件与 MCP 仍走原来的信任和启动路径。
+- **安装有完整性校验**：本地安装是校验后复制，远程安装复用插件的签名 registry
+  和发布者密钥；`packs.lock.json` 记录版本与目录树摘要，手动改动会被 doctor
+  和 `pack list` 发现。
+- **评测跟着 pack 走**：`pack eval` 给每个子运行加 `-pack <目录>`，因此在隔离
+  配置下跑的也是这份 pack，而不是当前 shell 里临时拼的环境。
+- **首批五个包**：`coding`、`research`、`ops`、`data`、`docs`，每个都带 profile、
+  一个 skill、一个 prompt、真实依赖声明和一个 smoke 任务。
+
+pack 与 profile 的分工见 [docs/packs.md](packs.md)；profile 字段本身见
+[docs/agent-profiles.md](agent-profiles.md)。
