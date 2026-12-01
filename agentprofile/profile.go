@@ -76,6 +76,9 @@ type Profile struct {
 	// Knowledge overrides the knowledge base block for this profile:
 	// chunking, limits and the search budget.
 	Knowledge *config.KnowledgeConfig `json:"knowledge,omitempty"`
+	// Environment overrides the environment probe for this profile: the
+	// prompt block and its probe budget.
+	Environment *config.EnvironmentConfig `json:"environment,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -461,6 +464,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Knowledge != nil {
 		cfg.Knowledge = cfg.Knowledge.Merge(p.Knowledge)
+	}
+	if p.Environment != nil {
+		cfg.Environment = cfg.Environment.Merge(p.Environment)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification
