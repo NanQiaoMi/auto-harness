@@ -316,6 +316,34 @@ func TestDocumentExtractXLSX(t *testing.T) {
 	}
 }
 
+func TestDocsCoreFixturesStayExtractable(t *testing.T) {
+	memo, err := os.ReadFile(filepath.Join("..", "evals", "docs-core", "ooxml-extract", "workspace", "memo.docx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, err := documentKind(memo)
+	if err != nil || kind != "docx" {
+		t.Fatalf("memo kind = %q, %v", kind, err)
+	}
+	text, err := extractOOXML(memo, kind)
+	if err != nil {
+		t.Fatalf("memo extraction: %v", err)
+	}
+	for _, want := range []string{"Project Atlas", "12500 EUR", "Grace Hopper", "2026-06-30"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("memo text = %q, want %q", text, want)
+		}
+	}
+
+	report, err := os.ReadFile(filepath.Join("..", "evals", "docs-core", "pdf-extract", "workspace", "report.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind, err := documentKind(report); err != nil || kind != "pdf" {
+		t.Fatalf("report kind = %q, %v", kind, err)
+	}
+}
+
 func TestDocumentRejectsNonOfficeZipAndRendersPDFOnly(t *testing.T) {
 	dir := t.TempDir()
 	writeDocFile(t, dir, "bundle.zip", zipBytes(t, map[string]string{"notes.txt": "hello"}))

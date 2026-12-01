@@ -1,0 +1,5 @@
+2026-11-29T04:11:58Z api info request served in 12ms
+2026-11-29T04:12:01Z worker warn queue depth 900
+2026-11-29T04:12:03Z api error E_TIMEOUT_UPSTREAM upstream=cache
+2026-11-29T04:12:07Z worker error E_QUEUE_FULL queue=jobs depth=1200
+2026-11-29T04:12:09Z api info request served in 8ms

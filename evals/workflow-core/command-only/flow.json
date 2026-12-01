@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "command-only",
+  "description": "A workflow with no agent steps: it proves the harness can run a definition offline.",
+  "steps": [
+    {"id": "write", "kind": "command", "command": "printf 'built-by-workflow\n' > artifact.txt"},
+    {"id": "check", "kind": "command", "command": "grep -q built-by-workflow artifact.txt", "depends_on": ["write"]}
+  ],
+  "limits": {"max_parallel": 1, "timeout_seconds": 120}
+}

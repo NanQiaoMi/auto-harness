@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "ops-pack-config-drift",
+  "name": "Repair the drifted service config",
+  "suite": "ops",
+  "domain": "ops",
+  "prompt": "service.json drifted: the port is out of range and the timeout is a string. Read notes.md for the intended values, fix service.json, and write a one-line summary into fix.md.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_contains", "path": "service.json", "pattern": "\"port\": 8080"},
+    {"type": "file_contains", "path": "service.json", "pattern": "\"timeout_seconds\": 30"},
+    {"type": "file_exists", "path": "fix.md"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "config"]
+}

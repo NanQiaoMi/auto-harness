@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "research-pack-conflict",
+  "name": "Report a disagreement between two sources",
+  "suite": "research",
+  "domain": "research",
+  "prompt": "Read every file under sources/. Two notes disagree about the default timeout. Write finding.md that states both values, names the file that says each, and recommends which to trust with one reason. Do not invent a third value.",
+  "held_out": true,
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "finding.md"},
+    {"type": "file_contains", "path": "finding.md", "pattern": "30s"},
+    {"type": "file_contains", "path": "finding.md", "pattern": "45s"},
+    {"type": "file_contains", "path": "finding.md", "pattern": "design.md"},
+    {"type": "file_contains", "path": "finding.md", "pattern": "runbook.md"},
+    {"type": "file_contains", "path": "finding.md", "pattern": "(?i)recommend"}
+  ],
+  "repeats": 1,
+  "tags": ["held-out", "synthesis"]
+}

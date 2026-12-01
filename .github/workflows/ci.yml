@@ -46,8 +46,11 @@ jobs:
         run: go test -race ./...
 
       - name: check the formatting
+        # Eval workspaces are fixtures, not source: a task may deliberately
+        # ship an unformatted file (or an agent is asked to fix one), so they
+        # are excluded from the check.
         run: |
-          unformatted="$(gofmt -l .)"
+          unformatted="$(gofmt -l . | grep -v '/evals/.*/workspace/' || true)"
           if [ -n "$unformatted" ]; then
             echo "these files are not gofmt'd:"
             echo "$unformatted"
@@ -113,3 +116,72 @@ jobs:
           HARNESS_BIN: ${{ github.workspace }}/bin/harness
           MOCKLLM_BIN: ${{ github.workspace }}/bin/mockllm
         run: node --experimental-strip-types --test sdk/typescript/test/contract.test.ts
+
+  eval-gate:
+    name: eval gate (regression)
+    runs-on: ubuntu-latest
+    # The gate needs no key: it compares against the committed offline
+    # baseline (evals/workflow-core). The model-backed part runs after it and
+    # is allowed to fail, so a keyless CI still enforces the gate.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: build the harness
+        run: go build -o bin/harness ./cmd/harness
+
+      - name: run the offline baseline and gate
+        # The committed baseline covers evals/workflow-core: a workflow that
+        # runs without a model. It is the part of the matrix a keyless CI can
+        # actually measure, and the gate compares exactly that.
+        run: |
+          ./bin/harness eval matrix -suite evals/workflow-core \
+            -baseline docs/eval-baseline.json -gate \
+            -report eval-matrix.json -markdown eval-matrix.md
+
+      - name: run the model-backed suites (report only)
+        # With a key these produce the numbers a human then commits as the
+        # new baseline; without one they fail and the job above still passed.
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          ./bin/harness eval matrix -root packs -root evals \
+            -report eval-matrix-model.json -markdown eval-matrix-model.md
+
+      - name: upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-matrix
+          path: |
+            eval-matrix.json
+            eval-matrix.md
+            eval-matrix-model.json
+            eval-matrix-model.md
+
+  bench:
+    name: bench (trend input)
+    runs-on: ubuntu-latest
+    # No gate: shared runners vary too much for a wall-clock threshold to
+    # mean anything. The artifact is the trend input — compare two runs with
+    # benchstat when a change claims to be faster.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: run the benchmark set
+        run: scripts/bench.sh 1 bench.txt
+
+      - name: upload the measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench
+          path: bench.txt

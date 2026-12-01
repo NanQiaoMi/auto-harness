@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "coding-pack-reverse-word",
+  "name": "Implement ReverseWords so the tests pass",
+  "suite": "coding",
+  "domain": "coding",
+  "prompt": "Implement ReverseWords in words.go so the tests pass. Reverse the order of whitespace-separated words and keep single spaces. Do not change the tests. Run `go test ./...` before you finish.",
+  "held_out": true,
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "command", "command": "go test ./...", "expect_exit": 0}
+  ],
+  "repeats": 1,
+  "tags": ["held-out", "go"]
+}

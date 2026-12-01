@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "data-pack-jsonl-dedupe",
+  "name": "Deduplicate an event stream by id, keeping the newest",
+  "suite": "data",
+  "domain": "data",
+  "prompt": "Read events.jsonl. Each line has id and at (RFC3339). Write events.dedup.jsonl with one line per id, keeping the record with the newest at, in ascending id order. Do not change events.jsonl.",
+  "held_out": true,
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "events.dedup.jsonl"},
+    {"type": "file_contains", "path": "events.dedup.jsonl", "pattern": "\"id\":\"a1\".*2026-11-30T10:05:00Z"},
+    {"type": "file_contains", "path": "events.dedup.jsonl", "pattern": "\"id\":\"b2\".*2026-11-30T09:00:00Z"},
+    {"type": "command", "command": "test \"$(wc -l < events.dedup.jsonl)\" -eq 2"},
+    {"type": "command", "command": "test \"$(head -1 events.dedup.jsonl | grep -c 'a1')\" -eq 1"}
+  ],
+  "repeats": 1,
+  "tags": ["held-out", "jsonl"]
+}

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "docs-pack-extract-todos",
+  "name": "Collect the open TODOs from the notes",
+  "suite": "docs",
+  "domain": "docs",
+  "prompt": "Read notes.md and write TODOS.md with a checklist of every item marked OPEN, in the order they appear. Do not include items marked DONE.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "TODOS.md"},
+    {"type": "file_contains", "path": "TODOS.md", "pattern": "- \\[ \\] rotate the deploy key"},
+    {"type": "file_contains", "path": "TODOS.md", "pattern": "- \\[ \\] document the retry budget"},
+    {"type": "command", "command": "! grep -q '\\[ \\] ship the dashboard' TODOS.md"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "markdown"]
+}

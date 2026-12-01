@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "ops-pack-fix-backup",
+  "name": "Fix the backup script's source path",
+  "suite": "ops",
+  "domain": "ops",
+  "prompt": "backup.sh copies from ./data but the project keeps its files in ./payload. Fix the script so running it copies every file from payload/ into backup/, then run it once.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "command", "command": "test -f backup/records.csv"},
+    {"type": "command", "command": "test -f backup/index.txt"},
+    {"type": "file_contains", "path": "backup.sh", "pattern": "payload"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "shell"]
+}
