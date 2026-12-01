@@ -101,6 +101,11 @@ command:
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
+			// A real docker CLI dies from the signal the harness sends to
+			// its process group; it does not translate that into an exit
+			// code. Mirror it, or the caller sees 255 (os.Exit(-1)) on
+			// platforms where the child is reaped before the CLI.
+			dieLikeTheChild(exitErr)
 			return exitErr.ExitCode()
 		}
 		fmt.Fprintf(os.Stderr, "fake docker: %v\n", err)
