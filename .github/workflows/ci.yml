@@ -23,7 +23,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    # Windows is observational, not a gate: it has no OS sandbox, no Unix
+    # signals and no ssh ControlMaster, so the point of the run is the list
+    # of failures. Flip this to false once the list is empty for a few runs.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # PowerShell cannot run the gofmt step, and bash is on every runner.
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -40,15 +48,43 @@ jobs:
         run: go vet ./...
 
       - name: test
-        run: go test ./...
+        # The ubuntu leg also keeps a coverage profile; the test gate is the
+        # same on every runner.
+        run: |
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            go test -coverprofile=coverage.out ./...
+          else
+            go test ./...
+          fi
 
       - name: test (race)
+        # -race needs cgo, and the windows toolchain ships no gcc: the race
+        # detector is not available there, so the step is skipped instead of
+        # failing for a reason the code cannot fix.
+        if: matrix.os != 'windows-latest'
         run: go test -race ./...
+
+      - name: coverage report
+        # Baseline only: the table is uploaded for trending, there is no
+        # threshold, and a package that failed above still produces a profile.
+        if: always() && matrix.os == 'ubuntu-latest'
+        continue-on-error: true
+        run: bash scripts/coverage.sh --no-run --profile coverage.out > coverage.md
+
+      - name: upload the coverage profile
+        if: always() && matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-ubuntu
+          path: |
+            coverage.out
+            coverage.md
 
       - name: check the formatting
         # Eval workspaces are fixtures, not source: a task may deliberately
         # ship an unformatted file (or an agent is asked to fix one), so they
         # are excluded from the check.
+        if: matrix.os != 'windows-latest'
         run: |
           unformatted="$(gofmt -l . | grep -v '/evals/.*/workspace/' || true)"
           if [ -n "$unformatted" ]; then
@@ -56,6 +92,18 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+  docs-links:
+    name: docs links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: check relative doc links
+        # README.md and docs/**/*.md must not link to files that are gone.
+        # Fenced code blocks and inline code are skipped, so documented
+        # examples are safe. Failures print "file:line: target" and exit 1.
+        run: bash scripts/checklinks.sh
 
   e2e:
     name: e2e (live model)
