@@ -25,6 +25,16 @@ import (
 const version = "0.1.6"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "env" {
+		code, err := runEnvCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness env: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "pack" {
 		code, err := runPackCommand(os.Args[2:])
 		if err != nil {

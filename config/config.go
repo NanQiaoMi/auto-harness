@@ -44,6 +44,9 @@ type Config struct {
 	// Knowledge configures the local document store behind the knowledge
 	// tools. It is on by default and empty until something is ingested.
 	Knowledge *KnowledgeConfig `json:"knowledge,omitempty"`
+	// Environment controls the environment probe behind `harness env`,
+	// `harness doctor` and the <environment> block in the system prompt.
+	Environment *EnvironmentConfig `json:"environment,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
