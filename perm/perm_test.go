@@ -764,6 +764,16 @@ func TestBuiltinCodeTools(t *testing.T) {
 	}
 }
 
+func TestBuiltinDocumentTool(t *testing.T) {
+	d, rule := Builtin().Evaluate(Call{Tool: "document"})
+	if d != DecisionAllow {
+		t.Fatalf("document decision = %s, want allow", d)
+	}
+	if rule == nil || rule.Name != "document inspection" {
+		t.Fatalf("document rule = %+v", rule)
+	}
+}
+
 // TestBuiltinKnowledgeAccess verifies searching and listing the local
 // store are allowed, ingesting asks, and a user rule can forbid either.
 func TestBuiltinKnowledgeAccess(t *testing.T) {
@@ -787,5 +797,21 @@ func TestBuiltinKnowledgeAccess(t *testing.T) {
 	set.Rules = append(set.Rules, Builtin().Rules...)
 	if d, _ := set.Evaluate(Call{Tool: "knowledge_ingest"}); d != DecisionDeny {
 		t.Errorf("knowledge_ingest decision = %s, want the user deny", d)
+	}
+}
+
+func TestToolForgeRules(t *testing.T) {
+	set := Builtin()
+	list, _ := set.Evaluate(Call{Tool: "tool_forge", Args: map[string]any{"action": "list"}})
+	if list != Decision(ActionAllow) {
+		t.Fatalf("list = %v", list)
+	}
+	// Anything that writes or runs a freshly written program is the user's
+	// decision, not the tool's.
+	for _, action := range []string{"new", "test", "install", "remove"} {
+		decision, rule := set.Evaluate(Call{Tool: "tool_forge", Args: map[string]any{"action": action}})
+		if decision != Decision(ActionAsk) {
+			t.Fatalf("%s = %v (%+v)", action, decision, rule)
+		}
 	}
 }

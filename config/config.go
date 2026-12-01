@@ -13,6 +13,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	"github.com/NanQiaoMi/auto-harness/perm"
+	"github.com/NanQiaoMi/auto-harness/secret"
 )
 
 // Config is the effective harness configuration.
@@ -44,6 +45,21 @@ type Config struct {
 	// Knowledge configures the local document store behind the knowledge
 	// tools. It is on by default and empty until something is ingested.
 	Knowledge *KnowledgeConfig `json:"knowledge,omitempty"`
+	// ToolDirs lists directories of declarative tool manifests
+	// (`tool.json`). The user's ~/.harness/tools and, for a trusted
+	// project, <workdir>/.harness/tools are always scanned; these extra
+	// directories are the user's explicit choice.
+	ToolDirs []string `json:"tool_dirs,omitempty"`
+	// Egress limits which hosts the network tools may reach. Empty means
+	// unrestricted, which is the developer-machine default.
+	Egress *EgressConfig `json:"egress,omitempty"`
+	// Audit controls the append-only decision log: permission verdicts,
+	// tool outcomes, trust and plugin loads, chained by hash. It is on by
+	// default.
+	Audit *AuditConfig `json:"audit,omitempty"`
+	// Environment controls the environment probe behind `harness env`,
+	// `harness doctor` and the <environment> block in the system prompt.
+	Environment *EnvironmentConfig `json:"environment,omitempty"`
 	// MaxTurns caps agent loop iterations (default 25).
 	MaxTurns int `json:"max_turns,omitempty"`
 	// MaxRetries bounds how often a failed model request is retried
@@ -228,6 +244,26 @@ type ExecutorConfig struct {
 	Docker string `json:"docker,omitempty"`
 	// Workspace is the container mount point; default /workspace.
 	Workspace string `json:"workspace,omitempty"`
+
+	// SSHHost is the ssh destination ("host" or "user@host") for the ssh
+	// backend. The workspace is copied to RemoteRoot with rsync, commands
+	// run there, and Close copies the result back.
+	SSHHost string `json:"ssh_host,omitempty"`
+	// SSHPort, SSHIdentity, SSHOptions and SSHConnectTimeoutSeconds refine
+	// the connection. BatchMode and accept-new are always applied.
+	SSHPort                  string   `json:"ssh_port,omitempty"`
+	SSHIdentity              string   `json:"ssh_identity,omitempty"`
+	SSHOptions               []string `json:"ssh_options,omitempty"`
+	SSHConnectTimeoutSeconds int      `json:"ssh_connect_timeout_seconds,omitempty"`
+	// SSH and Rsync are the CLI executables; defaults "ssh" and "rsync".
+	SSH   string `json:"ssh,omitempty"`
+	Rsync string `json:"rsync,omitempty"`
+	// RemoteRoot is the remote workspace directory; empty generates one
+	// under /tmp/auto-harness-.
+	RemoteRoot string `json:"remote_root,omitempty"`
+	// SSHPullBack copies the remote workspace back on close. Nil means
+	// yes.
+	SSHPullBack *bool `json:"ssh_pull_back,omitempty"`
 }
 
 // Merge overlays a profile's executor block on the global one. Fields
@@ -252,6 +288,31 @@ func (c *ExecutorConfig) Merge(over *ExecutorConfig) *ExecutorConfig {
 	}
 	if over.Network != "" {
 		merged.Network = over.Network
+	}
+	for _, field := range []struct {
+		dst *string
+		src string
+	}{
+		{&merged.SSHHost, over.SSHHost},
+		{&merged.SSHPort, over.SSHPort},
+		{&merged.SSHIdentity, over.SSHIdentity},
+		{&merged.SSH, over.SSH},
+		{&merged.Rsync, over.Rsync},
+		{&merged.RemoteRoot, over.RemoteRoot},
+	} {
+		if field.src != "" {
+			*field.dst = field.src
+		}
+	}
+	if len(over.SSHOptions) > 0 {
+		merged.SSHOptions = append([]string{}, over.SSHOptions...)
+	}
+	if over.SSHConnectTimeoutSeconds > 0 {
+		merged.SSHConnectTimeoutSeconds = over.SSHConnectTimeoutSeconds
+	}
+	if over.SSHPullBack != nil {
+		value := *over.SSHPullBack
+		merged.SSHPullBack = &value
 	}
 	if over.CPUs != "" {
 		merged.CPUs = over.CPUs
@@ -356,6 +417,42 @@ func Load() (*Config, error) {
 		cfg.Provider = llm.GuessProvider(cfg.Model)
 	}
 	return cfg, nil
+}
+
+// ResolveSecrets replaces secret:// references in the configuration with
+// their values and registers each value in the redactor.
+//
+// It runs before the provider is built, so a reference behaves exactly like an
+// inline key from that point on. Every resolved value is added to the
+// redactor: keeping the key out of the file is pointless if it then appears in
+// an event stream.
+func (c *Config) ResolveSecrets(redactor *secret.Redactor) error {
+	if c == nil {
+		return nil
+	}
+	resolve := func(field *string, label string) error {
+		if !secret.IsReference(*field) {
+			return nil
+		}
+		value, err := secret.Resolve(*field)
+		if err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
+		*field = value
+		if redactor != nil {
+			redactor.Add(value)
+		}
+		return nil
+	}
+	if err := resolve(&c.APIKey, "api_key"); err != nil {
+		return err
+	}
+	if c.Web != nil && c.Web.Search != nil {
+		if err := resolve(&c.Web.Search.APIKey, "web.search.api_key"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ResolveProviderEnvironment fills empty provider credentials from the

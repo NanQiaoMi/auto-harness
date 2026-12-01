@@ -87,3 +87,33 @@ func TestDetectEmptyDirectory(t *testing.T) {
 		t.Fatalf("commands = %#v", commands)
 	}
 }
+
+func TestDetectNodePackageManagerFromLockfile(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "package.json", `{"scripts":{"test":"vitest"}}`)
+	writeFile(t, dir, "pnpm-lock.yaml", "lockfileVersion: 9\n")
+	commands := Detect(dir)
+	if len(commands) != 1 || commands[0].Command != "pnpm test" || commands[0].Name != "pnpm test" {
+		t.Fatalf("commands = %#v", commands)
+	}
+}
+
+func TestDetectRustProject(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "Cargo.toml", "[package]\nname = \"x\"\n")
+	commands := Detect(dir)
+	if len(commands) != 1 || commands[0].Command != "cargo test" {
+		t.Fatalf("commands = %#v", commands)
+	}
+}
+
+func TestDetectPythonFromTestsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "tests"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	commands := Detect(dir)
+	if len(commands) != 1 || commands[0].Command != "python3 -m pytest -q" || commands[0].Name != "pytest" {
+		t.Fatalf("commands = %#v", commands)
+	}
+}

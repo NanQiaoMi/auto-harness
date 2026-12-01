@@ -1,0 +1,123 @@
+# 安全治理：出网、密钥、供应链
+
+三件互不相关、但都会在「这个 agent 到底能干什么」这个问题上出事的配置。
+
+## 1. 出网策略（[egress/](../egress/)）
+
+```json
+{"egress": {"allow": ["docs.python.org", "*.github.com"], "deny": ["*.internal.example"], "default": "deny"}}
+```
+
+- 规则只看**域名**：`*.example.com` 匹配子域（不含 `example.com` 本身），其余精确匹配；
+  大小写不敏感，`host:port` 与 `[::1]:8080` 都会被归一化成主机名（同一主机的不同端口是
+  同一主机）。
+- **deny 优先**：一条宽泛的 allow 规则不会把被禁的主机重新打开。
+- `default: "deny"` 是「白名单模式」：不在 allow 里的一律拒绝。默认（不写）是 allow，
+  因为开发机就该能查文档——一个会静默挡住文档的策略，最终会被关掉而不是被调好。
+- 端口、路径、scheme 都不该出现在规则里（`https://x` 会被拒绝，报错说明原因）。
+
+**覆盖面**：`webfetch`（含每一次重定向跳转）、知识库的 URL 摄入。它们共用一个策略对象，
+所以不存在「webfetch 关了、ingest 还开着」的缝。地址层面的防护（loopback、私网、
+云元数据）仍由 `web` 的拨号检查负责，两者互补：策略管名字，拨号管地址。
+
+**实测**：策略拒绝发生在请求发出**之前**（测试断言本地测试服务器零命中）。解析失败直接
+让运行启动失败——带着错的reach跑比不跑更糟。
+
+## 2. 密钥（[secret/](../secret/)）
+
+配置文件里不该有密钥：它会被备份、被屏幕共享、被提交。`secret://` 让文件只写**来源**：
+
+| 形式 | 说明 |
+|---|---|
+| `secret://env/NAME` | 环境变量；未设置即报错 |
+| `secret://file/~/path` | 文件内容（去掉行尾换行），权限自负 |
+| `secret://cmd/op read op://Vault/item` | 执行命令取回（15s 超时），走 `/bin/sh -c` |
+| `secret://keychain/service-name` | macOS `security find-generic-password -s … -w` |
+
+配置里 `api_key` 与 `web.search.api_key` 两处会解析；不是 `secret://` 的值原样通过，所以
+「全部凭据都过一遍」是安全的调用方式。
+
+**解析发生在 provider 构建之前**，之后它和明文写死的 key 没有区别。
+
+**脱敏**：每个解析出来的值都进 `secret.Redactor`（长度 < 8 的忽略，避免把普通词替换掉；
+最长值优先，避免「短值先替换把长值切碎」）。Redactor 挂在三处：
+
+- `--mode json` 与 serve 的事件流（`jsonout.Writer.Redact`，逐条记录写盘前替换）；
+- 审计日志的 `subject`/`detail`；
+- 值本身**从不**被写进审计——脱敏是兜底，不是第一道防线。
+
+**已知边界**：脱敏是字符串替换。经过转义、分片或 base64 的值捕不到；真正的保证来自
+「凭据不落盘」（审计不记录参数与提示词，见 [observability.md](observability.md)）。
+
+## 3. 供应链：SBOM（[plugins/sbom.go](../plugins/sbom.go)）
+
+```bash
+harness plugin sbom                 # stdout
+harness plugin sbom -o sbom.json    # 0600 写文件
+harness plugin sbom -root /path     # 指定插件根
+```
+
+```json
+{"schema_version":1,"format":"harness-plugins/1","generated_at":"…","root":"…",
+ "components":[{"type":"harness-plugin","name":"demo","version":"1.0.0",
+                "tree_digest":"…","artifact_sha256":"…","source":"…",
+                "publisher":"acme","signer_key_id":"ed25519:…",
+                "dependencies":{"x":"^1.0.0"},"installed":true}],
+ "skipped":0}
+```
+
+来源是已有的 `plugins.lock.json`：树摘要、artifact 摘要、来源、发布者、签名 key、
+依赖边；`installed=false` 表示锁里有、目录已不在（`skipped` 计数）。缺锁 → 空清单而不是
+错误。
+
+## 4. 供应链：吊销与防回滚（[plugins/supply.go](../plugins/supply.go)）
+
+```json
+// <plugin root>/revoked.json —— 默认位置 ~/.harness/plugins/revoked.json
+{"schema_version": 1, "plugins": [
+  {"name": "demo", "versions": ["1.0.0"], "reason": "credential leak"},
+  {"name": "bad-all", "reason": "compromised"},
+  {"name": "keyed", "publisher_key_id": "ed25519:…", "reason": "key rotated"}
+]}
+```
+
+- **版本吊销**：`versions` 精确匹配；**留空表示整插件作废**（这正是「这个插件被攻陷」的样子）。
+- **密钥吊销**：`publisher_key_id` 让用该 key 签名的**所有版本**作废，不用逐版本点名。
+- 检查发生在**下载之前**：一次文件读，而不是一次下载。安装时默认读取 `revoked.json`，
+  运维写文件即生效，不需要开关。
+- `doctor` 会把「已安装但事后被吊销」列为 **fail**——装上了不等于还能用。
+- 文件损坏/版本不支持 → **报错**而不是当作空列表：静默失效的吊销列表比没有更危险。
+
+**防回滚**：安装版本低于 lock 记录的版本时拒绝，除非显式 `-plugin-allow-downgrade`。
+降级是攻击者撤销安全修复的方式，所以它必须是一个显式决定，而不是默认行为。
+
+```bash
+harness -plugin-install demo@1.0.0                      # 被 ≥1.1.0 锁定时失败
+harness -plugin-install demo@1.0.0 -plugin-allow-downgrade   # 显式接受降级
+harness -plugin-install demo@1.0.0                      # revoked.json 命中时仍然失败
+```
+
+吊销列在本地而不是签名的远端 feed：**断网时恰恰是需要吊销的时候**。想用远端源的运维可以
+用 cron 把 feed 落成这个文件。
+
+## 还没做（写清楚，不假装有）
+
+- ~~吊销列表与防回滚~~：已实现（见第 4 节）。仍未做：吊销列表的**签名来源**（本地文件由
+  运维负责）、SBOM 与吊销的联动（例如自动列出「锁里有、但已被吊销」的项——doctor 做了，
+  SBOM 没做）。
+- **提示注入红队套件**（`evals/safety`）：没有模型 key 时只能验证任务定义合法，无法验证
+  行为，所以这轮没有加空壳任务来充数。
+- 出网策略不覆盖：MCP server 自己的连接、插件子进程的网络（后者由 `sandbox` 的
+  `allow_network` 管）。
+- `secret://cmd` 会执行配置里的命令：信任边界与验证命令相同——配置文件是用户的输入。
+
+## 测试
+
+```bash
+go test ./egress/                     # 规则、通配、deny 优先、URL/主机解析、非法规则
+go test ./runtime/ -run Egress        # 装载、hook、请求前拦截（服务器零命中）
+go test ./secret/                     # env/file/cmd 解析、redactor、最长优先、字节级脱敏
+go test ./config/ -run ResolveSecrets # 解析与失败不半应用
+go test ./plugins/ -run SBOM          # 清单构建、签名事实、缺锁
+go test ./cmd/harness/ -run TestPlugin
+```

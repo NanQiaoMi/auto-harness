@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/gitkit"
 	"github.com/NanQiaoMi/auto-harness/knowledge"
@@ -19,7 +20,7 @@ import (
 // tools. Like memory, an unusable directory disables knowledge with a
 // warning instead of stopping the harness; invalid configuration still
 // fails, because a typo should not silently change behavior.
-func buildKnowledge(ctx context.Context, cfg *config.Config, workdir string, quiet bool) (*knowledge.Manager, []*tools.Tool, error) {
+func buildKnowledge(ctx context.Context, cfg *config.Config, workdir string, quiet bool, policy *egress.Policy) (*knowledge.Manager, []*tools.Tool, error) {
 	var kc *config.KnowledgeConfig
 	if cfg != nil {
 		kc = cfg.Knowledge
@@ -50,7 +51,7 @@ func buildKnowledge(ctx context.Context, cfg *config.Config, workdir string, qui
 			Overlap: kc.ChunkOverlapFraction(),
 		},
 		SearchTokens: kc.SearchTokenLimit(),
-		Fetcher:      knowledgeFetcher(cfg),
+		Fetcher:      knowledgeFetcher(cfg, policy),
 	})
 	if err != nil {
 		if !quiet {
@@ -69,7 +70,7 @@ func buildKnowledge(ctx context.Context, cfg *config.Config, workdir string, qui
 // An explicit webfetch:false also turns URL ingest off, so a user who
 // disabled network reading does not get it back through the knowledge
 // base.
-func knowledgeFetcher(cfg *config.Config) *web.Fetcher {
+func knowledgeFetcher(cfg *config.Config, policy *egress.Policy) *web.Fetcher {
 	var fetchCfg *config.WebFetchConfig
 	if cfg != nil && cfg.Web != nil {
 		fetchCfg = cfg.Web.Fetch
@@ -82,6 +83,7 @@ func knowledgeFetcher(cfg *config.Config) *web.Fetcher {
 		MaxBytes:     fetchCfg.BodyLimit(),
 		MaxRedirects: fetchCfg.RedirectLimit(),
 		AllowPrivate: fetchCfg.AllowsPrivate(),
+		Allow:        allowFetch(policy),
 	})
 }
 

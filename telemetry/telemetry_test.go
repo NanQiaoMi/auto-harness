@@ -536,3 +536,29 @@ func TestTypedMetricsPassesTheSchemaMetadata(t *testing.T) {
 		t.Error("the histogram has no boundaries")
 	}
 }
+
+// TestGenAIAttributesAreDeclared keeps the second vocabulary honest: every
+// key this package emits must be declared in the schema, so the redaction
+// policy and the documentation cover it.
+func TestGenAIAttributesAreDeclared(t *testing.T) {
+	declared := map[string]bool{}
+	for _, span := range Schema.Spans {
+		for name := range span.StartAttributes {
+			declared[name] = true
+		}
+		for name := range span.EndAttributes {
+			declared[name] = true
+		}
+	}
+	for _, name := range GenAIAttributes() {
+		if !declared[name] {
+			t.Errorf("%s is emitted but not declared in the schema", name)
+		}
+	}
+	if got := GenAISystem(""); got != "unknown" {
+		t.Errorf("GenAISystem(\"\") = %q", got)
+	}
+	if got := GenAISystem("custom-gateway"); got != "custom-gateway" {
+		t.Errorf("an unknown provider should pass through, got %q", got)
+	}
+}

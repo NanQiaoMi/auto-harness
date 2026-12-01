@@ -129,6 +129,10 @@ type Guard struct {
 	Workdir string
 	// Logf receives a line for every decision.
 	Logf func(format string, args ...any)
+	// OnDecision, when set, receives every decision as data. The audit log
+	// is the reason it exists: parsing Logf lines would be a fragile way to
+	// learn what the guard decided.
+	OnDecision func(DecisionEvent)
 
 	mu sync.Mutex
 	// allowed counts the calls that ran.
@@ -145,6 +149,42 @@ type Guard struct {
 	// terminal they share, and both would read from the same line
 	// reader: the second would take the answer meant for the first.
 	askMu sync.Mutex
+}
+
+// DecisionEvent is one permission decision, in the form a recorder can keep.
+type DecisionEvent struct {
+	// Tool is the tool name.
+	Tool string
+	// Path is the target path, when the call has one.
+	Path string
+	// Decision is what the rules said: allow, deny or ask.
+	Decision Decision
+	// Rule is the matching rule's name, when one matched.
+	Rule string
+	// Reason is the rule's explanation or the block reason.
+	Reason string
+	// Allowed is the answer for an ask: nil while unanswered, otherwise
+	// the approver's verdict.
+	Allowed *bool
+}
+
+// report delivers a decision to the hook.
+func (g *Guard) report(call Call, decision Decision, rule *Rule, reason string, allowed *bool) {
+	if g.OnDecision == nil {
+		return
+	}
+	name := ""
+	if rule != nil {
+		name = rule.Name
+	}
+	g.OnDecision(DecisionEvent{
+		Tool:     call.Tool,
+		Path:     call.Path,
+		Decision: decision,
+		Rule:     name,
+		Reason:   reason,
+		Allowed:  allowed,
+	})
 }
 
 // NewGuard creates a guard over a rule set.
@@ -205,6 +245,7 @@ func (g *Guard) check(e *ext.Event) {
 	switch decision {
 	case DecisionAllow:
 		g.count(&g.allowed)
+		g.report(call, decision, rule, "", nil)
 		g.log("allowed %s", call.Tool)
 		return
 	case DecisionDeny:
@@ -215,6 +256,7 @@ func (g *Guard) check(e *ext.Event) {
 		}
 		e.Block = true
 		e.BlockReason = reason
+		g.report(call, decision, rule, reason, nil)
 		g.log("denied %s: %s", call.Tool, reason)
 		return
 	}
@@ -242,16 +284,21 @@ func (g *Guard) check(e *ext.Event) {
 		e.Block = true
 		e.BlockReason = "permission check failed: " + err.Error()
 		g.count(&g.blocked)
+		denied := false
+		g.report(call, decision, rule, e.BlockReason, &denied)
 		return
 	}
+	allowedCopy := allowed
 	if !allowed {
 		e.Block = true
 		e.BlockReason = approvalDenialReason(approver)
 		g.count(&g.blocked)
+		g.report(call, decision, rule, e.BlockReason, &allowedCopy)
 		g.log("declined %s", call.Tool)
 		return
 	}
 	g.count(&g.allowed)
+	g.report(call, decision, rule, "", &allowedCopy)
 	g.log("approved %s", call.Tool)
 }
 

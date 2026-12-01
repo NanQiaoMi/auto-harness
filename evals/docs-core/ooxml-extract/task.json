@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "docs-ooxml-extract",
+  "name": "Extract facts from a DOCX memo",
+  "suite": "docs-core",
+  "domain": "docs",
+  "prompt": "Use the document tool to read memo.docx. Write summary.md with the project name, budget, reviewer, and deadline. Use the exact values from the document; do not guess.",
+  "limits": {
+    "max_turns": 15,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "summary.md"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "Atlas"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "12500"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "Grace Hopper"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "2026-06-30"}
+  ],
+  "repeats": 3,
+  "tags": ["docx", "extraction"]
+}

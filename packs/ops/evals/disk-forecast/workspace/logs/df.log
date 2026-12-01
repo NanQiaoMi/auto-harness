@@ -1,0 +1,6 @@
+2026-11-30T17:00:00Z /var 71% used
+2026-11-30T18:00:00Z /var 83% used
+2026-11-30T19:00:00Z /var 91% used
+2026-11-30T20:00:00Z /var 97% used
+2026-11-30T20:04:12Z writer: rotate-worker wrote 42GiB to /var/log/app/
+2026-11-30T20:05:00Z alert: node disk pressure

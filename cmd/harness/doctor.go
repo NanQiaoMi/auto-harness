@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -11,9 +13,11 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/envprobe"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	"github.com/NanQiaoMi/auto-harness/pack"
+	"github.com/NanQiaoMi/auto-harness/plugins"
 	"github.com/NanQiaoMi/auto-harness/sandbox"
 )
 
@@ -47,6 +51,8 @@ func runDoctor(cfg *config.Config, workdir string, asJSON bool) int {
 		checkMCP(workdir),
 		checkPlugins(),
 		checkPacks(),
+		checkDocuments(),
+		checkEnvironment(cfg, workdir),
 		checkWorkspace(workdir),
 	}
 	ok := true
@@ -210,6 +216,29 @@ func checkPlugins() doctorCheck {
 	if _, err := os.Stat(lock); os.IsNotExist(err) && len(names) > 0 {
 		detail += "; no lockfile (unmanaged or legacy install)"
 	}
+	// Revocations are checked against what is installed: a plugin that was
+	// revoked after installation is still on disk and still loads.
+	revocations, revErr := plugins.LoadRevocations(plugins.RevocationPath(plugins.InstallDir()))
+	if revErr != nil {
+		return doctorCheck{Name: "plugins", Status: "fail", Detail: fmt.Sprintf("%v", revErr)}
+	}
+	installed, listErr := plugins.ListInstalled(plugins.InstallDir())
+	if listErr != nil {
+		return doctorCheck{Name: "plugins", Status: "fail", Detail: fmt.Sprintf("%v", listErr)}
+	}
+	var revoked []string
+	for _, item := range installed {
+		if !item.Healthy {
+			continue
+		}
+		if err := revocations.Check(item.Name, item.Version, item.SignerKeyID); err != nil {
+			revoked = append(revoked, item.Name+" "+item.Version)
+		}
+	}
+	if len(revoked) > 0 {
+		return doctorCheck{Name: "plugins", Status: "fail",
+			Detail: detail + "; revoked: " + strings.Join(revoked, ", ")}
+	}
 	return doctorCheck{Name: "plugins", Status: "ok", Detail: detail}
 }
 
@@ -267,6 +296,39 @@ func checkPacks() doctorCheck {
 	return doctorCheck{Name: "packs", Status: "ok", Detail: detail}
 }
 
+// checkDocuments reports whether the optional PDF backends are
+// installed. Office extraction is built in, so a missing PDF tool is a
+// warning, not a failure: the harness still runs, and the document tool
+// returns the same install hint when the model asks for a PDF.
+func checkDocuments() doctorCheck {
+	textTool := firstAvailableBinary("pdftotext", "mutool")
+	renderTool := firstAvailableBinary("pdftoppm", "mutool")
+	switch {
+	case textTool != "" && renderTool != "":
+		return doctorCheck{Name: "documents", Status: "ok",
+			Detail: fmt.Sprintf("PDF text: %s; PDF pages: %s; Office extraction built in", textTool, renderTool)}
+	case textTool == "" && renderTool == "":
+		return doctorCheck{Name: "documents", Status: "warn",
+			Detail: "no PDF tools found; install poppler or mupdf-tools (see docs/documents.md); Office extraction still works"}
+	default:
+		missing := "rendering"
+		if textTool == "" {
+			missing = "text extraction"
+		}
+		return doctorCheck{Name: "documents", Status: "warn",
+			Detail: fmt.Sprintf("%s is unavailable; install poppler or mupdf-tools (see docs/documents.md)", missing)}
+	}
+}
+
+func firstAvailableBinary(names ...string) string {
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err == nil {
+			return name
+		}
+	}
+	return ""
+}
+
 func checkWorkspace(workdir string) doctorCheck {
 	info, err := os.Stat(workdir)
 	if err != nil || !info.IsDir() {
@@ -291,4 +353,152 @@ func checkWorkspace(workdir string) doctorCheck {
 		detail += " (not a git repository; checkpoints are disabled)"
 	}
 	return doctorCheck{Name: "workspace", Status: "ok", Detail: detail}
+}
+
+// checkEnvironment probes the machine and reports the parts that change
+// what the harness can do: a missing shell, a missing ecosystem toolchain,
+// a repository that cannot be checkpointed, or a container without an OS
+// sandbox. Missing optional tools are not a failure — they are a statement
+// about which capabilities are unavailable.
+func checkEnvironment(cfg *config.Config, workdir string) doctorCheck {
+	opts := envprobe.DefaultOptions(workdir)
+	opts.Timeout = 5 * time.Second
+	opts.Sandbox = sandbox.BackendName
+	backend := "local"
+	workspace := ""
+	if cfg != nil && cfg.Executor != nil {
+		if name := strings.TrimSpace(cfg.Executor.Backend); name != "" {
+			backend = name
+		}
+		if backend == "docker" {
+			workspace = cfg.Executor.Workspace
+		}
+		if backend == "ssh" {
+			workspace = cfg.Executor.SSHHost + ":" + cfg.Executor.RemoteRoot
+		}
+	}
+	opts.Executor = func() (envprobe.ExecutorInfo, bool) {
+		info := envprobe.ExecutorInfo{Backend: backend, Workspace: workspace, Shell: true, Files: true}
+		switch backend {
+		case "local":
+			info.Argv, info.Processes, info.Network = true, true, "host"
+		case "docker":
+			info.Argv, info.Processes, info.Network = true, true, "none"
+		case "ssh":
+			// The real matrix comes from the live executor; doctor only
+			// knows the configuration, so it stays conservative.
+			info.Network = "remote"
+		}
+		return info, true
+	}
+	report := envprobe.Probe(context.Background(), opts)
+
+	detail := fmt.Sprintf("%s/%s; shell %s; container %s; ci %s; sandbox %s",
+		report.OS, report.Arch,
+		valueOrNone(report.Shell.Name),
+		containerLabel(report),
+		valueOrNone(report.CI),
+		report.Sandbox)
+	if len(report.Ecosystems) > 0 {
+		names := make([]string, 0, len(report.Ecosystems))
+		for _, ecosystem := range report.Ecosystems {
+			names = append(names, ecosystem.Name)
+		}
+		detail += "; ecosystems " + strings.Join(names, "+")
+	}
+	if command := envprobe.PrimaryTestCommand(report.Ecosystems); command != "" {
+		detail += "; test: " + command
+	}
+	if report.Executor != nil {
+		detail += "; executor " + report.Executor.Backend
+		if missing := capabilitiesMissing(*report.Executor); len(missing) > 0 {
+			detail += " (no " + strings.Join(missing, "/") + ")"
+		}
+	}
+
+	if report.Shell.Path == "" {
+		return doctorCheck{Name: "environment", Status: "fail", Detail: detail + "; no usable shell"}
+	}
+
+	var problems []string
+	if report.Git == nil {
+		problems = append(problems, "not a git repository: checkpoints and worktrees are unavailable")
+	}
+	// A detected ecosystem whose toolchain is missing makes verification
+	// fail for a reason the model cannot fix by editing code.
+	required := map[string][]string{
+		envprobe.EcosystemGo:     {"go"},
+		envprobe.EcosystemNode:   {"node"},
+		envprobe.EcosystemPython: {"python3"},
+		envprobe.EcosystemRust:   {"cargo"},
+		envprobe.EcosystemJava:   {"java"},
+		envprobe.EcosystemMake:   {"make"},
+		envprobe.EcosystemDotNet: {"dotnet"},
+		envprobe.EcosystemSwift:  {"swift"},
+		envprobe.EcosystemElixir: {"elixir"},
+		envprobe.EcosystemRuby:   {"ruby"},
+	}
+	for _, ecosystem := range report.Ecosystems {
+		tools := required[ecosystem.Name]
+		if len(tools) == 0 {
+			continue
+		}
+		missing := true
+		for _, tool := range tools {
+			if report.Has(tool) {
+				missing = false
+				break
+			}
+		}
+		if missing {
+			hint := envprobe.InstallHint(report.OS, tools[0])
+			problems = append(problems, fmt.Sprintf("%s project but %s is not installed (%s)",
+				ecosystem.Name, strings.Join(tools, " or "), hint))
+		}
+	}
+	if report.Container.Detected && report.Sandbox == "none" {
+		problems = append(problems, "inside "+report.Container.Runtime+" without an OS sandbox backend")
+	}
+	if len(problems) > 0 {
+		return doctorCheck{Name: "environment", Status: "warn", Detail: detail + "; " + strings.Join(problems, "; ")}
+	}
+	return doctorCheck{Name: "environment", Status: "ok", Detail: detail}
+}
+
+// valueOrNone renders an empty probe field.
+func valueOrNone(value string) string {
+	if value == "" {
+		return "none"
+	}
+	return value
+}
+
+// containerLabel renders the container probe.
+func containerLabel(report envprobe.Report) string {
+	if !report.Container.Detected {
+		return "none"
+	}
+	if report.Container.Runtime == "" {
+		return "yes"
+	}
+	return report.Container.Runtime
+}
+
+// capabilitiesMissing lists what the configured backend cannot do, so the
+// doctor line says which capabilities a run will not have.
+func capabilitiesMissing(info envprobe.ExecutorInfo) []string {
+	var missing []string
+	if !info.Shell {
+		missing = append(missing, "shell")
+	}
+	if !info.Argv {
+		missing = append(missing, "argv")
+	}
+	if !info.Files {
+		missing = append(missing, "files")
+	}
+	if !info.Processes {
+		missing = append(missing, "processes")
+	}
+	return missing
 }

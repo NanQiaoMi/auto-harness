@@ -14,7 +14,7 @@ import (
 func TestBuildKnowledgeTools(t *testing.T) {
 	cfg := &config.Config{Knowledge: &config.KnowledgeConfig{Dir: t.TempDir()}}
 	workdir := t.TempDir()
-	mgr, list, err := buildKnowledge(context.Background(), cfg, workdir, true)
+	mgr, list, err := buildKnowledge(context.Background(), cfg, workdir, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestBuildKnowledgeTools(t *testing.T) {
 func TestBuildKnowledgeDisabled(t *testing.T) {
 	off := false
 	cfg := &config.Config{Knowledge: &config.KnowledgeConfig{Enabled: &off}}
-	mgr, list, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true)
+	mgr, list, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestBuildKnowledgeDisabled(t *testing.T) {
 
 func TestBuildKnowledgeRejectsBadConfig(t *testing.T) {
 	cfg := &config.Config{Knowledge: &config.KnowledgeConfig{ChunkTokens: 50, Dir: t.TempDir()}}
-	if _, _, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true); err == nil {
+	if _, _, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true, nil); err == nil {
 		t.Fatal("an invalid knowledge config was accepted")
 	}
 }
@@ -64,7 +64,7 @@ func TestKnowledgeSummary(t *testing.T) {
 
 func TestKnowledgeCommand(t *testing.T) {
 	cfg := &config.Config{Knowledge: &config.KnowledgeConfig{Dir: t.TempDir()}}
-	mgr, _, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true)
+	mgr, _, err := buildKnowledge(context.Background(), cfg, t.TempDir(), true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@
   "name": "research",
   "description": "Source-driven research with local notes and public web access",
   "max_turns": 40,
-  "tools": ["read", "write", "grep", "webfetch", "websearch", "knowledge_search", "knowledge_ingest", "memory_search", "memory_write", "todo"],
+  "tools": ["read", "write", "grep", "document", "webfetch", "websearch", "knowledge_search", "knowledge_ingest", "memory_search", "memory_write", "todo"],
   "mcp_servers": [],
   "context": {
     "compact_at": 0.7,

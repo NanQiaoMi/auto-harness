@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "docs-pack-md-table",
+  "name": "Turn a key/value list into a Markdown table",
+  "suite": "docs",
+  "domain": "docs",
+  "prompt": "Read limits.md and write table.md containing one Markdown table with columns Setting and Value, one row per setting, in the order they appear.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "table.md"},
+    {"type": "file_contains", "path": "table.md", "pattern": "\\| Setting \\| Value \\|"},
+    {"type": "file_contains", "path": "table.md", "pattern": "\\| max_turns \\| 25 \\|"},
+    {"type": "file_contains", "path": "table.md", "pattern": "\\| max_usd \\| 2 \\|"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "markdown"]
+}

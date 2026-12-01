@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/tools"
 	"github.com/NanQiaoMi/auto-harness/web"
 )
@@ -16,7 +17,7 @@ import (
 // only present when a provider and a key are configured: a tool that
 // cannot work would waste a model turn and teach the model the wrong
 // thing about the environment.
-func buildWebTools(cfg *config.Config, quiet bool) ([]*tools.Tool, error) {
+func buildWebTools(cfg *config.Config, quiet bool, policy *egress.Policy) ([]*tools.Tool, error) {
 	var webCfg *config.WebConfig
 	if cfg != nil {
 		webCfg = cfg.Web
@@ -36,6 +37,7 @@ func buildWebTools(cfg *config.Config, quiet bool) ([]*tools.Tool, error) {
 			MaxBytes:     fetchCfg.BodyLimit(),
 			MaxRedirects: fetchCfg.RedirectLimit(),
 			AllowPrivate: fetchCfg.AllowsPrivate(),
+			Allow:        allowFetch(policy),
 		})
 		out = append(out, tools.NewWebFetchTool(fetcher))
 	}

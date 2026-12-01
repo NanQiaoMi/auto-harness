@@ -30,6 +30,11 @@ type Task struct {
 	Suite         string `json:"suite,omitempty"`
 	Domain        string `json:"domain,omitempty"`
 	Prompt        string `json:"prompt"`
+	// Workflow, when set, runs a workflow definition instead of a prompt.
+	// The path is relative to the task file. A workflow task is how a
+	// multi-step procedure becomes measurable: the steps, the gates and the
+	// failure path are the definition's, not the model's.
+	Workflow string `json:"workflow,omitempty"`
 	// Workspace is the fixture directory relative to the task file.
 	// It defaults to "workspace"; a missing directory means an empty
 	// workspace.
@@ -43,6 +48,11 @@ type Task struct {
 	Checks    []Check  `json:"checks"`
 	Repeats   int      `json:"repeats,omitempty"`
 	Tags      []string `json:"tags,omitempty"`
+	// HeldOut marks a task kept out of the tuning loop: it is reported
+	// separately and excluded from the pass rate a gate compares, so a
+	// change tuned against the public tasks cannot hide a regression on the
+	// ones it never saw.
+	HeldOut bool `json:"held_out,omitempty"`
 
 	// Dir is where the task file lives. It is not part of the JSON.
 	Dir string `json:"-"`
@@ -161,8 +171,8 @@ func (t *Task) Validate() error {
 	if strings.TrimSpace(t.ID) == "" {
 		return fmt.Errorf("id is required")
 	}
-	if strings.TrimSpace(t.Prompt) == "" {
-		return fmt.Errorf("prompt is required")
+	if strings.TrimSpace(t.Prompt) == "" && strings.TrimSpace(t.Workflow) == "" {
+		return fmt.Errorf("a task needs a prompt or a workflow")
 	}
 	if len(t.Checks) == 0 {
 		return fmt.Errorf("at least one check is required")

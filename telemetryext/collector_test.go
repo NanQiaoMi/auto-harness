@@ -496,3 +496,59 @@ func TestCollectorWithoutAContextIsInert(t *testing.T) {
 		t.Fatalf("Teardown: %v", err)
 	}
 }
+
+// TestCollectorSpeaksGenAIConventions verifies the second vocabulary: an
+// OpenTelemetry backend that knows the GenAI conventions charts the same span
+// without a mapping table.
+func TestCollectorSpeaksGenAIConventions(t *testing.T) {
+	recorder, collector := session(t)
+	bus := ext.NewBus()
+	api := ext.NewAPI(bus, tools.NewRegistry(), ext.NewCommandRegistry())
+	_ = collector.Setup(api)
+
+	_ = bus.Emit(&ext.Event{Type: ext.EventSessionStart})
+	_ = bus.Emit(&ext.Event{Type: ext.EventRequestStart, Request: ext.Request{
+		Provider: "anthropic",
+		Model:    "claude-sonnet-5-5",
+		Tools:    3,
+	}})
+	_ = bus.Emit(&ext.Event{Type: ext.EventTurnEnd, Request: ext.Request{
+		Provider: "anthropic",
+		Model:    "claude-sonnet-5-5",
+		Usage:    llm.Usage{InputTokens: 900, OutputTokens: 120},
+	}})
+
+	request := spanByName(t, recorder, "pi.harness.request")
+	if got := request.Attributes[telemetry.AttrGenAISystem]; got != "anthropic" {
+		t.Errorf("gen_ai.system = %v", got)
+	}
+	if got := request.Attributes[telemetry.AttrGenAIRequestModel]; got != "claude-sonnet-5-5" {
+		t.Errorf("gen_ai.request.model = %v", got)
+	}
+	if got := request.Attributes[telemetry.AttrGenAIOperationName]; got != telemetry.OperationChat {
+		t.Errorf("gen_ai.operation.name = %v", got)
+	}
+	if got := request.Attributes[telemetry.AttrGenAIUsageInputTokens]; got != 900 {
+		t.Errorf("gen_ai.usage.input_tokens = %v", got)
+	}
+	if got := request.Attributes[telemetry.AttrGenAIUsageOutputTokens]; got != 120 {
+		t.Errorf("gen_ai.usage.output_tokens = %v", got)
+	}
+	// The harness vocabulary is still there: this is additive, not a
+	// replacement.
+	if request.Attributes["pi.harness.model"] != "claude-sonnet-5-5" {
+		t.Errorf("pi.harness.model = %v", request.Attributes["pi.harness.model"])
+	}
+
+	call := &llm.ToolCall{ID: "c1", Name: "read"}
+	_ = bus.Emit(&ext.Event{Type: ext.EventToolCall, ToolCall: call})
+	_ = bus.Emit(&ext.Event{Type: ext.EventToolExecutionEnd, ToolCall: call,
+		ToolResult: &tools.Result{Content: "ok"}})
+	toolSpan := spanByName(t, recorder, "pi.harness.tool")
+	if got := toolSpan.Attributes[telemetry.AttrGenAIToolName]; got != "read" {
+		t.Errorf("gen_ai.tool.name = %v", got)
+	}
+	if got := toolSpan.Attributes[telemetry.AttrGenAIOperationName]; got != telemetry.OperationExecuteTool {
+		t.Errorf("gen_ai.operation.name = %v", got)
+	}
+}

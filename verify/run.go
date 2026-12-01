@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/tools"
 )
 
@@ -106,7 +109,18 @@ func runCommand(ctx context.Context, command config.VerificationCommand, workdir
 			output += "\n[no sandbox available: the command ran unrestricted]"
 		}
 	} else {
-		cmd := exec.CommandContext(runCtx, "/bin/bash", "-c", command.Command)
+		shell, shellErr := executor.ShellFor(runtime.GOOS, os.Getenv("HARNESS_SHELL"), exec.LookPath)
+		if shellErr != nil {
+			output = shellErr.Error()
+			err = shellErr
+		}
+		var cmd *exec.Cmd
+		if shellErr == nil {
+			cmd = exec.CommandContext(runCtx, shell.Path, shell.Command(command.Command)...)
+		}
+		if cmd == nil {
+			cmd = exec.CommandContext(runCtx, "true")
+		}
 		cmd.Dir = workdir
 		cmd.WaitDelay = commandWaitDelay
 		var data []byte

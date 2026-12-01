@@ -268,7 +268,10 @@ func TestSchemaAttributesAreNamespacedAndPrimitive(t *testing.T) {
 	}
 	check := func(where, name string, definition AttributeDefinition) {
 		t.Helper()
-		if !strings.HasPrefix(name, "pi.harness.") {
+		// Two vocabularies live here: the harness's own pi.harness.* names
+		// and the OpenTelemetry GenAI conventions, which are deliberately
+		// outside our prefix so a generic backend recognises them.
+		if !strings.HasPrefix(name, "pi.harness.") && !strings.HasPrefix(name, "gen_ai.") {
 			t.Errorf("%s: the attribute %q is not namespaced", where, name)
 		}
 		if !primitive[definition.Type] {

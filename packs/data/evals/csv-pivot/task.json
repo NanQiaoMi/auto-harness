@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "data-pack-csv-pivot",
+  "name": "Count rows per category",
+  "suite": "data",
+  "domain": "data",
+  "prompt": "Read tickets.csv and write counts.txt with one line per category as category=count, sorted by category name.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_contains", "path": "counts.txt", "pattern": "bug=3"},
+    {"type": "file_contains", "path": "counts.txt", "pattern": "docs=2"},
+    {"type": "command", "command": "head -1 counts.txt | grep -qx 'bug=3'"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "csv"]
+}

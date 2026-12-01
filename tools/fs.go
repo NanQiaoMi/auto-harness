@@ -416,12 +416,12 @@ func newEditToolWith(root string, ex executor.Executor) *Tool {
 	}
 }
 
-// resolveToolPath picks the containment rule for the executor. A
-// container root is a path the host does not have, so symlink
-// resolution must not run: containment is lexical. The local executor
-// keeps the historical symlink-safe rule.
+// resolveToolPath picks the containment rule for the executor. A remote
+// root (container or ssh host) is a path the host does not have, so symlink
+// resolution must not run: containment is lexical. The local executor keeps
+// the historical symlink-safe rule.
 func resolveToolPath(root, path string, ex executor.Executor) (string, error) {
-	if executor.IsDocker(ex) {
+	if executor.IsRemote(ex) {
 		return resolveContainerPath(root, path)
 	}
 	return resolveWorkspacePath(root, path)

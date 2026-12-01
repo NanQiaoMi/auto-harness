@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "docs-pdf-extract",
+  "name": "Extract facts from a PDF report",
+  "suite": "docs-core",
+  "domain": "docs",
+  "prompt": "Use the document tool to read report.pdf. Write notes.md with the report year, revenue, region, risk, and risk owner. Use the exact values from the document; do not guess.",
+  "setup": ["command -v pdftotext >/dev/null 2>&1 || command -v mutool >/dev/null 2>&1 || { echo 'docs-core PDF task requires poppler (pdftotext) or mupdf-tools (mutool)'; exit 1; }"],
+  "limits": {
+    "max_turns": 15,
+    "timeout_seconds": 300,
+    "max_usd": 0.5
+  },
+  "checks": [
+    {"type": "file_exists", "path": "notes.md"},
+    {"type": "file_contains", "path": "notes.md", "pattern": "2026"},
+    {"type": "file_contains", "path": "notes.md", "pattern": "48000"},
+    {"type": "file_contains", "path": "notes.md", "pattern": "North"},
+    {"type": "file_contains", "path": "notes.md", "pattern": "supplier delay"},
+    {"type": "file_contains", "path": "notes.md", "pattern": "Grace Hopper"}
+  ],
+  "repeats": 3,
+  "tags": ["pdf", "extraction"]
+}

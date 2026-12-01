@@ -20,8 +20,10 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/agent"
+	"github.com/NanQiaoMi/auto-harness/audit"
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/contextmgr"
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/gitkit"
@@ -29,9 +31,11 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/orchestrator"
 	"github.com/NanQiaoMi/auto-harness/perm"
+	"github.com/NanQiaoMi/auto-harness/secret"
 	"github.com/NanQiaoMi/auto-harness/session"
 	"github.com/NanQiaoMi/auto-harness/shellext"
 	"github.com/NanQiaoMi/auto-harness/tools"
+	"github.com/NanQiaoMi/auto-harness/toolspec"
 )
 
 // Options describes one harness assembly.
@@ -52,6 +56,11 @@ type Options struct {
 	// Lines is the reader shared by the REPL, the permission prompt and
 	// the trust prompt. It is used only when Interactive is true.
 	Lines perm.LineReader
+	// Approver answers permission questions when set, instead of the
+	// interactive prompt or the non-interactive deny. A service (see
+	// package serve) uses it to ask its client over HTTP; the approver
+	// owns the fail-closed decision when its channel breaks.
+	Approver perm.Approver
 	// Quiet suppresses tool/hook notices.
 	Quiet bool
 
@@ -107,6 +116,9 @@ type Runtime struct {
 	Interactive bool
 	Quiet       bool
 
+	// Redact scrubs resolved secret values from text the harness emits.
+	Redact *secret.Redactor
+
 	Session     *session.Session
 	Bus         *ext.Bus
 	LLM         *llm.Registry
@@ -125,22 +137,27 @@ type Runtime struct {
 	// profile selection was missing.
 	MCPListFailed bool
 
-	loader     *extensionLoader
-	mcp        *mcpSetup
-	perms      *permSetup
-	telemetry  *telemetrySetup
-	verify     *verifySetup
-	profile    *profileSetup
-	skills     *skillSetup
-	prompts    *promptSetup
-	trust      *trustSetup
-	subagentRT *subagentRuntime
-	recorder   *llm.Recorder
-	executor   executor.Executor
-	processes  *tools.ProcessManager
-	memory     *memoryRuntime
-	knowledge  *knowledge.Manager
-	resumed    bool
+	loader      *extensionLoader
+	mcp         *mcpSetup
+	perms       *permSetup
+	telemetry   *telemetrySetup
+	verify      *verifySetup
+	environment *environmentSetup
+	// declarativeTools are the manifest tools this run registered.
+	declarativeTools []toolspec.Spec
+	profile          *profileSetup
+	skills           *skillSetup
+	prompts          *promptSetup
+	trust            *trustSetup
+	audit            *auditSetup
+	egress           *egress.Policy
+	subagentRT       *subagentRuntime
+	recorder         *llm.Recorder
+	executor         executor.Executor
+	processes        *tools.ProcessManager
+	memory           *memoryRuntime
+	knowledge        *knowledge.Manager
+	resumed          bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -165,6 +182,20 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	checkpointLimit := opts.CheckpointLimit
 	if checkpointLimit <= 0 {
 		checkpointLimit = gitkit.DefaultCheckpointLimit
+	}
+
+	// The audit log is opened before anything can make a decision, so the
+	// trust decision below is already recorded.
+	// Secrets are resolved once, before anything reads a credential, and
+	// every resolved value is registered so the event stream and the audit
+	// log can scrub it.
+	redactor := secret.NewRedactor()
+	if err := cfg.ResolveSecrets(redactor); err != nil {
+		return nil, err
+	}
+	auditLog := loadAudit(cfg)
+	if auditLog != nil {
+		auditLog.redact = redactor
 	}
 
 	// Prices are local estimates; configuration may replace them with
@@ -224,6 +255,8 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	cfg.ResolveProviderEnvironment()
 
 	r := &Runtime{
+		audit:       auditLog,
+		Redact:      redactor,
 		Config:      cfg,
 		Workdir:     workdir,
 		Interactive: opts.Interactive,
@@ -250,8 +283,8 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, err
 	}
 	r.executor = exec
-	if executor.IsDocker(exec) && !opts.Quiet && (!opts.NoSubagents || cfg.Verification != nil) {
-		fmt.Fprintln(os.Stderr, "[warn] docker executor: delegated agents and verification commands still run on the host")
+	if executor.IsRemote(exec) && !opts.Quiet && (!opts.NoSubagents || cfg.Verification != nil) {
+		fmt.Fprintf(os.Stderr, "[warn] %s executor: delegated agents and verification commands still run on the host\n", exec.Name())
 	}
 
 	// --- model registry: one harness, many providers ------------------
@@ -380,10 +413,12 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	loader.configure(profile.profile(), profile.fromProject())
 	r.loader = loader
-	if err := loadExtensionSet(extMgr, loader.build()); err != nil {
+	userExtensions := loader.build()
+	if err := loadExtensionSet(extMgr, userExtensions); err != nil {
 		// A broken extension must not stop the harness from starting.
 		fmt.Fprintf(os.Stderr, "[warn] %v\n", err)
 	}
+	wireExtensionAudit(auditLog, "user", userExtensions)
 
 	// --- project trust ---------------------------------------------
 	// Nothing the project ships runs or loads before this decision: its
@@ -396,9 +431,16 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			profile.resolved.Profile.Name)
 	}
 	loader.trusted = trust.decision.Trusted
-	if err := loadExtensionSet(extMgr, loader.buildProject()); err != nil {
+	trustAction := "untrusted"
+	if trust.decision.Trusted {
+		trustAction = "trusted"
+	}
+	auditLog.log(audit.KindTrust, workdir, trustAction, trust.decision.Source)
+	projectExtensions := loader.buildProject()
+	if err := loadExtensionSet(extMgr, projectExtensions); err != nil {
 		fmt.Fprintf(os.Stderr, "[warn] %v\n", err)
 	}
+	wireExtensionAudit(auditLog, "project", projectExtensions)
 	if err := loader.missingPluginError(); err != nil {
 		return nil, err
 	}
@@ -411,8 +453,10 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if packs != nil {
 		packRules = packs.rules
 	}
-	perms := loadPermissions(ctx, cfg, workdir, registry, opts.Interactive, trust.decision.Trusted, packRules)
+	perms := loadPermissions(ctx, cfg, workdir, registry, opts.Interactive, trust.decision.Trusted, packRules, opts.Approver)
 	r.perms = perms
+	wirePermissionAudit(auditLog, perms.guard)
+	wireToolAudit(auditLog, bus)
 
 	checkpoints := gitkit.NewCheckpointManager(workdir)
 	checkpoints.Limit = checkpointLimit
@@ -438,7 +482,14 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		bashTool = tools.NewSandboxedBashToolAt(toolRoot, runner)
 		processDisabled = "background processes are unavailable while the OS sandbox is enabled; run the command with bash instead"
 	}
-	webTools, err := buildWebTools(cfg, opts.Quiet)
+	// The network policy covers every outbound URL: webfetch, redirects
+	// and knowledge ingestion share one answer.
+	egressPolicy, err := loadEgress(cfg)
+	if err != nil {
+		return nil, err
+	}
+	r.egress = egressPolicy
+	webTools, err := buildWebTools(cfg, opts.Quiet, egressPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +497,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if err != nil {
 		return nil, err
 	}
-	knowledgeMgr, knowledgeTools, err := buildKnowledge(ctx, cfg, workdir, opts.Quiet)
+	knowledgeMgr, knowledgeTools, err := buildKnowledge(ctx, cfg, workdir, opts.Quiet, egressPolicy)
 	if err != nil {
 		return nil, err
 	}
@@ -465,6 +516,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		tools.NewGrepTool(exec, codeRoot),
 		tools.NewRepoMapTool(exec, codeRoot),
 		tools.NewApplyPatchTool(exec, codeRoot),
+		tools.NewDocumentTool(exec, toolRoot),
 		gitkit.NewGitTool(workdir),
 		gitkit.NewCheckpointTool(checkpoints),
 	}
@@ -476,6 +528,22 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			return nil, err
 		}
 	}
+	// Declarative tools: a manifest names one program, its argument
+	// schema and how to render the output, so a new capability costs a
+	// JSON file instead of a plugin process. They register after the
+	// built-ins (a manifest cannot shadow `bash`) and before the active
+	// tool set is chosen, so a profile's `tools` list can name them.
+	declared := loadDeclarativeTools(cfg, workdir, trust.decision.Trusted, profileDirSelection(profile.profile()), exec, registry, func(format string, args ...any) {
+		if !opts.Quiet {
+			fmt.Fprintf(os.Stderr, "[hook] "+format+"\n", args...)
+		}
+	})
+	r.declarativeTools = declared
+
+	if err := installToolForge(registry, exec, opts.Quiet); err != nil {
+		return nil, err
+	}
+
 	// The task plan is a kernel tool: it writes session state, not the
 	// workspace, so it is registered with the other built-ins.
 	if err := r.installTodo(registry); err != nil {
@@ -627,10 +695,16 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, err
 	}
 
-	systemPrompt := skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt))
-	if executor.IsDocker(exec) {
-		systemPrompt += dockerEnvironmentPrompt(exec.Workspace(), cfg.Executor.Image)
-	}
+	// The environment block answers "where am I" once: the shell, the
+	// sandbox, the repository, the project's own test command and which
+	// binaries exist. It is probed with the fast path (no child
+	// processes), stays fixed for the session, and is appended after the
+	// stable prompt and skill list so the prompt-cache prefix does not
+	// move.
+	envSetup := loadEnvironment(ctx, cfg, workdir, exec)
+	r.environment = envSetup
+	systemPrompt := skills.systemPrompt(prompts.systemPrompt(cfg.SystemPrompt)) + envSetup.promptBlock()
+	systemPrompt += remoteEnvironmentPrompt(exec, cfg)
 	ag := agent.New(agent.Config{
 		Provider:  provider,
 		Model:     cfg.Model,
@@ -816,6 +890,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		Bus:          bus,
 		Out:          os.Stdout,
 	}
+	auditLog.log(audit.KindSession, r.Session.Meta.ID, "start", fmt.Sprintf("%s/%s", cfg.Provider, cfg.Model))
 	return r, nil
 }
 
@@ -850,6 +925,9 @@ func (r *Runtime) Close() error {
 		}
 		if r.mcp != nil && r.mcp.manager != nil {
 			r.mcp.manager.Close()
+		}
+		if r.audit != nil {
+			r.closeErr = errors.Join(r.closeErr, r.audit.close())
 		}
 		if r.Extensions != nil {
 			r.Extensions.Shutdown()

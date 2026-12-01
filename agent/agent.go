@@ -924,6 +924,12 @@ func (a *Agent) complete(ctx context.Context) (llm.Message, llm.Usage, ext.Reque
 		a.Tools.IsActive("apply_patch")) {
 		systemPrompt += "\n\n" + tools.CodePromptRules
 	}
+	if a.Tools != nil && a.Tools.IsActive("document") {
+		systemPrompt += "\n\n" + tools.DocumentPromptRules
+	}
+	if a.Tools != nil && a.Tools.IsActive("tool_forge") {
+		systemPrompt += "\n\n" + tools.ToolForgePromptRules
+	}
 	if cfg.Verification {
 		systemPrompt += "\n\n" + verify.PromptRules
 	}

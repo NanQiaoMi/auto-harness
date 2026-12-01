@@ -39,7 +39,11 @@ func (l *Local) StartProcess(ctx context.Context, req Command, output io.Writer)
 	}
 	// Not CommandContext: the process is meant to outlive the tool call
 	// that started it. Stop is what ends it.
-	cmd := exec.Command("/bin/bash", "-c", req.Command)
+	shell, err := localShell()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(shell.Path, shell.Command(req.Command)...)
 	dir := req.Workdir
 	if dir == "" {
 		dir = l.root
