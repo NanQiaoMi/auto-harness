@@ -918,6 +918,17 @@ func (r *Runtime) Start(ctx context.Context) error {
 	return r.Bus.Emit(&ext.Event{Type: ext.EventSessionStart, Reason: sessionReason(r.resumed)})
 }
 
+// Executor returns the executor the tools read and run through.
+//
+// A surface that reads the same workspace without going through the tool
+// registry — harness mcp-serve, which serves the workspace as resources —
+// needs both the workspace root in the executor's namespace and the backend
+// that reads it, so that a resource resolves and reads exactly like a tool
+// call would.
+func (r *Runtime) Executor() executor.Executor {
+	return r.executor
+}
+
 // Close releases every resource the Runtime owns.
 //
 // It is idempotent, so a deferred Close and an explicit one on an error

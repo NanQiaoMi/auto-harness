@@ -642,8 +642,15 @@ harness 之前一直是 MCP 客户端，这次是反方向：stdio 上的 JSON-R
 
 默认只暴露读类工具，`bash`/`process`/`tool_forge` 必须 `-allow-shell`——把「谁能跑命令」
 从「用户点同意」变成「对端模型决定」需要打字越过一道坎。这个进程没有终端，需要确认的
-调用按「无人可问就拒绝」处理。**兼容性由一条端到端测试守着**：harness 自己的 MCP 客户端
-连自己的服务端跑完整回合。细节见 [docs/mcp-serve.md](docs/mcp-serve.md)。
+调用按「无人可问就拒绝」处理。
+
+除工具之外还有两面对端可见的读能力：**resources**（工作区里的文本文件，URI 是
+`file:///绝对路径`，走和 read 工具**同一条**包含规则——越界拒绝且文案不区分文件是否存在）
+与 **prompts**（每个加载到的 skill 一个 prompt，`prompts/get` 渲染出的就是 `/skill:name`
+那块）。两者都不轮询文件系统：列表每次请求实时枚举，`notifications/..._list_changed`
+只在显式 reload 时发（`harness mcp-serve` 接的是 `SIGHUP`）。**兼容性由两条端到端测试
+守着**：harness 自己的 MCP 客户端连自己的服务端跑完整回合（工具与资源各一条），以及进程内
+原始 JSON-RPC 客户端覆盖通知与越界拒绝。细节见 [docs/mcp-serve.md](docs/mcp-serve.md)。
 
 ### HTTP 服务：把 harness 变成服务（[serve/](serve/)、[docs/serve.md](docs/serve.md)）
 
