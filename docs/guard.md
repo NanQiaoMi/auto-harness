@@ -140,3 +140,34 @@ go test ./runtime ./config ./agentprofile ./jsonout ./rpc ./eval -run 'Guard|Sto
 ```
 
 `agent/guard_test.go` 覆盖：重复提醒/终止、参数键顺序归一化、不同结果不误报、停滞提醒/终止、进展重置、外部输入重置，以及完整 agent 循环中的 `StopReason=loop` 和 `agent_settled.stopReason`。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「运行守卫（[agent/guard.go](../agent/guard.go)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 运行守卫（[agent/guard.go](../agent/guard.go)）
+
+守卫回答的是成本问题：这次运行是在推进任务，还是在原地打转？没有它，模型反复读同一份
+文件、反复拿到同一个错误时，只能等到 `max_turns` 或 token 预算耗尽。
+
+运行时默认开启，两套检测共用一次运行的状态：
+
+- **重复调用**：对「工具名 + 规范化参数 + 是否报错 + 结果内容」算签名，放进 8 次调用
+  的滑动窗口。同一签名出现 3 次 → 注入一条 `<guard_reminder>` 用户消息；模型看到提醒
+  后再次重复 → 以 `StopReason=loop` 终止。
+- **无进展**：一个回合既没有成功的修改型工具，也没有出现新内容，记为无进展。连续 4 轮
+  → 提醒一次；下一轮仍然无进展 → 以 `StopReason=stalled` 终止。用户新消息、验证闭环的
+  失败反馈会重置停滞计数。
+
+提醒在工具结果之后、下一次模型请求之前进入历史，不会破坏 `tool_call` / `tool_result`
+的顺序。守卫终止返回 `Result` 而不是 error：这是主动止损，不是崩溃。每次运行都有确定的
+`Result.StopReason`（`completed` / `max_turns` / `budget` / `loop` / `stalled` /
+`aborted` / `error`），`agent_settled` 也携带 `stopReason`；触发时发出
+`guard_triggered` 事件，JSON/RPC 都转发 `guard` 对象。
+
+阈值可在 `config.json` 或 profile 里覆盖，`"enabled": false` 关闭；直接嵌入 `agent`
+包时守卫默认关闭，由调用方显式传入 `Guard`。评测报表记录 `stop_reason`、
+`guard_reminders`、`guard_stops` 和 `stopped_runs`。完整语义、事件字段和已知边界见
+[docs/guard.md](guard.md)。

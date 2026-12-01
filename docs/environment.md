@@ -154,3 +154,30 @@ go test ./cmd/harness/ -run 'TestEnv|TestDoctor'
 `http://127.0.0.1:7897` 代理时，豁免表里就有 `127.0.0.1`，于是**任何** loopback
 端口都被放行——测试服务器的 `127.0.0.1:51790` 就这样被读到了。现在豁免键是
 `host:port`，只有代理自己的地址被豁免，`web/fetch_test.go` 里有断言守着。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「环境探测：一台机器一份答案（[envprobe/](../envprobe/)、[docs/environment.md](environment.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 环境探测：一台机器一份答案（[envprobe/](../envprobe/)、[docs/environment.md](environment.md)）
+
+```bash
+./bin/harness env -json     # OS/shell/容器/CI/git/生态/工具/代理/沙箱，一次问清
+```
+
+同一个 harness 要跑在 macOS、Linux CI、Docker、离线内网和远程机器上，这些机器能做的事
+不一样。以前这些判断散落在五处各猜一次：`doctor` 查二进制、`verify` 自己读标记文件、
+pack 的 `requires` 再查一遍、`webfetch` 自己看代理、系统提示词则对环境一无所知——猜得不
+一致时，模型会被告知一个它根本跑不通的测试命令。
+
+`envprobe` 收成一次探测：`harness env` 打印人类可读或 JSON 报告，`harness doctor` 的
+`environment` 检查给出 `fail`/`warn` 与安装命令，`verify.Detect` 改用同一份生态结论，
+系统提示词末尾追加一个有界的 `<environment>` 块（默认开启，`environment.prompt:false`
+关闭，快速探测不跑子进程，因此不移动 prompt-cache 前缀）。报告不含凭据：远端只留主机
+名，代理只记有无。
+
+顺带修掉一个真实缺陷：`webfetch` 的 SSRF 豁免原本按主机名匹配代理，开发机上跑
+`127.0.0.1:7897` 代理时等于放行**所有** loopback 端口；现在按 `host:port` 精确匹配，
+`web/fetch_test.go` 有断言守着。细节见 [docs/environment.md](environment.md)。

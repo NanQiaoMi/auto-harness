@@ -107,3 +107,28 @@ go test ./envprobe/ -run 'TestProbeWindows'
 go test ./tools/ -run TestRepoMapAndGrepScale      # -short 下跳过
 scripts/bench.sh 2 /tmp/bench.txt
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「可移植性与性能：Windows 与「不是这台机器」的假设（[executor/shell.go](../executor/shell.go)、[docs/portability.md](portability.md)、[docs/bench-baseline.md](bench-baseline.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 可移植性与性能：Windows 与「不是这台机器」的假设（[executor/shell.go](../executor/shell.go)、[docs/portability.md](portability.md)、[docs/bench-baseline.md](bench-baseline.md)）
+
+```bash
+scripts/bench.sh 6 /tmp/bench.txt     # benchstat 输入
+go test ./tools/ -run TestRepoMapAndGrepScale   # 3000 文件守卫，-short 跳过
+```
+
+平台的差异收敛到一个入口：`executor.ShellFor` 返回 `bash -c`（Unix）或 `cmd.exe /C`
+（Windows），`HARNESS_SHELL` 可覆盖；解析在第一次执行命令时发生，失败带提示而不是静默降级。
+`envprobe` 在 Windows 上不读 `/proc`、不做容器探测、候选 shell 是 pwsh/powershell/cmd.exe，
+`baseName` 同时按 `/` 和 `\` 切分。沙箱在 Windows 上是 `none`：`Available()=false`，
+doctor 与工具描述都会说出来，`sandbox_plugins_require` 让「平台没沙箱」变成加载失败而不是
+警告后照跑。
+
+性能基线记录在本机实测的 12 项基准 + 3000 文件的 `repo_map`/`grep` 守卫（本机 0.74s）。
+**未验证**：没有真实 Windows 机器，全部覆盖是 `GOOS=windows` 假环境；CI 无 Windows runner；
+bench 趋势未接入 CI。细节见 [docs/portability.md](portability.md) 与
+[docs/bench-baseline.md](bench-baseline.md)。

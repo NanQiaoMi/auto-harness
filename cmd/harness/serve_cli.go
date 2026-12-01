@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/perm"
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/serve"
+	"github.com/NanQiaoMi/auto-harness/session"
 )
 
 const serveUsage = `usage: harness serve [options]
@@ -32,16 +34,26 @@ options:
   -pack <name>        domain pack
   -no-subagents       disable delegated background agents
   -no-git-checkpoints disable automatic workspace checkpoints
+  -runs-dir <path>    run metadata journal directory (default ~/.harness/runs)
+  -no-run-log         do not persist run metadata
 
 endpoints:
-  POST /v1/runs                     start a run
+  POST /v1/runs                     start a run in a new session
+  POST /v1/sessions/{id}/runs       continue a saved session (404 unknown, 409 busy)
   GET  /v1/runs/{id}/events         server-sent events (the JSON output stream)
   POST /v1/runs/{id}/abort          stop a run
   POST /v1/runs/{id}/prompt         queue a follow-up message
-  GET  /v1/runs, GET /v1/sessions   inventories
+  GET  /v1/runs, GET /v1/sessions   inventories, including runs from earlier
+                                    processes (read-only: 410 on abort/prompt)
   GET  /v1/approvals                permission questions
   POST /v1/approvals/{id}           answer one ({"allow": true|false})
   GET  /healthz, /metrics, /openapi.json, /
+
+Run metadata (id, session, prompt summary, timestamps, status, exit reason and
+an event count) is appended to <runs-dir>/runs.jsonl, so a restart still lists
+the runs that came before. The event stream itself is not copied: it is already
+in the session file. A run still marked running when the process died is
+recovered as "interrupted".
 
 The event records are the same shape as ` + "`--mode json`" + `: the harness's own
 event names, one JSON object per server-sent event. A question nobody answers
@@ -61,6 +73,8 @@ func runServeCommand(args []string) (int, error) {
 	packName := flags.String("pack", "", "domain pack")
 	noSubagents := flags.Bool("no-subagents", false, "disable delegated agents")
 	noCheckpoints := flags.Bool("no-git-checkpoints", false, "disable checkpoints")
+	runsDir := flags.String("runs-dir", serve.DefaultRunsDir(), "run metadata journal directory")
+	noRunLog := flags.Bool("no-run-log", false, "disable run metadata persistence")
 	if err := flags.Parse(args); err != nil {
 		fmt.Fprint(os.Stderr, serveUsage)
 		return 1, err
@@ -85,12 +99,21 @@ func runServeCommand(args []string) (int, error) {
 		NoSubagents:      *noSubagents,
 		NoGitCheckpoints: *noCheckpoints,
 	}
-	server := newServeServer(base, serve.Options{Addr: *addr, Token: *token})
+	options := serve.Options{Addr: *addr, Token: *token, RunsDir: *runsDir}
+	if *noRunLog {
+		options.RunsDir = ""
+	}
+	server := newServeServer(base, options)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *token == "" {
 		fmt.Fprintln(os.Stderr, "[warn] serve: no token set; any local process can drive this server")
+	}
+	if err := server.JournalError(); err != nil {
+		// A journal that cannot be opened must not stop the service; it only
+		// means a restart will not find these runs.
+		fmt.Fprintf(os.Stderr, "[warn] serve: run metadata is not persisted: %v\n", err)
 	}
 	fmt.Fprintf(os.Stderr, "harness serve: listening on http://%s\n", server.Addr())
 	if err := server.ListenAndServe(ctx); err != nil {
@@ -120,11 +143,31 @@ type runtimeBackend struct {
 
 // Start implements serve.Backend.
 func (b *runtimeBackend) Start(ctx context.Context, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
+	return b.start(ctx, "", req, approvals, runID)
+}
+
+// StartSession implements serve.SessionBackend.
+//
+// The session is loaded by runtime.Build from Options.SessionID, which is the
+// same field `harness -session <id>` sets: a resumed run gets the CLI's load
+// path — same transcript, same branch, same model-change entries — rather than
+// a second reader of the session format that could drift from it.
+func (b *runtimeBackend) StartSession(ctx context.Context, sessionID string, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("%w: an empty session id", serve.ErrSessionNotFound)
+	}
+	return b.start(ctx, sessionID, req, approvals, runID)
+}
+
+// start builds one runtime and starts its run. target is empty for a new
+// session and names the saved session to continue otherwise.
+func (b *runtimeBackend) start(ctx context.Context, target string, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
 	opts := b.base
 	// The service has no terminal: questions go to the HTTP approval queue.
 	opts.Interactive = false
 	opts.Lines = nil
 	opts.Approver = &httpApprover{approver: approvals}
+	opts.SessionID = target
 	if strings.TrimSpace(req.Model) != "" {
 		opts.Model = req.Model
 	}
@@ -137,6 +180,13 @@ func (b *runtimeBackend) Start(ctx context.Context, req serve.StartRequest, appr
 
 	rt, err := harnessruntime.Build(ctx, opts)
 	if err != nil {
+		// A resume of a session that is not there is the client's problem,
+		// not a broken server: say so with an identity the HTTP layer can
+		// turn into 404, instead of matching on the error text. Other load
+		// failures (a corrupt transcript, a missing profile) stay 502.
+		if target != "" && errors.Is(err, session.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %s", serve.ErrSessionNotFound, target)
+		}
 		return nil, err
 	}
 	images, err := loadCLIImages(req.Images)

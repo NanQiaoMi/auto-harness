@@ -186,3 +186,45 @@
 
 真实模型「文档问答并给出行号引用」的结果需要 API key 才能验证，提交记录里
 不会声称已经完成。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「知识库：可追溯的文档检索（[knowledge/](../knowledge/)、[docs/knowledge.md](knowledge.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 知识库：可追溯的文档检索（[knowledge/](../knowledge/)、[docs/knowledge.md](knowledge.md)）
+
+把项目文档、规范或网页摄入本地知识库，模型检索后拿到带**路径/URL 与行号区间**
+的原文摘录，可以逐条核对：
+
+```text
+knowledge_ingest source="docs/"            # 摄入目录（增量的，未变文件跳过）
+knowledge_search query="缓存怎么淘汰"        # 返回摘录 + 出处 + 行号
+knowledge_list   prefix="docs/"            # 查看已入库文档
+```
+
+- **分块**：Markdown 按标题层级分节，约 800 token、15% 重叠；代码围栏不会被
+  拆开；每个分片记录标题路径与起止行号。
+- **本地存储**：`~/.harness/knowledge/<项目哈希>/` 下 `manifest.json` + 每个
+  文档一个 JSONL；目录 0700、文件 0600，删除立即从索引消失。
+- **增量**：文件按大小/mtime 再按内容哈希跳过；URL 走与 `webfetch` 相同的
+  抓取器（私网拒绝、超时与大小上限一致），内容未变不重新分块。
+- **注入防护**：检索结果包在 `<untrusted-knowledge>` 中，文档无法提前闭合；
+  提示词要求引用出处、核对行号。
+- **不做 embedding**：v1 检索完全在本机用 BM25 完成，不把文档发往第三方。
+
+```json
+{
+  "knowledge": {
+    "chunk_tokens": 800,
+    "chunk_overlap": 0.15,
+    "max_file_bytes": 4194304,
+    "max_docs": 500,
+    "search_tokens": 2000
+  }
+}
+```
+
+`/knowledge` 支持 `list` / `search` / `ingest` / `remove`；完整规则、权限与
+边界见 [docs/knowledge.md](knowledge.md)。

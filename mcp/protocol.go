@@ -29,6 +29,17 @@ const (
 	MethodPing        = "ping"
 	// MethodToolsListChanged is sent by servers whose tool list changed.
 	MethodToolsListChanged = "notifications/tools/list_changed"
+	// MethodPromptsList lists a server's prompts.
+	MethodPromptsList = "prompts/list"
+	// MethodPromptsGet renders one prompt into messages.
+	MethodPromptsGet = "prompts/get"
+	// MethodPromptsListChanged is sent by servers whose prompt list
+	// changed.
+	MethodPromptsListChanged = "notifications/prompts/list_changed"
+	// MethodResourcesListChanged is sent by servers whose resource list
+	// changed. resources/list and resources/read are declared in
+	// resources.go, next to the types they return.
+	MethodResourcesListChanged = "notifications/resources/list_changed"
 )
 
 // Request is a JSON-RPC 2.0 request.

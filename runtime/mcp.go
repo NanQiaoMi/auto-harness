@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/envsubst"
 	"github.com/NanQiaoMi/auto-harness/mcp"
 	"github.com/NanQiaoMi/auto-harness/tools"
@@ -44,7 +45,11 @@ type mcpSetup struct {
 //
 // A server that fails to connect is reported but does not stop the
 // others.
-func loadMCPServers(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, trusted bool, selected []string, inheritedEnv map[string]string) *mcpSetup {
+//
+// policy is the same network policy the web tools use: a server the
+// policy refuses fails at connect before a socket is opened. A nil policy
+// leaves the connections unrestricted.
+func loadMCPServers(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, trusted bool, selected []string, inheritedEnv map[string]string, policy *egress.Policy) *mcpSetup {
 	setup := &mcpSetup{
 		manager:     mcp.NewManager(registry),
 		sources:     map[string]string{},
@@ -53,6 +58,10 @@ func loadMCPServers(ctx context.Context, cfg *config.Config, projectRoot string,
 		projectPath: mcp.DefaultProjectPath(projectRoot),
 		selected:    selected,
 	}
+	// The policy is installed on the manager before any connection is
+	// attempted, so a refused server cannot be reached by a later
+	// reconnect path either.
+	setup.manager.SetEgressPolicy(policy)
 	if cfg.NoMCP {
 		return setup
 	}

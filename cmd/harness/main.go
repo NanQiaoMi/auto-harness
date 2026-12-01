@@ -22,7 +22,12 @@ import (
 	"github.com/NanQiaoMi/auto-harness/session"
 )
 
-const version = "0.1.6"
+// version is a variable, not a constant: release builds overwrite it with
+//
+//	-ldflags "-X main.version=v0.3.0"
+//
+// so the tagged value reaches the binary without touching the source.
+var version = "0.1.6"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "env" {
@@ -129,6 +134,16 @@ func main() {
 		code, err := runPackCommand(os.Args[2:])
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "harness pack: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		code, err := runConfigCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness config: %v\n", err)
 		}
 		if code != 0 {
 			os.Exit(code)
