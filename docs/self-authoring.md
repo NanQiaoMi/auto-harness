@@ -99,3 +99,27 @@ go test ./toolsmith/...     # 原子换入、失败回滚、草稿校验、broke
 go test ./perm/ -run Forge  # list 放行，其余 ask
 go test ./runtime/ -run Forge   # 装配后 registry 里确实有 tool_forge
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「自编写与自验证：模型自己造工具并证明它能用（[toolforge/](../toolforge/)、[toolsmith/](../toolsmith/)、[docs/self-authoring.md](self-authoring.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 自编写与自验证：模型自己造工具并证明它能用（[toolforge/](../toolforge/)、[toolsmith/](../toolsmith/)、[docs/self-authoring.md](self-authoring.md)）
+
+```json
+{"action": "new", "name": "json_keys", "command": ["jq", "-r", "keys_unsorted[]", "{path}"],
+ "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+ "cases": [{"name": "smoke", "args": {"path": "go.mod"}, "expect_exit": 0}]}
+```
+
+`tool_forge` 把「造工具」做成三段闭环：`new` 写草稿 → `test` 跑 `cases` → `install`
+原子换入。硬条件是**没通过 cases 的清单装不上**——把「完成」从模型的声明变成可复现的
+证据。`install` 先写 `.stage-` 暂存目录、回读校验、再把旧版本 rename 成 `.backup-`、
+换入失败就回滚，所以一次坏更新不会带走能用的工具；成功后回调把工具注册进当前 registry，
+模型装完**马上**能调用。
+
+`list` 内置放行，`new`/`test`/`install`/`remove` 默认 ask（它会执行模型刚写的程序，且
+不经过 bash 的 OS 沙箱）；子代理里该工具被移除，避免并发写同一个用户目录。细节与失败
+路径见 [docs/self-authoring.md](self-authoring.md)。

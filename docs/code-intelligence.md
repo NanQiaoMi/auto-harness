@@ -131,3 +131,32 @@ grep pattern="NewRuntime\\(" path="runtime/" glob="*.go" context=2
 
 蓝图中的“编码套件相对阶段 1 再 +5pp”需要真实模型与 API key 才能测量；
 当前只验证了工具行为本身。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「编码智能：仓库地图、内容检索与补丁（[tools/](../tools/)、[docs/code-intelligence.md](code-intelligence.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 编码智能：仓库地图、内容检索与补丁（[tools/](../tools/)、[docs/code-intelligence.md](code-intelligence.md)）
+
+做代码任务时先看地图、再按名字定位、最后用一次可校验的补丁改完：
+
+```text
+repo_map path="internal/" max_tokens=8000   # 文件树 + 顶层符号，按入口与浅层排序
+grep pattern="NewRuntime\\(" glob="*.go" context=2
+apply_patch patch="--- a/pkg/a.go ..."      # 修改 / 新建 / 删除，冲突时零写入
+```
+
+- **多后端**：`grep` 优先 ripgrep，容器内退回 `grep -r`，宿主再退回纯 Go 遍历；
+  `repo_map` 的符号先试 ctags，再试 rg 正则，最后逐文件读取。三个工具都通过
+  argv 直接调用外部程序，模式里的 shell 元字符不会被解释。
+- **补丁安全**：整份 diff 先完整校验再落盘，行号允许 ±100 行漂移、匹配必须
+  唯一；LF 补丁能应用到 CRLF 文件并保留原行尾；`.git`、`.ssh`、`.env` 等
+  路径直接拒绝。每个文件原子写入，失败不会留下半写文件。
+- **权限**：`grep` / `repo_map` 只读、内置 allow；`apply_patch` 可能改多个文件
+  或删除文件，内置 ask。`edit` 保留，单处替换仍可用它。
+- **不自动注入**：地图按需调用，不占每轮请求的固定 token；工具活跃时只追加
+  一段静态提示词，不破坏前缀缓存。
+
+完整参数、限制与边界见 [docs/code-intelligence.md](code-intelligence.md)。

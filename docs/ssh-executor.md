@@ -113,3 +113,27 @@ go test ./executor/ -run 'TestSSH|TestShellQuote|TestCapabilities'   # 假 ssh/r
 go test ./envprobe/ -run Executor                                    # 报告里的 executor 段
 go test ./runtime/ -run 'Environment|Remote'                         # 提示词与装配
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「SSH 执行器：在远端机器上干活（[executor/ssh.go](../executor/ssh.go)、[docs/ssh-executor.md](ssh-executor.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### SSH 执行器：在远端机器上干活（[executor/ssh.go](../executor/ssh.go)、[docs/ssh-executor.md](ssh-executor.md)）
+
+```json
+{"executor": {"backend": "ssh", "ssh_host": "build@builder.internal", "remote_root": "/tmp/auto-harness-proj"}}
+```
+
+复用用户自己的 `ssh` 与 `rsync`，远端不需要任何守护进程：第一次调用时把工作区 push 到
+`remote_root`，命令在远端执行，`Close` 再把结果 pull 回来（`.git` 不同步，仓库状态留在
+宿主）。`RunArgv` 逐参数做 POSIX 引号，所以模型给的一个参数到远端仍是一个参数；路径是
+**词法包含**（远端根不是宿主路径，符号链接解析回答不了这个问题），`../../etc/passwd`
+与越界 `workdir` 都被拒绝。固定 `BatchMode=yes` + `StrictHostKeyChecking=accept-new`。
+
+`executor/capabilities.go` 让后端自述能力（shell/argv/文件/后台进程/网络），矩阵进入
+`harness env` 报告、系统提示词的 `<environment>` 块和 `executor.Missing(...)` 查询，工具
+按能力降级而不是在第一次调用时报错。**已知边界**：验证闭环与子代理仍在宿主执行（远端
+改动要等 pull 才可见，启动时告警），真实远端未验证——测试用假 `ssh`/`rsync` 包装脚本。
+细节见 [docs/ssh-executor.md](ssh-executor.md)。

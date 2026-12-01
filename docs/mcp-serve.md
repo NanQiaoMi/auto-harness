@@ -254,3 +254,27 @@ go vet ./mcp/
 go test ./mcp/ -run 'Resource|Prompt|Server' -v
 go test ./mcp/ -count=1
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「MCP 服务端：把工具借给别的宿主（[mcp/server.go](../mcp/server.go)、[cmd/harness/mcp_cli.go](../cmd/harness/mcp_cli.go)、[docs/mcp-serve.md](mcp-serve.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### MCP 服务端：把工具借给别的宿主（[mcp/server.go](../mcp/server.go)、[cmd/harness/mcp_cli.go](../cmd/harness/mcp_cli.go)、[docs/mcp-serve.md](mcp-serve.md)）
+
+```bash
+harness mcp-serve                        # 默认暴露 read/grep/repo_map/webfetch/document/knowledge/memory 读类工具
+harness mcp-serve -tools read,grep       # 精确白名单；名字不存在启动即报错
+harness mcp-serve -agent                 # 追加 ask_harness：一句话驱动整个 agent
+```
+
+harness 之前一直是 MCP 客户端，这次是反方向：stdio 上的 JSON-RPC 2.0，`initialize` /
+`notifications/initialized` / `tools/list` / `tools/call` / `ping`，stdout 只属于协议。
+工具级失败（`IsError`）作为**结果**返回，协议错误才用 error；工具 panic 被接住变成
+`-32603`。
+
+默认只暴露读类工具，`bash`/`process`/`tool_forge` 必须 `-allow-shell`——把「谁能跑命令」
+从「用户点同意」变成「对端模型决定」需要打字越过一道坎。这个进程没有终端，需要确认的
+调用按「无人可问就拒绝」处理。**兼容性由一条端到端测试守着**：harness 自己的 MCP 客户端
+连自己的服务端跑完整回合。细节见 [docs/mcp-serve.md](mcp-serve.md)。

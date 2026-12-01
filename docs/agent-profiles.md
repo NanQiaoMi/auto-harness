@@ -712,3 +712,103 @@ security and lifecycle work.
 The current contract remains inspectable composition with the existing
 trust and permission model, plus bounded process recovery when a plugin
 explicitly opts in and Git-backed workspace rollback inside a worktree.
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「Agent 环境 profile（[agentprofile/](../agentprofile/)、[docs/agent-profiles.md](agent-profiles.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### Agent 环境 profile（[agentprofile/](../agentprofile/)、[docs/agent-profiles.md](agent-profiles.md)）
+
+profile 把「一个环境需要什么」变成一份可检查的 JSON，而不是散落在启动参数、配置文件和
+代码分支里。它可以在一次装配中同时选择模型、系统提示词、工具白名单、进程插件、MCP
+server、Skills、Prompt 模板和上下文压缩参数：
+
+```json
+{
+  "schema_version": 1,
+  "name": "coding",
+  "model": "claude-sonnet-5-5",
+  "max_turns": 40,
+  "tools": ["bash", "read", "write", "edit"],
+  "plugins": ["pdf-tools"],
+  "mcp_servers": ["docs"],
+  "skills": ["release-notes"],
+  "context": {"compact_at": 0.7, "keep_recent_messages": 6},
+  "env": {"PDF_CACHE_DIR": "${HOME}/.cache/pdf-tools"}
+}
+```
+
+选择字段有一个重要区别：**字段省略/null = 正常发现全部；`[]` = 明确一个都不要；
+`["x"]` = 只要这些**。所以同一个内核可以装配完整 coding agent、只有 shell 的运维
+agent，或者完全不暴露工具的内容 agent。`tools` 在插件和 MCP 都注册完之后最后应用，
+因此一个白名单可以同时引用内置工具、插件工具和 `mcp__server__tool`；引用不存在的工具
+会启动失败，而不是静默少一个能力。
+
+profile 不绕过信任和权限：项目 profile 只有在项目已被持久信任（或
+`trust_project: true`）时才可读取；首次交互信任判定发生在模型装配之后，所以先信任项目、
+下一次再选它的 profile；完整信任判定之后还会再次检查，扩展否决项目时就中止，不装配
+项目选中的插件/MCP/Skill/Prompt。显式路径 `-profile ./x.json` 是用户自己的选择，不受此限制。
+切换 provider 时，`OPENAI_*` / `ANTHROPIC_*` 的 key 和 base URL 按最终 provider 解析，
+不会把 profile 应用前的旧 provider 凭据带过去；config 里显式写的值和 CLI 参数仍然优先。
+`/profile` 查看当前装配，`/plugins` 查看插件来源、版本、加载和进程监督状态，RPC 提供
+`get_profile` / `get_plugins`。完整 schema、插件清单和能力边界见
+[docs/agent-profiles.md](agent-profiles.md)。
+
+
+> 迁移自根 `README.md`「插件 registry、签名与托管安装（[plugins/](../plugins/)、[docs/agent-profiles.md](agent-profiles.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 插件 registry、签名与托管安装（[plugins/](../plugins/)、[docs/agent-profiles.md](agent-profiles.md)）
+
+手工把目录放进 `~/.harness/extensions` 只是开发方式；可分发插件走 registry。registry
+是严格 JSON，列出版本、`.tar.gz` artifact 的 SHA-256 和依赖约束。安装器用 semver
+约束解析完整依赖图（必要时回溯），在替换任何目录之前完成下载、摘要校验、安全解包、
+manifest 身份校验和整棵树摘要计算。`~/.harness/plugins/<name>` 是托管目录，
+`plugins.lock.json` 记录版本、artifact/树摘要、来源、publisher、签名 key ID 和依赖。
+
+发布者可给 registry 增加 `publisher` 和 Ed25519 `signature`。签名覆盖去掉
+`signature` 后的规范化 JSON，并带固定协议域；插件元数据、artifact URL 和 artifact
+SHA-256 都在签名范围内，所以信任一个 publisher 不会只保护一半分发链。公钥信任根
+默认在 `~/.harness/plugin_publishers.json`，也可用 `HARNESS_PLUGIN_TRUST_FILE`
+指定：
+
+```bash
+go run ./cmd/plugin-registry-sign -generate-key \
+  -private-key-out publisher.pem \
+  -public-key-out publisher.pub
+
+go run ./cmd/plugin-registry-sign \
+  -index ./registry.json \
+  -publisher acme \
+  -key publisher.pem \
+  -out ./registry.signed.json
+
+./bin/harness -plugin-trust acme=publisher.pub
+./bin/harness -plugin-trust-list
+./bin/harness -plugin-untrust acme
+
+./bin/harness \
+  -plugin-index https://plugins.example.com/index.json \
+  -plugin-install pdf-tools@^1.2.0
+./bin/harness -plugin-list
+./bin/harness -plugin-verify
+./bin/harness -plugin-remove pdf-tools
+```
+
+密钥生成不会覆盖已有文件，私钥权限为 `0600`。如果改用 OpenSSL，需要 OpenSSL 3；
+macOS 自带的部分 LibreSSL 版本不支持 Ed25519。也可以把 `publisher.pub` 的 PEM
+内容作为公钥输入，签名工具和信任命令都只接受 Ed25519。
+
+`-plugin-verify` 会重算每个目录树的摘要、检查锁定的依赖版本，并报告 lockfile 之外的
+手工托管插件目录。卸载会拒绝删除仍被其他托管插件依赖的包。归档拒绝绝对路径、`..`、
+链接、设备文件、重复路径和超限内容；远程 registry 只接受 HTTPS，明文 HTTP 仅允许
+loopback 开发服务器。远程 registry 默认必须带受信任的 publisher 签名；只有显式传
+`-plugin-allow-unsigned` 才允许降级并打印警告。本地 registry 可以继续不签名，方便
+离线开发；签名 registry 如果 key 不在信任根里仍会被拒绝。`-plugin-list` 显示
+publisher，未签名安装显示 `unsigned`。
+
+lockfile schema 2 会保存安装时的 `publisher` / `signer_key_id`；旧 schema 1 仍可
+读取，并在下一次写入时升级。lockfile 本身没有签名，不是不可篡改的安装历史。Ed25519
+签名认证的是 registry 元数据和 artifact 摘要，不是运行时沙箱；密钥吊销、过期、
+anti-rollback/freshness、自动更新和回滚通道仍是后续工作。

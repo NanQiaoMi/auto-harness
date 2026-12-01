@@ -146,3 +146,29 @@ go test ./config/ -run ResolveSecrets # 解析与失败不半应用
 go test ./plugins/ -run SBOM          # 清单构建、签名事实、缺锁
 go test ./cmd/harness/ -run TestPlugin
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「安全治理：出网、密钥、供应链（[egress/](../egress/)、[secret/](../secret/)、[plugins/sbom.go](../plugins/sbom.go)、[docs/security.md](security.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 安全治理：出网、密钥、供应链（[egress/](../egress/)、[secret/](../secret/)、[plugins/sbom.go](../plugins/sbom.go)、[docs/security.md](security.md)）
+
+```json
+{"egress": {"allow": ["docs.python.org", "*.github.com"], "default": "deny"},
+ "api_key": "secret://env/ANTHROPIC_API_KEY"}
+```
+
+**出网**：域名 allow/deny，`*.x` 匹配子域、deny 优先、默认 allow（白名单模式写
+`default:"deny"`）。策略在请求发出**之前**生效（测试断言本地服务器零命中），且覆盖每一次
+重定向跳转和知识库的 URL 摄入——两者共用一个对象，没有「webfetch 关了 ingest 还开着」的缝。
+地址层防护（loopback/私网/云元数据）仍由 `web` 的拨号检查负责：策略管名字，拨号管地址。
+
+**密钥**：`secret://env|file|cmd|keychain` 让配置文件只写来源。解析出的每个值都进
+`secret.Redactor`（<8 字节忽略、最长优先），挂在 `--mode json`/serve 事件流和审计日志上；
+值本身从不进审计。**脱敏是兜底不是防线**：真正的保证是凭据不落盘。
+
+**供应链**：`harness plugin sbom` 从 `plugins.lock.json` 输出清单（树摘要、artifact 摘要、
+来源、发布者、签名 key、依赖边、`installed`）。**未做**：吊销列表、防回滚、红队套件——
+[docs/security.md](security.md) 里逐条写明。

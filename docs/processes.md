@@ -90,3 +90,27 @@ recent output:
 - `tools/process_test.go`：立即失败可见、运行中日志/列表/停止、`Reset`、并发上限、
   不支持后台的执行器、环形缓冲与 `logs` 尾部行数。
 - `perm/perm_test.go`：内置 allow/ask 与「`start` 不得绕过 bash 规则」。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「后台进程：开发服务器与 watch（[tools/process.go](../tools/process.go)、[docs/processes.md](processes.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 后台进程：开发服务器与 watch（[tools/process.go](../tools/process.go)、[docs/processes.md](processes.md)）
+
+`process` 工具让一个命令在两次工具调用之间继续运行，适合开发服务器、`watch` 模式和
+长构建：
+
+```text
+process start  command="npm run dev"
+process logs   id=p1          # 确认服务已就绪
+bash           command="curl -s localhost:5173 | head"
+process stop   id=p1
+```
+
+进程跟随执行器：本地后端在宿主运行，Docker 后端在同一个容器里运行。每个进程有
+64 KiB 环形缓冲和完整日志文件，`start` 会短暂等待，让立刻失败的命令直接显示退出码。
+权限上 `start` 会再按 `bash` 规则判定一次，`rm -rf` 等拒绝规则无法绕过；OS 沙箱开启时
+后台进程被禁用（否则会绕过沙箱）。运行结束时所有进程统一停止，切换或新建会话时进程表
+也会清空。

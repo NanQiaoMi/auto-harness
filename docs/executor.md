@@ -119,3 +119,35 @@
 一个子进程能访问哪些路径和网络；`executor` 是换一个执行位置。两者解决不同问题：
 需要“同样的机器、更小的权限”用 sandbox；需要“完全隔离的运行环境、可复现的依赖”
 用 Docker 执行器。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「执行器：本地或 Docker（[executor/](../executor/)、[docs/executor.md](executor.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 执行器：本地或 Docker（[executor/](../executor/)、[docs/executor.md](executor.md)）
+
+默认仍是本地执行，`bash`/`read`/`write`/`edit` 的行为与之前一致。把执行后端换成 Docker
+后，这四个工具改在容器里运行，容器只挂载工作区，因此 `rm -rf`、构建脚本和依赖安装看不到
+宿主的家目录、SSH key 和其他项目：
+
+```json
+{
+  "executor": {
+    "backend": "docker",
+    "image": "golang:1.26",
+    "network": "none"
+  }
+}
+```
+
+也可以写在 Agent profile 里，块会与全局配置合并。默认 `--network none`；需要下载依赖时
+显式设为 `bridge`。容器在第一次工具调用时启动，`Runtime.Close` 时删除；取消的命令会按
+运行标记清理容器内进程。模型看到的路径是 `/workspace/...`，系统提示词会说明执行环境。
+OS 沙箱与 Docker 后端互斥：前者限制宿主进程，后者需要 daemon socket 和网络，同时开启会
+启动报错。
+
+P2-1 的已知边界：委派子代理和验证命令仍在宿主执行（与容器共享 bind mount，文件一致）；
+Git/checkpoint 也在宿主；SSH 后端计划为 P2-1b。安全边界、镜像要求和测试方式见
+[docs/executor.md](executor.md)。

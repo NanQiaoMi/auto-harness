@@ -119,3 +119,25 @@ go test ./plugins/...                        # 清单、lock、签名、沙箱�
 
 三语言往返测试会按需 `t.Skip`（没有 `python3` / `node` / `go` 的机器），所以它们
 不会在缺运行时的 CI 上假装通过。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「插件工具链：写扩展不再从协议读起（[cmd/harness/plugin_cli.go](../cmd/harness/plugin_cli.go)、[docs/plugin-toolchain.md](plugin-toolchain.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 插件工具链：写扩展不再从协议读起（[cmd/harness/plugin_cli.go](../cmd/harness/plugin_cli.go)、[docs/plugin-toolchain.md](plugin-toolchain.md)）
+
+```bash
+harness plugin new weather -lang python -description "Look up the forecast."
+harness plugin validate weather     # 静态：清单、semver、命令可解析、能力名合法
+harness plugin test weather         # 真实握手 + schema 检查 + 用 {} 调一次
+```
+
+三个模板（Python / Node / Go）全部只用标准库，写完即可跑；Go 模板缺二进制时
+`plugin test` 自己 `go build`。契约测试用宿主真实的 `ext.ProcessExtension` 走握手，
+所以「能跑」是跑出来的：清单里每个工具必须 `parameters.type=object`、必须有描述，
+并且用 `{}` 真调一次——**返回错误结果算通过**（工具在说话），只有传输失败才算不通过。
+
+`validate` 不起进程，`test` 起进程；`/reload` 是装载后的热重载，`/plugins` 看状态与
+重启计数。字段、能力与 fail-closed 语义见 [docs/plugin-toolchain.md](plugin-toolchain.md)。
