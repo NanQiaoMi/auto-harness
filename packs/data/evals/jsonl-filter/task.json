@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "data-pack-jsonl-filter",
+  "name": "Filter events by level",
+  "suite": "data",
+  "domain": "data",
+  "prompt": "Read events.jsonl and write errors.jsonl with only the records whose level is \"error\", preserving their order and their exact JSON.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "errors.jsonl"},
+    {"type": "command", "command": "test \"$(wc -l < errors.jsonl)\" -eq 2"},
+    {"type": "command", "command": "grep -q '\"id\":\"e2\"' errors.jsonl"},
+    {"type": "command", "command": "! grep -q '\"level\":\"info\"' errors.jsonl"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "jsonl"]
+}

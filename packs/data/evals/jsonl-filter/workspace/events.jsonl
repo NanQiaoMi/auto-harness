@@ -1,0 +1,4 @@
+{"id":"e1","level":"info","msg":"started"}
+{"id":"e2","level":"error","msg":"boom"}
+{"id":"e3","level":"warn","msg":"slow"}
+{"id":"e4","level":"error","msg":"again"}

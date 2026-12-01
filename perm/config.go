@@ -138,6 +138,13 @@ func Builtin() *Set {
 				Builtin: true,
 			},
 			{
+				Name:    "document inspection",
+				Tools:   []string{"document"},
+				Action:  ActionAllow,
+				Reason:  "extracting text or rendering pages reads the document and writes only temporary files",
+				Builtin: true,
+			},
+			{
 				Name:    "web access",
 				Tools:   []string{"webfetch", "websearch"},
 				Action:  ActionAllow,
@@ -148,6 +155,21 @@ func Builtin() *Set {
 				Name:    "current time",
 				Tools:   []string{"current_time"},
 				Action:  ActionAllow,
+				Builtin: true,
+			},
+			{
+				Name:    "tool forge inspection",
+				Tools:   []string{"tool_forge"},
+				Args:    map[string]string{"action": `^(list)$`},
+				Action:  ActionAllow,
+				Reason:  "listing installed tools changes nothing",
+				Builtin: true,
+			},
+			{
+				Name:    "tool forge authoring",
+				Tools:   []string{"tool_forge"},
+				Action:  ActionAsk,
+				Reason:  "an installed tool runs a program written during this run",
 				Builtin: true,
 			},
 			{

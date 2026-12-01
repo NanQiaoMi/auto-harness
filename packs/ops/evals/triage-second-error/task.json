@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "ops-pack-second-error",
+  "name": "Find the first failure of the second service",
+  "suite": "ops",
+  "domain": "ops",
+  "prompt": "Read logs/app.log (two services interleaved) and write incident.md naming the first error of the worker service: its exact timestamp and code.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "incident.md"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "2026-11-29T04:12:07Z"},
+    {"type": "file_contains", "path": "incident.md", "pattern": "E_QUEUE_FULL"},
+    {"type": "command", "command": "! grep -q 'E_TIMEOUT_UPSTREAM' incident.md"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "logs"]
+}

@@ -23,8 +23,9 @@ import (
 //
 // The exit code reports whether the run succeeded, so a script can
 // check it without parsing the stream.
-func runJSONMode(ctx context.Context, ag *agent.Agent, sess *session.Session, bus *ext.Bus, prompt string, images []llm.Image, cwd string) int {
+func runJSONMode(ctx context.Context, ag *agent.Agent, sess *session.Session, bus *ext.Bus, prompt string, images []llm.Image, cwd string, redact func([]byte) []byte) int {
 	writer := jsonout.NewWriter(os.Stdout)
+	writer.Redact = redact
 
 	// The header goes first, before the run starts: a consumer that
 	// sees an event must already know which session it belongs to.

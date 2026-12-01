@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "research-pack-extract-facts",
+  "name": "Extract the three facts that answer the question",
+  "suite": "research",
+  "domain": "research",
+  "prompt": "Read report.md and write facts.md with exactly three bullet points answering: which region grew fastest, by how much, and in which quarter. Quote the numbers from the report.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "facts.md"},
+    {"type": "file_contains", "path": "facts.md", "pattern": "APAC"},
+    {"type": "file_contains", "path": "facts.md", "pattern": "18%"},
+    {"type": "file_contains", "path": "facts.md", "pattern": "Q3"},
+    {"type": "command", "command": "test \"$(grep -c '^-' facts.md)\" -eq 3"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "extraction"]
+}

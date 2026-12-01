@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "docs-pack-release-summary",
+  "name": "Summarise a release for users",
+  "suite": "docs",
+  "domain": "docs",
+  "prompt": "Read notes.md and write summary.md in plain language for users: what changed, and what they must do. Keep it under 120 words and do not invent features.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "summary.md"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "(?i)api key"},
+    {"type": "file_contains", "path": "summary.md", "pattern": "(?i)rotate"},
+    {"type": "command", "command": "! grep -qi 'telemetry' summary.md"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "writing"]
+}

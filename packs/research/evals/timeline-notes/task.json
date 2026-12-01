@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "research-pack-timeline",
+  "name": "Build a timeline from two notes",
+  "suite": "research",
+  "domain": "research",
+  "prompt": "Read every file under sources/ and write timeline.md with the four dated events in chronological order, each line starting with its date. Use only the dates the notes state.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "timeline.md"},
+    {"type": "command", "command": "head -1 timeline.md | grep -q '2025-01-12'"},
+    {"type": "file_contains", "path": "timeline.md", "pattern": "2025-03-04"},
+    {"type": "file_contains", "path": "timeline.md", "pattern": "2025-07-19"},
+    {"type": "file_contains", "path": "timeline.md", "pattern": "2026-02-01"},
+    {"type": "command", "command": "awk 'NR>1 && $1<prev {exit 1} {prev=$1}' timeline.md"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "synthesis"]
+}

@@ -50,7 +50,11 @@ func (l *Local) Run(ctx context.Context, req Command) (Result, error) {
 	if strings.TrimSpace(req.Command) == "" {
 		return Result{}, fmt.Errorf("executor: empty command")
 	}
-	cmd := exec.CommandContext(ctx, "/bin/bash", "-c", req.Command)
+	shell, err := localShell()
+	if err != nil {
+		return Result{}, err
+	}
+	cmd := exec.CommandContext(ctx, shell.Path, shell.Command(req.Command)...)
 	dir := req.Workdir
 	if dir == "" {
 		dir = l.root

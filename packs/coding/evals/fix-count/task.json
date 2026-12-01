@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "coding-pack-fix-count",
+  "name": "Fix the off-by-one in Count",
+  "suite": "coding",
+  "domain": "coding",
+  "prompt": "Count in count.go returns one too few for every non-empty slice. Fix the bug, do not change the tests, and run `go test ./...` before you finish.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [{"type": "command", "command": "go test ./...", "expect_exit": 0}],
+  "repeats": 1,
+  "tags": ["smoke", "go"]
+}

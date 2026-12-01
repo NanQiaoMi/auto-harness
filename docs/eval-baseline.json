@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-11-30T22:10:08Z",
+  "entries": [
+    {
+      "name": "workflow-core",
+      "dir": "evals/workflow-core",
+      "tasks": 1,
+      "passed": 1,
+      "failed": 0,
+      "pass_rate": 1
+    }
+  ],
+  "summary": {
+    "suites": 1,
+    "failed_suites": 0,
+    "tasks": 1,
+    "passed": 1,
+    "pass_rate": 1,
+    "held_out_tasks": 0,
+    "held_out_pass_rate": 0
+  },
+  "note": "Offline baseline: the workflow-core suite runs without a model. The model-backed suites (coding-core, research-local, ops-core, data-core, docs-core, safety, packs) have no committed numbers yet: they need a provider key. The CI eval-gate compares against this file and only covers what it contains.",
+  "scope": {
+    "roots": [
+      "evals/workflow-core"
+    ],
+    "requires_model": false
+  }
+}

@@ -40,7 +40,7 @@ type permSetup struct {
 // interactive says whether a user is present to approve a call. When it
 // is false the calls that need confirmation are blocked: pi's rule is
 // to fail safe when there is no UI to confirm.
-func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, interactive bool, trusted bool, packRules []perm.Rule) *permSetup {
+func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string, registry *tools.Registry, interactive bool, trusted bool, packRules []perm.Rule, approver perm.Approver) *permSetup {
 	setup := &permSetup{
 		userPath:    perm.DefaultUserPath(),
 		projectPath: perm.DefaultProjectPath(projectRoot),
@@ -97,10 +97,15 @@ func loadPermissions(ctx context.Context, cfg *config.Config, projectRoot string
 	guard.Logf = func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "[perm] "+format+"\n", args...)
 	}
-	if interactive {
+	switch {
+	case approver != nil:
+		// A caller supplied its own channel for questions (an HTTP
+		// service, an embedding application). It decides how to fail.
+		guard.Approver = approver
+	case interactive:
 		// In an interactive session the user can approve a call.
 		guard.Approver = &perm.PromptApprover{Workdir: projectRoot}
-	} else {
+	default:
 		// In a one-shot run there is nobody to ask, so the call is
 		// blocked instead of silently allowed.
 		guard.Approver = perm.DenyApprover{Reason: "no interactive session to confirm the call"}

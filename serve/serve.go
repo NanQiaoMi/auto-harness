@@ -1,0 +1,554 @@
+// Package serve exposes a harness run over HTTP.
+//
+// The CLI, RPC and JSON modes all assume one driver sitting at the same
+// terminal as the agent. A service cannot: it needs to start a run, follow its
+// events, answer a permission question, and read the result, all over the
+// network and all while other runs are in flight.
+//
+// The package owns the transport, the fan-out and the approval queue; it does
+// not know how a run is built. A Backend supplies runs, so the same server
+// drives the real runtime in production and a scripted fake in tests. The
+// event records are the harness's own JSON stream (the `--mode json` shape),
+// forwarded verbatim: a web client should not have to learn a second
+// vocabulary to follow a run.
+package serve
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Defaults.
+const (
+	// DefaultAddr keeps the server on the loopback interface: a service
+	// that edits files should not be reachable from the network by
+	// accident.
+	DefaultAddr = "127.0.0.1:8080"
+	// DefaultApprovalTimeout bounds one permission question. A run whose
+	// user never answers is denied, which is the same fail-closed rule the
+	// non-interactive modes use.
+	DefaultApprovalTimeout = 2 * time.Minute
+	// recordBuffer is how many event records a run keeps for replay.
+	recordBuffer = 4096
+	// heartbeat keeps a quiet SSE connection alive through proxies.
+	heartbeat = 20 * time.Second
+)
+
+// Result is how a run ended.
+type Result struct {
+	Finished   bool   `json:"finished"`
+	Text       string `json:"text,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// StartRequest asks a backend for one run.
+type StartRequest struct {
+	Prompt  string   `json:"prompt"`
+	Model   string   `json:"model,omitempty"`
+	Profile string   `json:"profile,omitempty"`
+	Pack    string   `json:"pack,omitempty"`
+	Images  []string `json:"images,omitempty"`
+}
+
+// AskRequest is one permission question.
+type AskRequest struct {
+	RunID  string         `json:"run_id"`
+	Tool   string         `json:"tool"`
+	Reason string         `json:"reason,omitempty"`
+	Args   map[string]any `json:"args,omitempty"`
+}
+
+// Approver answers permission questions. The server implements it and hands
+// it to the backend, so a run asks over HTTP instead of stdin.
+type Approver interface {
+	Ask(ctx context.Context, req AskRequest) (bool, error)
+}
+
+// Run is one live run a backend produced.
+type Run interface {
+	// ID is the run identifier the server assigned.
+	ID() string
+	// SessionID is the harness session the run writes to.
+	SessionID() string
+	// Records is the JSONL event stream. It closes when the run ends.
+	Records() <-chan string
+	// Prompt delivers a follow-up message to the same session.
+	Prompt(ctx context.Context, text string) error
+	// Abort stops the run.
+	Abort(reason string)
+	// Result reports the outcome; it is meaningful once Done is closed.
+	Result() Result
+	// Done closes when the run has finished.
+	Done() <-chan struct{}
+	// Close releases the run's resources.
+	Close() error
+}
+
+// Backend starts runs.
+type Backend interface {
+	Start(ctx context.Context, req StartRequest, approvals Approver, runID string) (Run, error)
+}
+
+// Options configures the server.
+type Options struct {
+	// Addr is the listen address; empty uses DefaultAddr.
+	Addr string
+	// Token, when set, is required as a bearer token on every request
+	// except the health check.
+	Token string
+	// ApprovalTimeout bounds one permission question.
+	ApprovalTimeout time.Duration
+	// Backend starts prompt runs.
+	Backend Backend
+	// Workflows starts workflow runs. Nil disables the /v1/workflows
+	// endpoints, which then answer 503 instead of pretending to work.
+	Workflows WorkflowBackend
+	// Now is injectable for tests.
+	Now func() time.Time
+}
+
+// Server is the HTTP surface.
+type Server struct {
+	opts      Options
+	mux       *http.ServeMux
+	runs      *runStore
+	approvals *approvalStore
+	metrics   *metrics
+
+	mu     sync.Mutex
+	closed bool
+	// base is the lifetime of the server, not of one request: a run must
+	// outlive the POST that started it.
+	base   context.Context
+	cancel context.CancelFunc
+}
+
+// New builds a server.
+func New(opts Options) *Server {
+	if opts.Addr == "" {
+		opts.Addr = DefaultAddr
+	}
+	if opts.ApprovalTimeout <= 0 {
+		opts.ApprovalTimeout = DefaultApprovalTimeout
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	base, cancel := context.WithCancel(context.Background())
+	server := &Server{
+		base:      base,
+		cancel:    cancel,
+		opts:      opts,
+		mux:       http.NewServeMux(),
+		runs:      newRunStore(),
+		approvals: newApprovalStore(opts.ApprovalTimeout, opts.Now),
+		metrics:   &metrics{started: opts.Now()},
+	}
+	server.routes()
+	return server
+}
+
+// Handler returns the HTTP handler, wrapped in the auth middleware.
+func (s *Server) Handler() http.Handler {
+	return s.auth(s.mux)
+}
+
+// ListenAndServe binds Addr and serves until ctx is cancelled.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	addr := s.opts.Addr
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("serve: listen %s: %w", addr, err)
+	}
+	httpServer := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = httpServer.Shutdown(shutdownCtx)
+		case <-done:
+		}
+	}()
+	err = httpServer.Serve(listener)
+	close(done)
+	s.Close()
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
+}
+
+// Addr is the listen address the server wants.
+func (s *Server) Addr() string { return s.opts.Addr }
+
+// Close releases every live run.
+func (s *Server) Close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	s.mu.Unlock()
+	s.cancel()
+	for _, run := range s.runs.all() {
+		run.Abort("server shutdown")
+		_ = run.Close()
+	}
+	s.approvals.cancelAll("server shutdown")
+}
+
+// routes wires the endpoints.
+func (s *Server) routes() {
+	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "runs": s.runs.count()})
+	})
+	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
+	s.mux.HandleFunc("GET /openapi.json", s.handleOpenAPI)
+	s.mux.HandleFunc("GET /{$}", s.handleUI)
+	s.mux.HandleFunc("POST /v1/runs", s.handleStartRun)
+	s.mux.HandleFunc("GET /v1/runs", s.handleListRuns)
+	s.mux.HandleFunc("GET /v1/runs/{id}", s.handleGetRun)
+	s.mux.HandleFunc("GET /v1/runs/{id}/events", s.handleEvents)
+	s.mux.HandleFunc("POST /v1/runs/{id}/abort", s.handleAbort)
+	s.mux.HandleFunc("POST /v1/runs/{id}/prompt", s.handlePrompt)
+	s.mux.HandleFunc("GET /v1/sessions", s.handleListSessions)
+	s.mux.HandleFunc("GET /v1/approvals", s.handleListApprovals)
+	s.mux.HandleFunc("POST /v1/approvals/{id}", s.handleApprovalDecision)
+	s.workflowRoutes()
+	s.a2aRoutes()
+}
+
+// auth enforces the bearer token, except on the health check.
+func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.Token == "" || r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		header := strings.TrimSpace(r.Header.Get("Authorization"))
+		token := strings.TrimSpace(strings.TrimPrefix(header, "Bearer"))
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.opts.Token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(w, http.StatusUnauthorized, "a bearer token is required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// handleStartRun accepts one prompt and starts a run.
+func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
+	var request StartRequest
+	if err := decodeBody(r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(request.Prompt) == "" {
+		writeError(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	if s.opts.Backend == nil {
+		writeError(w, http.StatusServiceUnavailable, "no backend is configured")
+		return
+	}
+	id := newID()
+	approvals := &runApprover{runID: id, store: s.approvals, metrics: s.metrics}
+	// The run's lifetime is the server's, not this request's: a client that
+	// hangs up after POST must not cancel the work it just started.
+	run, err := s.opts.Backend.Start(s.base, request, approvals, id)
+	if err != nil {
+		s.metrics.runsFailed.Add(1)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	state := s.runs.add(run)
+	s.metrics.runsStarted.Add(1)
+	go s.pump(state)
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"id":         run.ID(),
+		"session_id": run.SessionID(),
+		"events":     "/v1/runs/" + run.ID() + "/events",
+	})
+}
+
+// pump forwards a run's records to its subscribers and records the result.
+func (s *Server) pump(state *runState) {
+	defer state.finish()
+	records := state.run.Records()
+	for record := range records {
+		state.publish(record)
+	}
+	<-state.run.Done()
+	result := state.run.Result()
+	state.setResult(result)
+	s.metrics.eventsSent.Add(int64(state.count()))
+	if result.Error != "" {
+		s.metrics.runsFailed.Add(1)
+	} else {
+		s.metrics.runsFinished.Add(1)
+	}
+	// A finished run denies whatever it was still waiting for: a question
+	// from a dead run can never be answered usefully.
+	s.approvals.cancelRun(state.run.ID(), "run finished")
+}
+
+// handleListRuns lists the runs the server knows.
+func (s *Server) handleListRuns(w http.ResponseWriter, r *http.Request) {
+	runs := s.runs.all()
+	out := make([]map[string]any, 0, len(runs))
+	for _, run := range runs {
+		state, ok := s.runs.get(run.ID())
+		if !ok {
+			continue
+		}
+		out = append(out, state.summary())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"runs": out})
+}
+
+// handleGetRun reports one run.
+func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
+	state, ok := s.runs.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	writeJSON(w, http.StatusOK, state.summary())
+}
+
+// handleEvents streams a run's records as server-sent events.
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	state, ok := s.runs.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming is not supported by this connection")
+		return
+	}
+	from := 0
+	if raw := r.URL.Query().Get("from"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			from = parsed
+		}
+	}
+	replay, channel, unsubscribe := state.subscribe(from)
+	defer unsubscribe()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, "retry: 3000\n\n")
+	for index, record := range replay {
+		writeSSE(w, from+index, record)
+	}
+	flusher.Flush()
+	s.metrics.eventsSent.Add(int64(len(replay)))
+
+	ticker := time.NewTicker(heartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-state.done:
+			// Drain what is still buffered, then say the stream is over.
+			// The channel is closed by the store, so a receive loop
+			// terminates.
+			for record := range channel {
+				writeSSE(w, 0, record)
+			}
+			fmt.Fprint(w, "event: end\ndata: {\"finished\":true}\n\n")
+			flusher.Flush()
+			return
+		case record, open := <-channel:
+			if !open {
+				continue
+			}
+			writeSSE(w, 0, record)
+			flusher.Flush()
+			s.metrics.eventsSent.Add(1)
+		case <-ticker.C:
+			fmt.Fprint(w, ": heartbeat\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+// handleAbort stops a run.
+func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
+	state, ok := s.runs.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	state.run.Abort("aborted over http")
+	s.approvals.cancelRun(state.run.ID(), "run aborted")
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": state.run.ID(), "aborting": true})
+}
+
+// handlePrompt sends a follow-up message to a live run's session.
+func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	state, ok := s.runs.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if strings.TrimSpace(body.Prompt) == "" {
+		writeError(w, http.StatusBadRequest, "prompt is required")
+		return
+	}
+	if err := state.run.Prompt(r.Context(), body.Prompt); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": state.run.ID(), "queued": true})
+}
+
+// handleListSessions lists the sessions the runs wrote to.
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	runs := s.runs.all()
+	out := make([]map[string]any, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, map[string]any{"session_id": run.SessionID(), "run_id": run.ID()})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": out})
+}
+
+// handleListApprovals lists the questions waiting for an answer.
+func (s *Server) handleListApprovals(w http.ResponseWriter, r *http.Request) {
+	pending := s.approvals.pendingList()
+	out := make([]map[string]any, 0, len(pending))
+	for _, item := range pending {
+		out = append(out, map[string]any{
+			"id":       item.id,
+			"run_id":   item.request.RunID,
+			"tool":     item.request.Tool,
+			"reason":   item.request.Reason,
+			"args":     item.request.Args,
+			"asked_at": item.askedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"approvals": out})
+}
+
+// handleApprovalDecision answers one question.
+func (s *Server) handleApprovalDecision(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Allow  *bool  `json:"allow"`
+		Reason string `json:"reason,omitempty"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if body.Allow == nil {
+		writeError(w, http.StatusBadRequest, "allow is required")
+		return
+	}
+	if !s.approvals.decide(r.PathValue("id"), *body.Allow, body.Reason) {
+		writeError(w, http.StatusNotFound, "no such approval (it may have expired)")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "allow": *body.Allow})
+}
+
+// handleMetrics renders Prometheus text.
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP harness_runs_started_total Runs started over HTTP.\n")
+	fmt.Fprintf(w, "# TYPE harness_runs_started_total counter\nharness_runs_started_total %d\n", s.metrics.runsStarted.Load())
+	fmt.Fprintf(w, "# TYPE harness_runs_finished_total counter\nharness_runs_finished_total %d\n", s.metrics.runsFinished.Load())
+	fmt.Fprintf(w, "# TYPE harness_runs_failed_total counter\nharness_runs_failed_total %d\n", s.metrics.runsFailed.Load())
+	fmt.Fprintf(w, "# TYPE harness_events_sent_total counter\nharness_events_sent_total %d\n", s.metrics.eventsSent.Load())
+	fmt.Fprintf(w, "# TYPE harness_workflows_started_total counter\nharness_workflows_started_total %d\n", s.metrics.workflowsStarted.Load())
+	fmt.Fprintf(w, "# TYPE harness_a2a_tasks_total counter\nharness_a2a_tasks_total %d\n", s.metrics.a2aTasks.Load())
+	fmt.Fprintf(w, "# TYPE harness_runs_live gauge\nharness_runs_live %d\n", s.runs.liveCount())
+	fmt.Fprintf(w, "# TYPE harness_approvals_pending gauge\nharness_approvals_pending %d\n", s.approvals.pendingCount())
+	fmt.Fprintf(w, "# TYPE harness_uptime_seconds counter\nharness_uptime_seconds %.0f\n", s.opts.Now().Sub(s.metrics.started).Seconds())
+}
+
+// handleUI serves the single-page client.
+func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, uiPage)
+}
+
+// writeSSE writes one event record.
+func writeSSE(w io.Writer, index int, record string) {
+	if index > 0 {
+		fmt.Fprintf(w, "id: %d\n", index)
+	}
+	// One record per data line: the record itself is a single line of JSON,
+	// so no escaping is needed.
+	_, _ = io.WriteString(w, "data: "+record+"\n\n")
+}
+
+// writeJSON writes a JSON response.
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	encoder := json.NewEncoder(w)
+	_ = encoder.Encode(value)
+}
+
+// writeError writes a JSON error.
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]any{"error": message})
+}
+
+// decodeBody decodes a JSON request body with a size bound.
+func decodeBody(r *http.Request, target any) error {
+	if r.Body == nil {
+		return fmt.Errorf("a JSON body is required")
+	}
+	decoder := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return fmt.Errorf("invalid body: %w", err)
+	}
+	return nil
+}
+
+// metrics are the counters the Prometheus endpoint exposes.
+type metrics struct {
+	started          time.Time
+	runsStarted      atomic.Int64
+	runsFinished     atomic.Int64
+	runsFailed       atomic.Int64
+	eventsSent       atomic.Int64
+	workflowsStarted atomic.Int64
+	a2aTasks         atomic.Int64
+}
+
+// newID returns a short random identifier.
+func newID() string { return randomID(12) }

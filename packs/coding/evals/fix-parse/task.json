@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "coding-pack-fix-parse",
+  "name": "Fix the key/value parser",
+  "suite": "coding",
+  "domain": "coding",
+  "prompt": "Parse in parse.go loses the value when the input has no '='. Read the tests, fix Parse so they pass, and do not change the tests.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [{"type": "command", "command": "go test ./...", "expect_exit": 0}],
+  "repeats": 1,
+  "tags": ["smoke", "go"]
+}

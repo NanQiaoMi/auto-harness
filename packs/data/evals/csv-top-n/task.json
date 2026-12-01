@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "data-pack-top-n",
+  "name": "Report the top two rows by amount",
+  "suite": "data",
+  "domain": "data",
+  "prompt": "Read sales.csv and write top.txt with the two largest rows by amount, one per line as name=amount, highest first. Do not change sales.csv.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "top.txt"},
+    {"type": "command", "command": "head -1 top.txt | grep -qx 'delta=900'"},
+    {"type": "command", "command": "sed -n '2p' top.txt | grep -qx 'beta=250'"},
+    {"type": "command", "command": "test \"$(wc -l < top.txt)\" -eq 2"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "csv"]
+}

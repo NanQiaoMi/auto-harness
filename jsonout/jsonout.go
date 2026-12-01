@@ -235,6 +235,11 @@ type Request struct {
 // proceeds, so the writer is guarded: two records must never
 // interleave.
 type Writer struct {
+	// Redact, when set, rewrites one encoded record before it is written.
+	// The runtime installs it so a resolved secret cannot reach the stream
+	// through a tool result or a model message.
+	Redact func([]byte) []byte
+
 	out io.Writer
 	mu  sync.Mutex
 }
@@ -278,6 +283,9 @@ func (w *Writer) write(value any) error {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("jsonout: marshal: %w", err)
+	}
+	if w.Redact != nil {
+		data = w.Redact(data)
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
