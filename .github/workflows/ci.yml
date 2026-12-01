@@ -185,3 +185,39 @@ jobs:
         with:
           name: bench
           path: bench.txt
+
+  release-artifacts:
+    name: release artifacts (${{ github.ref_name }})
+    # Tags only: branch and pull-request runs have no version to stamp.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # git describe needs the tags, so the shallow default is not enough.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: build the cross-platform binaries
+        # The tag name is the version, so the binary reports exactly the tag
+        # that produced it. Six targets and the checksum file land in dist/.
+        run: bash scripts/release.sh "${{ github.ref_name }}"
+
+      - name: upload the binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-${{ github.ref_name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: record the checksums
+        run: |
+          {
+            echo '### sha256'
+            echo '```'
+            cat dist/*.sha256
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"

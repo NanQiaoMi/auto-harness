@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/perm"
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/serve"
+	"github.com/NanQiaoMi/auto-harness/session"
 )
 
 const serveUsage = `usage: harness serve [options]
@@ -34,7 +36,8 @@ options:
   -no-git-checkpoints disable automatic workspace checkpoints
 
 endpoints:
-  POST /v1/runs                     start a run
+  POST /v1/runs                     start a run in a new session
+  POST /v1/sessions/{id}/runs       continue a saved session (404 unknown, 409 busy)
   GET  /v1/runs/{id}/events         server-sent events (the JSON output stream)
   POST /v1/runs/{id}/abort          stop a run
   POST /v1/runs/{id}/prompt         queue a follow-up message
@@ -120,11 +123,31 @@ type runtimeBackend struct {
 
 // Start implements serve.Backend.
 func (b *runtimeBackend) Start(ctx context.Context, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
+	return b.start(ctx, "", req, approvals, runID)
+}
+
+// StartSession implements serve.SessionBackend.
+//
+// The session is loaded by runtime.Build from Options.SessionID, which is the
+// same field `harness -session <id>` sets: a resumed run gets the CLI's load
+// path — same transcript, same branch, same model-change entries — rather than
+// a second reader of the session format that could drift from it.
+func (b *runtimeBackend) StartSession(ctx context.Context, sessionID string, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
+	if strings.TrimSpace(sessionID) == "" {
+		return nil, fmt.Errorf("%w: an empty session id", serve.ErrSessionNotFound)
+	}
+	return b.start(ctx, sessionID, req, approvals, runID)
+}
+
+// start builds one runtime and starts its run. target is empty for a new
+// session and names the saved session to continue otherwise.
+func (b *runtimeBackend) start(ctx context.Context, target string, req serve.StartRequest, approvals serve.Approver, runID string) (serve.Run, error) {
 	opts := b.base
 	// The service has no terminal: questions go to the HTTP approval queue.
 	opts.Interactive = false
 	opts.Lines = nil
 	opts.Approver = &httpApprover{approver: approvals}
+	opts.SessionID = target
 	if strings.TrimSpace(req.Model) != "" {
 		opts.Model = req.Model
 	}
@@ -137,6 +160,13 @@ func (b *runtimeBackend) Start(ctx context.Context, req serve.StartRequest, appr
 
 	rt, err := harnessruntime.Build(ctx, opts)
 	if err != nil {
+		// A resume of a session that is not there is the client's problem,
+		// not a broken server: say so with an identity the HTTP layer can
+		// turn into 404, instead of matching on the error text. Other load
+		// failures (a corrupt transcript, a missing profile) stay 502.
+		if target != "" && errors.Is(err, session.ErrNotFound) {
+			return nil, fmt.Errorf("%w: %s", serve.ErrSessionNotFound, target)
+		}
 		return nil, err
 	}
 	images, err := loadCLIImages(req.Images)

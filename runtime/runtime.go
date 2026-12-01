@@ -151,13 +151,16 @@ type Runtime struct {
 	trust            *trustSetup
 	audit            *auditSetup
 	egress           *egress.Policy
-	subagentRT       *subagentRuntime
-	recorder         *llm.Recorder
-	executor         executor.Executor
-	processes        *tools.ProcessManager
-	memory           *memoryRuntime
-	knowledge        *knowledge.Manager
-	resumed          bool
+	// egressProxy is the loopback proxy plugin child processes are
+	// pointed at; nil when no policy is configured.
+	egressProxy *egress.Proxy
+	subagentRT  *subagentRuntime
+	recorder    *llm.Recorder
+	executor    executor.Executor
+	processes   *tools.ProcessManager
+	memory      *memoryRuntime
+	knowledge   *knowledge.Manager
+	resumed     bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -398,6 +401,22 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	r.Tools = registry
 	r.Commands = commands
 
+	// --- network policy --------------------------------------------
+	// The policy is built before any extension starts: from here on every
+	// plugin child process is pointed at the policy proxy, and every MCP
+	// HTTP connection is checked before it dials. A policy that cannot be
+	// parsed fails the run rather than leaving the reach unspecified.
+	egressPolicy, err := loadEgress(cfg)
+	if err != nil {
+		return nil, err
+	}
+	r.egress = egressPolicy
+	egressProxy, pluginEgressEnv, err := startPluginEgress(egressPolicy)
+	if err != nil {
+		return nil, err
+	}
+	r.egressProxy = egressProxy
+
 	// --- extensions: the trusted scope first -----------------------
 	// The user's extensions load before the trust decision: they are
 	// trusted by definition, and they are the ones that can decide
@@ -410,6 +429,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		sandboxPlugins: cfg.SandboxPlugins,
 		requireSandbox: cfg.SandboxPluginsRequire,
 		sandboxNetwork: cfg.SandboxPluginsNetwork,
+		egressEnv:      pluginEgressEnv,
 	}
 	loader.configure(profile.profile(), profile.fromProject())
 	r.loader = loader
@@ -482,13 +502,8 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		bashTool = tools.NewSandboxedBashToolAt(toolRoot, runner)
 		processDisabled = "background processes are unavailable while the OS sandbox is enabled; run the command with bash instead"
 	}
-	// The network policy covers every outbound URL: webfetch, redirects
-	// and knowledge ingestion share one answer.
-	egressPolicy, err := loadEgress(cfg)
-	if err != nil {
-		return nil, err
-	}
-	r.egress = egressPolicy
+	// The same policy covers every outbound URL: webfetch, redirects,
+	// knowledge ingestion, MCP HTTP servers and plugin child processes.
 	webTools, err := buildWebTools(cfg, opts.Quiet, egressPolicy)
 	if err != nil {
 		return nil, err
@@ -615,7 +630,7 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		childEnv = activeProfile.Env
 	}
 	mcpSetup := loadMCPServers(ctx, cfg, workdir, registry, trust.decision.Trusted,
-		mcpSelection, childEnv)
+		mcpSelection, childEnv, egressPolicy)
 	r.mcp = mcpSetup
 	for name, err := range mcpSetup.errors {
 		fmt.Fprintf(os.Stderr, "[warn] mcp %s: %v\n", name, err)
@@ -936,6 +951,9 @@ func (r *Runtime) Close() error {
 		}
 		if r.mcp != nil && r.mcp.manager != nil {
 			r.mcp.manager.Close()
+		}
+		if r.egressProxy != nil {
+			_ = r.egressProxy.Close()
 		}
 		if r.audit != nil {
 			r.closeErr = errors.Join(r.closeErr, r.audit.close())

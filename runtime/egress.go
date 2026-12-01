@@ -41,3 +41,28 @@ func allowFetch(policy *egress.Policy) func(string) error {
 		return policy.CheckURL(rawURL)
 	}
 }
+
+// startPluginEgress starts the loopback proxy that plugin child processes
+// are pointed at, and returns the environment that points them there.
+//
+// A child process cannot be given a callback, only environment variables,
+// so the policy has to become something the child's HTTP client connects
+// to. The proxy applies the same rules as the web tools; a refused
+// destination never reaches a socket.
+//
+// With no policy the result is (nil, nil, nil): an unconfigured harness
+// must not inject a proxy that enforces nothing, because it would break a
+// child's traffic while implying a constraint that is not there. When the
+// proxy cannot listen, the error fails the run — a policy that silently
+// stopped covering plugins would be worse than no policy.
+func startPluginEgress(policy *egress.Policy) (*egress.Proxy, map[string]string, error) {
+	if policy == nil || !policy.Enabled() {
+		return nil, nil, nil
+	}
+	proxy := egress.NewProxy(policy)
+	if err := proxy.Start(); err != nil {
+		return nil, nil, fmt.Errorf("plugin egress proxy: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "[egress] plugin proxy %s (%s)\n", proxy.URL(), egress.CurrentConfinement().Describe())
+	return proxy, proxy.Env(), nil
+}

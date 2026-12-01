@@ -139,7 +139,7 @@ web/                 Web 访问：抓取与 SSRF 防护、HTML→文本、搜索
 memory/              记忆：耐久笔记的 JSONL 存储、BM25 索引、召回与抽取
 knowledge/           知识库：文档分块、JSONL 清单与分片、BM25 检索与摄入
 textutil/            共享文本工具：分词（中英文/CJK）、token 估算
-egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch 与知识库摄入
+egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch / 知识库 / MCP HTTP / 插件子进程
 secret/              密钥：secret:// 引用（env/file/cmd/keychain）+ 解析值脱敏
 audit/               审计日志：追加写 + 哈希链（permission/tool/plugin/trust/session），verify 指断裂点
 traceview/           轨迹查看器：JSONL → 自包含 HTML（时间线 + 过滤 + 原始记录）
@@ -574,7 +574,10 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 **出网**：域名 allow/deny，`*.x` 匹配子域、deny 优先、默认 allow（白名单模式写
 `default:"deny"`）。策略在请求发出**之前**生效（测试断言本地服务器零命中），且覆盖每一次
-重定向跳转和知识库的 URL 摄入——两者共用一个对象，没有「webfetch 关了 ingest 还开着」的缝。
+重定向跳转、知识库的 URL 摄入、MCP HTTP 传输（拨号前 + 每个请求 + 每次重定向）与插件子进程
+（loopback 策略代理 + `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`）——共用一个策略对象，没有
+「webfetch 关了 ingest 还开着」的缝。代理环境只是对子进程的「请求」，真正能拒绝的只有 OS 沙箱；
+`harness doctor` 的 `plugin-egress` 一行按平台如实说明（Windows 没有 OS 网络沙箱，标 warn）。
 地址层防护（loopback/私网/云元数据）仍由 `web` 的拨号检查负责：策略管名字，拨号管地址。
 
 **密钥**：`secret://env|file|cmd|keychain` 让配置文件只写来源。解析出的每个值都进
@@ -594,9 +597,11 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 审计日志（`~/.harness/audit/audit.jsonl`，默认开启）是追加写 JSONL + 哈希链：权限判定
 （allow/deny/ask→approved/declined）、工具结果（ok/error/blocked）、插件装载、项目信任、
-会话起止。改一行、删一行、换顺序，后面每条都对不上；`Open` 先验链，断了就拒绝继续写——
-往断链上追加等于把断裂藏起来。`harness audit verify` 指出第一处断裂。**篡改证据，不是
-篡改免疫**：有写权限者能重写全文件，文档写明了。
+会话起止。按大小轮转（`max_file_bytes`，默认 8 MiB，0 关闭）为 `audit.000001.jsonl`
+等代文件，新文件首条记录的 `prev` 锚定上一文件末条哈希，`seq` 跨文件连续；改一行、
+删一行、换顺序，后面每条都对不上。`Open` 先验全量链，断了就拒绝继续写——往断链上追加
+等于把断裂藏起来。`harness audit verify` 跨文件指出第一处断裂（`broken_at` 全局序号 +
+`broken_file`）。**篡改证据，不是篡改免疫**：有写权限者能重写全文件，文档写明了。
 
 ```bash
 harness trace run.jsonl     # JSONL 事件流 → 自包含 HTML：时间线/按类型过滤/点开原始记录
