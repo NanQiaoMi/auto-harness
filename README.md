@@ -139,7 +139,7 @@ web/                 Web 访问：抓取与 SSRF 防护、HTML→文本、搜索
 memory/              记忆：耐久笔记的 JSONL 存储、BM25 索引、召回与抽取
 knowledge/           知识库：文档分块、JSONL 清单与分片、BM25 检索与摄入
 textutil/            共享文本工具：分词（中英文/CJK）、token 估算
-egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch 与知识库摄入
+egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch / 知识库 / MCP HTTP / 插件子进程
 secret/              密钥：secret:// 引用（env/file/cmd/keychain）+ 解析值脱敏
 audit/               审计日志：追加写 + 哈希链（permission/tool/plugin/trust/session），verify 指断裂点
 traceview/           轨迹查看器：JSONL → 自包含 HTML（时间线 + 过滤 + 原始记录）
@@ -574,7 +574,10 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 **出网**：域名 allow/deny，`*.x` 匹配子域、deny 优先、默认 allow（白名单模式写
 `default:"deny"`）。策略在请求发出**之前**生效（测试断言本地服务器零命中），且覆盖每一次
-重定向跳转和知识库的 URL 摄入——两者共用一个对象，没有「webfetch 关了 ingest 还开着」的缝。
+重定向跳转、知识库的 URL 摄入、MCP HTTP 传输（拨号前 + 每个请求 + 每次重定向）与插件子进程
+（loopback 策略代理 + `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`）——共用一个策略对象，没有
+「webfetch 关了 ingest 还开着」的缝。代理环境只是对子进程的「请求」，真正能拒绝的只有 OS 沙箱；
+`harness doctor` 的 `plugin-egress` 一行按平台如实说明（Windows 没有 OS 网络沙箱，标 warn）。
 地址层防护（loopback/私网/云元数据）仍由 `web` 的拨号检查负责：策略管名字，拨号管地址。
 
 **密钥**：`secret://env|file|cmd|keychain` 让配置文件只写来源。解析出的每个值都进

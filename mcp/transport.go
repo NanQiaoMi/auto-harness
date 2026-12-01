@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/NanQiaoMi/auto-harness/egress"
 )
 
 // Transport carries JSON-RPC messages between the client and a server.
@@ -216,12 +219,111 @@ type HTTPTransport struct {
 	nextID    int
 }
 
+// HTTPTransportOptions configures a streamable HTTP transport.
+type HTTPTransportOptions struct {
+	// Headers are sent with every request.
+	Headers map[string]string
+	// Policy decides which hosts may be reached. A nil policy, or an
+	// empty one, means no check — the same state as a policy that was
+	// never configured.
+	Policy *egress.Policy
+	// DialContext replaces the base dialer. It exists so a test can
+	// count connections and prove a refused host never reached the
+	// socket.
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
 // NewHTTPTransport creates a transport for a streamable HTTP server.
 func NewHTTPTransport(url string, headers map[string]string) *HTTPTransport {
-	return &HTTPTransport{
+	return NewHTTPTransportWithOptions(url, HTTPTransportOptions{Headers: headers})
+}
+
+// NewHTTPTransportWithOptions creates a transport that enforces the
+// outbound policy on every request, every redirect hop and every dial.
+//
+// All three layers are the same decision, asked at the three places a
+// request can leave the process: the request URL is the unit the model
+// thinks in, the redirect is the hop the server chooses, and the dial is
+// the socket. A dial-only check would miss a transport that resolves
+// differently; a request-only check would rely on the transport calling
+// back for every hop. With no policy the client is left exactly as it
+// was, so an unconfigured harness keeps its historical behavior.
+func NewHTTPTransportWithOptions(url string, opts HTTPTransportOptions) *HTTPTransport {
+	transport := &HTTPTransport{
 		url:     url,
-		headers: headers,
+		headers: opts.Headers,
 		client:  &http.Client{Timeout: 120 * time.Second},
+	}
+	guard := opts.Policy.DialControl()
+	if guard == nil && opts.DialContext == nil {
+		return transport
+	}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		base = &http.Transport{}
+	}
+	cloned := base.Clone()
+	dial := opts.DialContext
+	if dial == nil {
+		dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		dial = dialer.DialContext
+	}
+	cloned.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if guard != nil {
+			if err := guard(network, address); err != nil {
+				return nil, err
+			}
+		}
+		return dial(ctx, network, address)
+	}
+	transport.client.Transport = &policyTransport{base: cloned, policy: opts.Policy}
+	if guard != nil {
+		transport.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			// The default limit is ten hops; installing a hook replaces
+			// it, so it is restated here rather than silently lost.
+			if len(via) >= 10 {
+				return fmt.Errorf("mcp: stopped after 10 redirects")
+			}
+			if err := opts.Policy.CheckURL(req.URL.String()); err != nil {
+				return fmt.Errorf("mcp: redirect to %s: %w", req.URL.Host, err)
+			}
+			return nil
+		}
+	}
+	return transport
+}
+
+// policyTransport checks each request's destination before it is
+// written.
+//
+// A request and a socket are not one thing: a connection reused across
+// hosts, a configured proxy, or a transport replaced later would bypass a
+// dial-only check, and a redirect is a new request. The request is
+// checked, and then the dial is checked again.
+type policyTransport struct {
+	base   http.RoundTripper
+	policy *egress.Policy
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t *policyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL == nil {
+		return nil, fmt.Errorf("mcp: a request without a URL cannot be checked")
+	}
+	if err := t.policy.CheckURL(req.URL.String()); err != nil {
+		return nil, fmt.Errorf("mcp: %s refused: %w", req.URL.Host, err)
+	}
+	return t.base.RoundTrip(req)
+}
+
+// CloseIdleConnections releases the base transport's idle connections.
+//
+// http.Client.CloseIdleConnections only reaches the transport it is
+// given, so a wrapper that did not forward the call would keep the pools
+// alive for the life of the process.
+func (t *policyTransport) CloseIdleConnections() {
+	if closer, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
 	}
 }
 
@@ -345,4 +447,14 @@ func parseSSE(data []byte) (*Response, error) {
 }
 
 // Close releases the transport.
-func (t *HTTPTransport) Close() error { return nil }
+//
+// A guarded client owns its own transport (the policy hook is installed
+// on a clone), so its idle connections are closed here rather than left
+// behind: a session that reconnects to twenty servers should not keep
+// twenty connection pools.
+func (t *HTTPTransport) Close() error {
+	if t.client != nil {
+		t.client.CloseIdleConnections()
+	}
+	return nil
+}

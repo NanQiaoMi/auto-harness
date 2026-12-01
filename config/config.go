@@ -506,6 +506,12 @@ func merge(dst *Config, src Config) {
 	if src.Knowledge != nil {
 		dst.Knowledge = dst.Knowledge.Merge(src.Knowledge)
 	}
+	// The network policy is a file-level setting; dropping it here would
+	// leave the harness enforcing a policy nobody configured and, worse,
+	// silently not enforcing the one the file asks for.
+	if src.Egress != nil {
+		dst.Egress = src.Egress
+	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns
 	}
