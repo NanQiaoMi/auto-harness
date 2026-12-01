@@ -140,6 +140,16 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "config" {
+		code, err := runConfigCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness config: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	var (
 		modelFlag        = flag.String("model", "", "model ID (default: config or claude-sonnet-5-5)")
 		providerFlag     = flag.String("provider", "", "provider: openai | anthropic (default: inferred from model)")

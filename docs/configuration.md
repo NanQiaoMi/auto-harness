@@ -6,6 +6,9 @@
 
 > 迁移自根 `README.md`「配置」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
 
+
+> **格式版本**：配置带 `version` 字段（缺失视为 1，当前为 2）。加载只会**只读迁移**，不会改写你的文件；要写回请显式跑 `harness config migrate`（先备份 `config.json.bak.<时间戳>`，再用临时文件 + rename 原子替换）。来自更新版本 harness 的配置会被明确拒绝，而不是猜着读。详见 [config.md](config.md)。
+
 ### 配置
 
 优先级：内置默认 < `~/.harness/config.json` < 环境变量 < CLI flag。

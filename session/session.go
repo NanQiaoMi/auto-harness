@@ -134,9 +134,11 @@ func newSession(dir, model, parentSession, name string) (*Session, error) {
 
 // Load opens an existing session by ID.
 //
-// Both the current tree format (v2) and the legacy linear format (v1)
-// are accepted; a v1 file is migrated in memory and rewritten on the
-// next append.
+// The first line decides the format. A header that declares a version
+// is read with the rules of that version; a header without the key is
+// the current format, and a file that opens with a kind-keyed record is
+// the legacy linear format (v1). In every case the in-memory session is
+// the current format, and the file itself is never rewritten by Load.
 func Load(dir, id string) (*Session, error) {
 	if dir == "" {
 		dir = DefaultDir()
@@ -158,6 +160,7 @@ func Load(dir, id string) (*Session, error) {
 	var legacy []llm.Message
 	legacyHeader := Header{}
 	legacyFirst := true
+	first := true
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
@@ -176,15 +179,31 @@ func Load(dir, id string) (*Session, error) {
 		}
 		switch {
 		case probe.Type == "session":
+			// The header is the first record of a tree-format file. A
+			// second one would silently reset the tree, so it is an error
+			// rather than a fresh start.
+			if !first {
+				return nil, fmt.Errorf("session %s: line %d: header after the first record", id, lineNo)
+			}
 			var h Header
 			if err := json.Unmarshal([]byte(line), &h); err != nil {
 				return nil, fmt.Errorf("session %s: line %d: bad header: %w", id, lineNo, err)
 			}
-			s.tree = NewTree(h)
+			if err := checkHeaderVersion(id, lineNo, h); err != nil {
+				return nil, err
+			}
+			legacyHeader = h
 			s.Meta.ID = h.ID
 			s.Meta.CreatedAt = h.Timestamp
 			s.Meta.ParentSession = h.ParentSession
-			legacyHeader = h
+			// A version 1 header announces the linear format: its records
+			// are kind-keyed, so the tree is built from them after the
+			// scan, not from this header.
+			if h.Version != VersionLinear {
+				// The file may be older, the in-memory tree is current.
+				h.Version = VersionTree
+				s.tree = NewTree(h)
+			}
 		case probe.Type != "":
 			// A tree entry.
 			if s.tree == nil {
@@ -199,6 +218,9 @@ func Load(dir, id string) (*Session, error) {
 				s.Meta.Name = e.Name
 			}
 		case probe.Kind == "meta":
+			if s.tree != nil {
+				return nil, fmt.Errorf("session %s: line %d: legacy record in a tree-format session", id, lineNo)
+			}
 			// Legacy v1 meta record.
 			var rec struct {
 				Meta *Meta `json:"meta"`
@@ -211,6 +233,9 @@ func Load(dir, id string) (*Session, error) {
 			}
 			legacyFirst = false
 		case probe.Kind == "message":
+			if s.tree != nil {
+				return nil, fmt.Errorf("session %s: line %d: legacy record in a tree-format session", id, lineNo)
+			}
 			var rec struct {
 				Message *llm.Message `json:"message"`
 			}
@@ -224,6 +249,7 @@ func Load(dir, id string) (*Session, error) {
 		default:
 			return nil, fmt.Errorf("session %s: line %d: unknown record", id, lineNo)
 		}
+		first = false
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("session %s: %w", id, err)
@@ -231,7 +257,7 @@ func Load(dir, id string) (*Session, error) {
 
 	if s.tree == nil {
 		// A legacy linear session: migrate it into a tree.
-		if legacyFirst && len(legacy) == 0 {
+		if legacyFirst && len(legacy) == 0 && legacyHeader.Type == "" {
 			return nil, fmt.Errorf("session %s: empty transcript", id)
 		}
 		h := Header{
@@ -260,6 +286,31 @@ func Load(dir, id string) (*Session, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// checkHeaderVersion validates the format version a session header
+// declares.
+//
+// Only versions this build knows are accepted. A newer file read with
+// older rules loses entries or invents them, so it is refused rather
+// than guessed at.
+func checkHeaderVersion(id string, lineNo int, h Header) error {
+	switch {
+	case h.Version == 0 || h.Version == VersionTree:
+		// No key, or the current format. A headerless file is the
+		// legacy format and is handled before reaching here.
+		return nil
+	case h.Version == VersionLinear:
+		// A version 1 header: its records are kind-keyed and are
+		// migrated into the tree below, exactly like a headerless v1
+		// file.
+		return nil
+	case h.Version > VersionTree:
+		return fmt.Errorf("session %s: line %d: this session is from a newer harness: file format version %d, this build reads up to %d",
+			id, lineNo, h.Version, VersionTree)
+	default:
+		return fmt.Errorf("session %s: line %d: format version %d is not valid", id, lineNo, h.Version)
+	}
 }
 
 // open opens the backing file for appending. When create is set, the
