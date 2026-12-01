@@ -211,7 +211,7 @@ func (s *Server) startA2ATask(request a2aRequest) (Task, *rpcError) {
 		s.metrics.runsFailed.Add(1)
 		return Task{}, &rpcError{Code: -32603, Message: err.Error()}
 	}
-	state := s.runs.add(run)
+	state := s.runs.add(run, runMeta{kind: "a2a", prompt: summarizePrompt(prompt.String())})
 	s.metrics.a2aTasks.Add(1)
 	go s.pump(state)
 	return Task{ID: run.ID(), Status: TaskStatus{State: TaskSubmitted}}, nil

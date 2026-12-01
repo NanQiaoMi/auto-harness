@@ -655,7 +655,14 @@ curl -N -H 'Authorization: Bearer …' http://127.0.0.1:8080/v1/runs/<id>/events
 
 两条设计要点：**运行属于服务而不是发起它的 POST**（把请求 ctx 交给运行会在客户端收到
 202 的瞬间取消它——实测踩过，有回归测试）；**审批 fail-closed**（超时、运行结束、服务
-停机、传输失败都判否，与「无交互会话就拒绝」同一条规则）。细节见 [docs/serve.md](docs/serve.md)。
+停机、传输失败都判否，与「无交互会话就拒绝」同一条规则）。
+
+**运行元数据落盘**（`~/.harness/runs/runs.jsonl`，一行一次快照，也可用 `-runs-dir` 换
+目录、`-no-run-log` 关掉）：重启后 `GET /v1/runs` 仍列出历史运行，仍标记为 `running` 的记录
+改判 `interrupted`（进程死了，不是正常结束），历史运行**只读**——`abort` / `prompt` /
+`events` 一律 410，`GET /v1/runs/{id}` 照常可读。事件流不复制一份：它本来就在会话文件
+里。追加式写入 + 逐行解析，`kill -9` 最多丢最后一行，坏行跳过并计入
+`harness_run_log_skipped_total`。细节见 [docs/serve.md](docs/serve.md)。
 
 ### SSH 执行器：在远端机器上干活（[executor/ssh.go](executor/ssh.go)、[docs/ssh-executor.md](docs/ssh-executor.md)）
 

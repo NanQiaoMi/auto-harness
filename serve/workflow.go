@@ -54,6 +54,18 @@ func (w workflowAsRun) Prompt(ctx context.Context, text string) error {
 	return fmt.Errorf("a workflow takes no follow-up prompts")
 }
 
+// workflowLabel is what the journal keeps about a workflow: its name, not its
+// definition. The definition can be large and belongs to the caller.
+func workflowLabel(definition json.RawMessage) string {
+	var header struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(definition, &header); err != nil {
+		return ""
+	}
+	return summarizePrompt(header.Name)
+}
+
 // handleStartWorkflow accepts one definition and starts it.
 func (s *Server) handleStartWorkflow(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Workflows == nil {
@@ -80,7 +92,7 @@ func (s *Server) handleStartWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	state := s.runs.add(workflowAsRun{inner: run})
+	state := s.runs.add(workflowAsRun{inner: run}, runMeta{kind: "workflow", prompt: workflowLabel(request.Definition)})
 	s.metrics.workflowsStarted.Add(1)
 	go s.pump(state)
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -187,14 +199,20 @@ var workflowOpenAPI = map[string]any{
 				map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
 				map[string]any{"name": "from", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 0}},
 			},
-			"responses": map[string]any{"200": map[string]any{"description": "event stream"}},
+			"responses": map[string]any{
+				"200": map[string]any{"description": "event stream"},
+				"410": historyGone,
+			},
 		},
 	},
 	"/v1/workflows/{id}/abort": map[string]any{
 		"post": map[string]any{
 			"summary":    "Stop a workflow run.",
 			"parameters": []any{map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
-			"responses":  map[string]any{"202": map[string]any{"description": "aborting"}},
+			"responses": map[string]any{
+				"202": map[string]any{"description": "aborting"},
+				"410": historyGone,
+			},
 		},
 	},
 }

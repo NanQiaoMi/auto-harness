@@ -42,6 +42,9 @@ const (
 	recordBuffer = 4096
 	// heartbeat keeps a quiet SSE connection alive through proxies.
 	heartbeat = 20 * time.Second
+	// settleTimeout bounds how long Close waits for the run pumps to journal
+	// their ending before it records the stragglers as interrupted.
+	settleTimeout = 3 * time.Second
 )
 
 // Result is how a run ended.
@@ -114,6 +117,11 @@ type Options struct {
 	// Workflows starts workflow runs. Nil disables the /v1/workflows
 	// endpoints, which then answer 503 instead of pretending to work.
 	Workflows WorkflowBackend
+	// RunsDir is the directory of the run metadata journal; the file inside
+	// it is RunLogFile. Empty disables persistence, which is the library
+	// default: an embedding program should not write into someone's home
+	// directory unasked. The CLI opts in with DefaultRunsDir.
+	RunsDir string
 	// Now is injectable for tests.
 	Now func() time.Time
 }
@@ -125,6 +133,9 @@ type Server struct {
 	runs      *runStore
 	approvals *approvalStore
 	metrics   *metrics
+	// journalErr is why run persistence is off when it was asked for and
+	// could not be opened. The server keeps working without it.
+	journalErr error
 
 	mu     sync.Mutex
 	closed bool
@@ -155,9 +166,26 @@ func New(opts Options) *Server {
 		approvals: newApprovalStore(opts.ApprovalTimeout, opts.Now),
 		metrics:   &metrics{started: opts.Now()},
 	}
+	if opts.RunsDir != "" {
+		journal, entries, err := openRunLog(opts.RunsDir)
+		if err != nil {
+			// A journal that cannot be opened must not stop the server:
+			// runs still work, they are only not recoverable. The CLI tells
+			// the operator through JournalError.
+			server.journalErr = err
+		} else {
+			server.runs.journal = journal
+			server.runs.restore(entries, opts.Now)
+		}
+	}
 	server.routes()
 	return server
 }
+
+// JournalError reports why run persistence is off, when it was requested and
+// could not be opened. Nil means persistence is either working or disabled on
+// purpose.
+func (s *Server) JournalError() error { return s.journalErr }
 
 // Handler returns the HTTP handler, wrapped in the auth middleware.
 func (s *Server) Handler() http.Handler {
@@ -208,11 +236,16 @@ func (s *Server) Close() {
 	s.closed = true
 	s.mu.Unlock()
 	s.cancel()
-	for _, run := range s.runs.all() {
-		run.Abort("server shutdown")
-		_ = run.Close()
+	for _, state := range s.runs.states() {
+		state.run.Abort("server shutdown")
+		_ = state.run.Close()
 	}
 	s.approvals.cancelAll("server shutdown")
+	// The terminal journal line is written by the run pump, so give it a
+	// moment before the journal goes away; whatever is still running after
+	// that did not finish and is recorded as interrupted.
+	s.runs.settle(settleTimeout, s.opts.Now)
+	s.runs.closeJournal()
 }
 
 // routes wires the endpoints.
@@ -279,7 +312,7 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	state := s.runs.add(run)
+	state := s.runs.add(run, runMeta{prompt: summarizePrompt(request.Prompt)})
 	s.metrics.runsStarted.Add(1)
 	go s.pump(state)
 	writeJSON(w, http.StatusAccepted, map[string]any{
@@ -298,7 +331,10 @@ func (s *Server) pump(state *runState) {
 	}
 	<-state.run.Done()
 	result := state.run.Result()
-	state.setResult(result)
+	state.setResult(result, s.opts.Now())
+	// The ending is on disk before the stream is closed: a client that saw
+	// the end frame can restart the server and still find the run.
+	s.runs.persist(state.entry())
 	s.metrics.eventsSent.Add(int64(state.count()))
 	if result.Error != "" {
 		s.metrics.runsFailed.Add(1)
@@ -308,6 +344,20 @@ func (s *Server) pump(state *runState) {
 	// A finished run denies whatever it was still waiting for: a question
 	// from a dead run can never be answered usefully.
 	s.approvals.cancelRun(state.run.ID(), "run finished")
+}
+
+// rejectHistory answers 410 for a run adopted from the journal.
+//
+// A restored run has no backend: there is nothing to abort, nothing to prompt,
+// and its records live in the session file. 410 Gone states the difference
+// between "this run has finished" (409) and "this run is not ours any more".
+// It reports whether it wrote the response.
+func (s *Server) rejectHistory(w http.ResponseWriter, state *runState) bool {
+	if !state.isHistory() {
+		return false
+	}
+	writeError(w, http.StatusGone, ErrRunHistory.Error())
+	return true
 }
 
 // handleListRuns lists the runs the server knows.
@@ -339,6 +389,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	state, ok := s.runs.get(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	// A restored run has no records here: the stream is in the session file.
+	if s.rejectHistory(w, state) {
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -404,6 +458,9 @@ func (s *Server) handleAbort(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such run")
 		return
 	}
+	if s.rejectHistory(w, state) {
+		return
+	}
 	state.run.Abort("aborted over http")
 	s.approvals.cancelRun(state.run.ID(), "run aborted")
 	writeJSON(w, http.StatusAccepted, map[string]any{"id": state.run.ID(), "aborting": true})
@@ -414,6 +471,11 @@ func (s *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	state, ok := s.runs.get(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, "no such run")
+		return
+	}
+	// Refuse before reading the body: a client must not have to send a prompt
+	// to learn that this run cannot take one.
+	if s.rejectHistory(w, state) {
 		return
 	}
 	var body struct {
@@ -493,6 +555,9 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "# TYPE harness_workflows_started_total counter\nharness_workflows_started_total %d\n", s.metrics.workflowsStarted.Load())
 	fmt.Fprintf(w, "# TYPE harness_a2a_tasks_total counter\nharness_a2a_tasks_total %d\n", s.metrics.a2aTasks.Load())
 	fmt.Fprintf(w, "# TYPE harness_runs_live gauge\nharness_runs_live %d\n", s.runs.liveCount())
+	fmt.Fprintf(w, "# TYPE harness_runs_restored gauge\nharness_runs_restored %d\n", s.runs.historyCount())
+	fmt.Fprintf(w, "# TYPE harness_run_log_skipped_total counter\nharness_run_log_skipped_total %d\n", s.runs.skippedLines())
+	fmt.Fprintf(w, "# TYPE harness_run_log_errors_total counter\nharness_run_log_errors_total %d\n", s.runs.logErrors())
 	fmt.Fprintf(w, "# TYPE harness_approvals_pending gauge\nharness_approvals_pending %d\n", s.approvals.pendingCount())
 	fmt.Fprintf(w, "# TYPE harness_uptime_seconds counter\nharness_uptime_seconds %.0f\n", s.opts.Now().Sub(s.metrics.started).Seconds())
 }
