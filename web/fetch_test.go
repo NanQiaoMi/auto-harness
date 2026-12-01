@@ -129,6 +129,12 @@ func TestFetchRefusesPrivateAndLoopback(t *testing.T) {
 	}))
 	defer server.Close()
 
+	// A developer machine often runs a local proxy. It must only exempt
+	// its own host:port, never the loopback target below.
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:3128")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+	t.Setenv("NO_PROXY", "")
+
 	fetcher := NewFetcher(FetchOptions{Timeout: 2 * time.Second})
 	for _, target := range []string{server.URL, strings.Replace(server.URL, "127.0.0.1", "localhost", 1)} {
 		_, err := fetcher.Fetch(context.Background(), target)
@@ -242,11 +248,17 @@ func TestFetchRejectsBinaryContent(t *testing.T) {
 	}
 }
 
-func TestProxyHostsAreExempt(t *testing.T) {
+func TestProxyAddressesAreExempt(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:3128")
 	t.Setenv("HTTPS_PROXY", "https://proxy.example:8443")
-	hosts := proxyHostSet()
-	if !hosts["127.0.0.1"] || !hosts["proxy.example"] {
-		t.Fatalf("proxy hosts = %v", hosts)
+	t.Setenv("ALL_PROXY", "")
+	addrs := proxyAddressSet()
+	if !addrs["127.0.0.1:3128"] || !addrs["proxy.example:8443"] {
+		t.Fatalf("proxy addresses = %v", addrs)
+	}
+	// The host alone must not be exempt: that is the bug where a local
+	// proxy made every loopback port reachable.
+	if addrs["127.0.0.1"] {
+		t.Fatalf("the bare host is exempt: %v", addrs)
 	}
 }

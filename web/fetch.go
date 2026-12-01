@@ -31,6 +31,10 @@ type FetchOptions struct {
 	AllowPrivate bool
 	// UserAgent identifies the harness to the site.
 	UserAgent string
+	// Allow, when set, decides whether a URL may be fetched at all. It is
+	// consulted for the initial URL and for every redirect hop, so a policy
+	// cannot be bypassed with a 302.
+	Allow func(rawURL string) error
 }
 
 // Defaults for a Fetcher.
@@ -99,7 +103,7 @@ func NewFetcher(opts FetchOptions) *Fetcher {
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = http.ProxyFromEnvironment
-	transport.DialContext = safeDialContext(opts, proxyHostSet())
+	transport.DialContext = safeDialContext(opts, proxyAddressSet())
 	f := &Fetcher{opts: opts, cache: map[string]cachedPage{}}
 	f.client = &http.Client{
 		Transport: transport,
@@ -110,6 +114,11 @@ func NewFetcher(opts FetchOptions) *Fetcher {
 			}
 			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
 				return fmt.Errorf("web: redirect to unsupported scheme %q", req.URL.Scheme)
+			}
+			if f.opts.Allow != nil {
+				if err := f.opts.Allow(req.URL.String()); err != nil {
+					return fmt.Errorf("web: redirect: %w", err)
+				}
 			}
 			return nil
 		},
@@ -124,6 +133,11 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Page, error) {
 	target, err := validateURL(rawURL)
 	if err != nil {
 		return Page{}, err
+	}
+	if f.opts.Allow != nil {
+		if err := f.opts.Allow(target.String()); err != nil {
+			return Page{}, fmt.Errorf("web: %w", err)
+		}
 	}
 	key := target.String()
 	if page, ok := f.cached(key); ok {
@@ -299,7 +313,7 @@ func toValidUTF8(body []byte) string {
 // safeDialContext resolves the target and refuses private addresses
 // before connecting. Connecting to the checked IP, rather than letting
 // the resolver answer again, also closes the DNS-rebinding window.
-func safeDialContext(opts FetchOptions, proxyHosts map[string]bool) func(ctx context.Context, network, address string) (net.Conn, error) {
+func safeDialContext(opts FetchOptions, proxyAddrs map[string]bool) func(ctx context.Context, network, address string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -307,9 +321,10 @@ func safeDialContext(opts FetchOptions, proxyHosts map[string]bool) func(ctx con
 			return nil, fmt.Errorf("web: %w", err)
 		}
 		// A proxy is operator-configured through the environment; its
-		// address is internal by design and is not a target the model
-		// chose.
-		if opts.AllowPrivate || proxyHosts[strings.ToLower(host)] {
+		// own address is internal by design and is not a target the
+		// model chose. The match is host:port so the exemption cannot
+		// widen into "every port on the proxy's host".
+		if opts.AllowPrivate || proxyAddrs[strings.ToLower(net.JoinHostPort(host, port))] {
 			return dialer.DialContext(ctx, network, address)
 		}
 		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -377,10 +392,15 @@ func blockedAddress(addr netip.Addr) bool {
 	return false
 }
 
-// proxyHostSet collects the hosts of the proxy variables the transport
-// honours, so a proxy on a private network is not mistaken for a
+// proxyAddressSet collects the host:port of the proxy variables the
+// transport honours, so a proxy on a private network is not mistaken for a
 // private target.
-func proxyHostSet() map[string]bool {
+//
+// The exemption is keyed by the proxy's full address, not its host: a
+// proxy listening on 127.0.0.1:3128 must not make every loopback port
+// reachable, or the guard would exempt the harness's own services from
+// SSRF checks whenever a developer runs a local proxy.
+func proxyAddressSet() map[string]bool {
 	out := map[string]bool{}
 	for _, name := range []string{
 		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
@@ -390,9 +410,19 @@ func proxyHostSet() map[string]bool {
 		if raw == "" {
 			continue
 		}
-		if parsed, err := url.Parse(raw); err == nil && parsed.Hostname() != "" {
-			out[strings.ToLower(parsed.Hostname())] = true
+		parsed, err := url.Parse(raw)
+		if err != nil || parsed.Hostname() == "" {
+			continue
 		}
+		port := parsed.Port()
+		if port == "" {
+			if strings.EqualFold(parsed.Scheme, "https") {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		out[strings.ToLower(net.JoinHostPort(parsed.Hostname(), port))] = true
 	}
 	return out
 }
