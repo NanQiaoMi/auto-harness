@@ -3,7 +3,7 @@
   "name": "docs",
   "description": "Documentation work from local sources and the public web",
   "max_turns": 30,
-  "tools": ["read", "write", "edit", "grep", "webfetch", "knowledge_search", "todo"],
+  "tools": ["read", "write", "edit", "grep", "document", "webfetch", "knowledge_search", "todo"],
   "mcp_servers": [],
   "context": {
     "compact_at": 0.7,

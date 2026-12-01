@@ -3,7 +3,7 @@
   "name": "data",
   "description": "Local dataset work with shell, files and stored knowledge",
   "max_turns": 40,
-  "tools": ["bash", "read", "write", "edit", "grep", "knowledge_search", "todo"],
+  "tools": ["bash", "read", "write", "edit", "grep", "document", "knowledge_search", "todo"],
   "mcp_servers": [],
   "context": {
     "compact_at": 0.7,
