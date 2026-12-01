@@ -79,6 +79,10 @@ type Profile struct {
 	// Environment overrides the environment probe for this profile: the
 	// prompt block and its probe budget.
 	Environment *config.EnvironmentConfig `json:"environment,omitempty"`
+	// ToolDirs adds directories of declarative tool manifests for this
+	// profile. They load before the shared directories, so a profile can
+	// pin one version of a tool.
+	ToolDirs []string `json:"tool_dirs,omitempty"`
 	// Verification enables and configures the post-change project
 	// checks. A present block replaces the global configuration.
 	Verification *config.VerificationConfig `json:"verification,omitempty"`
@@ -467,6 +471,9 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Environment != nil {
 		cfg.Environment = cfg.Environment.Merge(p.Environment)
+	}
+	if len(p.ToolDirs) > 0 {
+		cfg.ToolDirs = append(append([]string{}, p.ToolDirs...), cfg.ToolDirs...)
 	}
 	if p.Verification != nil {
 		cfg.Verification = p.Verification

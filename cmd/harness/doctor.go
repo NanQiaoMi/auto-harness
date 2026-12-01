@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -49,6 +50,7 @@ func runDoctor(cfg *config.Config, workdir string, asJSON bool) int {
 		checkMCP(workdir),
 		checkPlugins(),
 		checkPacks(),
+		checkDocuments(),
 		checkEnvironment(cfg, workdir),
 		checkWorkspace(workdir),
 	}
@@ -268,6 +270,39 @@ func checkPacks() doctorCheck {
 		return doctorCheck{Name: "packs", Status: "warn", Detail: detail + "; " + strings.Join(warnings, "; ")}
 	}
 	return doctorCheck{Name: "packs", Status: "ok", Detail: detail}
+}
+
+// checkDocuments reports whether the optional PDF backends are
+// installed. Office extraction is built in, so a missing PDF tool is a
+// warning, not a failure: the harness still runs, and the document tool
+// returns the same install hint when the model asks for a PDF.
+func checkDocuments() doctorCheck {
+	textTool := firstAvailableBinary("pdftotext", "mutool")
+	renderTool := firstAvailableBinary("pdftoppm", "mutool")
+	switch {
+	case textTool != "" && renderTool != "":
+		return doctorCheck{Name: "documents", Status: "ok",
+			Detail: fmt.Sprintf("PDF text: %s; PDF pages: %s; Office extraction built in", textTool, renderTool)}
+	case textTool == "" && renderTool == "":
+		return doctorCheck{Name: "documents", Status: "warn",
+			Detail: "no PDF tools found; install poppler or mupdf-tools (see docs/documents.md); Office extraction still works"}
+	default:
+		missing := "rendering"
+		if textTool == "" {
+			missing = "text extraction"
+		}
+		return doctorCheck{Name: "documents", Status: "warn",
+			Detail: fmt.Sprintf("%s is unavailable; install poppler or mupdf-tools (see docs/documents.md)", missing)}
+	}
+}
+
+func firstAvailableBinary(names ...string) string {
+	for _, name := range names {
+		if _, err := exec.LookPath(name); err == nil {
+			return name
+		}
+	}
+	return ""
 }
 
 func checkWorkspace(workdir string) doctorCheck {

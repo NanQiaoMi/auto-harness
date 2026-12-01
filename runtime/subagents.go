@@ -121,6 +121,10 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	// writes the shared store and may fetch the network. A child may
 	// still search and list what the parent ingested.
 	_ = childRegistry.Unregister("knowledge_ingest")
+	// The forge installs into the user's tool directory and registers the
+	// result in its own registry. A child must not write the shared
+	// directory while another child (or the parent) is reading it.
+	_ = childRegistry.Unregister("tool_forge")
 	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
 		return orchestrator.Prepared{}, err
 	}
@@ -278,6 +282,7 @@ func replaceAgentTools(registry *tools.Registry, workspace string, checkpointMgr
 		tools.NewGrepTool(childExec, workspace),
 		tools.NewRepoMapTool(childExec, workspace),
 		tools.NewApplyPatchTool(childExec, workspace),
+		tools.NewDocumentTool(childExec, workspace),
 		gitkit.NewGitTool(workspace),
 		gitkit.NewCheckpointTool(checkpointMgr),
 	} {

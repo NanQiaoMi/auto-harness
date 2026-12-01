@@ -46,6 +46,40 @@ func TestCheckProviderWarnsWithoutKey(t *testing.T) {
 	}
 }
 
+func TestCheckDocumentsWarnsWithoutPDFTools(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	check := checkDocuments()
+	if check.Status != "warn" || !strings.Contains(check.Detail, "no PDF tools") {
+		t.Fatalf("check = %+v", check)
+	}
+}
+
+func TestCheckDocumentsReportsPartialTools(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pdftotext"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	check := checkDocuments()
+	if check.Status != "warn" || !strings.Contains(check.Detail, "rendering") {
+		t.Fatalf("check = %+v", check)
+	}
+}
+
+func TestCheckDocumentsReportsAvailableTools(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"pdftotext", "pdftoppm"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	check := checkDocuments()
+	if check.Status != "ok" || !strings.Contains(check.Detail, "pdftotext") || !strings.Contains(check.Detail, "pdftoppm") {
+		t.Fatalf("check = %+v", check)
+	}
+}
+
 func TestCheckWorkspaceDetectsGit(t *testing.T) {
 	dir := t.TempDir()
 	check := checkWorkspace(dir)

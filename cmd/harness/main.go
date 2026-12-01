@@ -35,6 +35,26 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "plugin" {
+		code, err := runPluginScaffoldCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness plugin: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tool" {
+		code, err := runToolCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness tool: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "pack" {
 		code, err := runPackCommand(os.Args[2:])
 		if err != nil {
