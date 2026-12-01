@@ -27,6 +27,7 @@ options:
   -tools <list>       comma-separated tool names, or "all" (default: the
                       read-oriented set below)
   -agent              also expose ask_harness: run this harness with a prompt
+                      (optional timeout_seconds, capped by -timeout)
   -allow-shell        permit bash and process in the exposure list
   -workdir <path>     project root (default: current directory)
   -model <id>         model for the runtime behind the tools
@@ -99,7 +100,7 @@ func runMCPServeCommand(args []string) (int, error) {
 		return 1, err
 	}
 	if *withAgent {
-		exposed = append(exposed, agentTool(rt))
+		exposed = append(exposed, agentTool(rt, time.Duration(*timeout)*time.Second))
 	}
 	if len(exposed) == 0 {
 		return 1, fmt.Errorf("nothing to expose: every selected tool is missing")
@@ -219,40 +220,23 @@ func adaptTool(tool *tools.Tool, callTimeout time.Duration) mcp.ServerTool {
 }
 
 // agentTool exposes the whole agent as one MCP tool: a client that wants
-// multi-step work calls it with a prompt.
-func agentTool(rt *harnessruntime.Runtime) mcp.ServerTool {
-	return mcp.ServerTool{
-		Name:        "ask_harness",
-		Title:       "Run the harness agent",
-		Description: "Run this coding agent with a prompt and return its final answer. Use it for multi-step work; single tool calls are cheaper.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"prompt": map[string]any{"type": "string", "description": "What to do."},
-			},
-			"required": []any{"prompt"},
-		},
-		Call: func(ctx context.Context, args map[string]any) (mcp.ServerToolResult, error) {
-			prompt, _ := args["prompt"].(string)
-			if strings.TrimSpace(prompt) == "" {
-				return mcp.ServerToolResult{
-					Content: []mcp.Content{{Type: "text", Text: "prompt is required"}},
-					IsError: true,
-				}, nil
-			}
-			// A long agent run must still end: the client's deadline is
-			// usually shorter than the run.
-			runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-			defer cancel()
-			result, err := rt.Agent.RunWithImages(runCtx, prompt, nil)
+// multi-step work calls it with a prompt. callTimeout is the server's
+// -timeout: it is both the default budget and the ceiling for the optional
+// per-call timeout_seconds argument.
+func agentTool(rt *harnessruntime.Runtime, callTimeout time.Duration) mcp.ServerTool {
+	return mcp.NewAskTool(mcp.AskToolOptions{
+		DefaultTimeout: callTimeout,
+		MaxTimeout:     callTimeout,
+		Ask: func(ctx context.Context, prompt string) (string, error) {
+			result, err := rt.Agent.RunWithImages(ctx, prompt, nil)
 			if err != nil {
-				return mcp.ServerToolResult{}, err
+				return "", err
 			}
 			text := result.Final
 			if strings.TrimSpace(text) == "" {
 				text = "(the agent finished without a final message: " + string(result.StopReason) + ")"
 			}
-			return mcp.TextResult(text), nil
+			return text, nil
 		},
-	}
+	})
 }

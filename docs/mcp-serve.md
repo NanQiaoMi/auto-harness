@@ -19,7 +19,7 @@ harness mcp-serve -agent               # 额外暴露 ask_harness
 | 默认 | `read`、`grep`、`repo_map`、`webfetch`、`websearch`、`document`、`knowledge_search`、`knowledge_list`、`memory_search`（本 build 缺的自动略过） |
 | `-tools a,b` | 精确白名单；名字不存在 → 启动就报错（不是悄悄少一个工具） |
 | `-tools all` | 注册表里全部工具，但 `bash`/`process`/`tool_forge` 仍需 `-allow-shell` |
-| `-agent` | 追加 `ask_harness`：一句话驱动整个 agent，返回最终回答 |
+| `-agent` | 追加 `ask_harness`：一句话驱动整个 agent，返回最终回答；可选 `timeout_seconds`，上限是 `-timeout` |
 
 **为什么默认是读类**：`bash`、`process`、`tool_forge` 能跑用户能跑的任何东西。把它们
 暴露给另一个 agent，等于把「谁的权限」这个问题从「用户点同意」变成「对端模型决定」。
@@ -42,6 +42,37 @@ harness mcp-serve -agent               # 额外暴露 ask_harness
 
 工具内部 panic 会被 `safeCall` 接住并变成 `-32603`：一个坏工具不该带走整个 server。
 调用是**串行**的——这些工具共享一个工作区，客户端想要并行可以开多个连接。
+
+## 按调用超时（`ask_harness`）
+
+`ask_harness` 的 `timeout_seconds` 是**可选整数秒**，语义固定在工具层：
+
+| 传值 | 行为 |
+|---|---|
+| 省略 / `0` / 负数 | 用服务端默认，即 `-timeout`（CLI 默认 120 秒） |
+| `0 < 值 <= -timeout` | 本次调用用这个预算 |
+| 值 `> -timeout` | 钳到 `-timeout`，结果文本带 `clamped` 说明，`structuredContent` 同时给出 `requested_timeout_seconds` / `timeout_seconds` / `max_timeout_seconds` |
+| 字符串、小数、布尔、数组等 | 工具错误（`isError: true`，`structuredContent.error = "invalid_timeout"`），不会 panic，也不会开始运行 |
+
+超时用 `context.WithTimeout` 从调用方 context 派生。等待运行结束的协程通过一个带缓冲的
+channel 回报结果，调用方在 `ctx.Done()` 时立即返回，不会卡在「等 agent 收尾」；取消信号
+一发出，遵守 context 的运行就会退出，协程不会滞留在 channel 发送上。
+
+超时的结构化形状（文本内容同时给出同一句话）：
+
+```json
+{
+  "error": "timeout",
+  "message": "ask_harness timed out after 1s (requested 1s; server maximum 120s)",
+  "timeout_seconds": 1,
+  "requested_timeout_seconds": 1,
+  "default_timeout_seconds": 120,
+  "max_timeout_seconds": 120
+}
+```
+
+`-timeout` 本身不是正数时，`ask_harness` 退回 2 分钟兜底（普通工具维持原来的「不设
+单调用超时」语义），这样参数上限始终是一个确定的数。
 
 ## 一个真实回合
 
@@ -77,12 +108,15 @@ server**（把测试二进制当子进程跑 `Serve(os.Stdin, os.Stdout)`），�
   返回 `-32601`（客户端应该在 capabilities 里看到只有 tools 就不调用）。
 - 只支持 stdio：HTTP/SSE 传输的 server 端未实现。
 - 单连接、串行调用；没有 `list_changed` 通知（工具集在启动时固定）。
-- `ask_harness` 的预算固定 10 分钟，没有按调用传入的 timeout。
+- `ask_harness` 的预算跟随 `-timeout`（不再是固定的 10 分钟）；`-timeout <= 0` 时用
+  2 分钟兜底。超时只能取消遵守 context 的运行，第三方代码硬忽略 context 时协程要等它
+  自己返回。
 - 真实第三方宿主（Claude Desktop 等）未验证：验证手段是自己客户端 + 手工 stdio 回放。
 
 ## 测试
 
 ```bash
 go test ./mcp/ -run 'TestServer|TestClientTalksToOurServer'
+go test ./mcp/ -run 'Ask|Timeout' -v
 go test ./cmd/harness/ -run 'TestSelectServerTools|TestAdaptTool'
 ```
