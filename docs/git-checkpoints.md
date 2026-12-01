@@ -282,3 +282,57 @@ go vet ./...
 go test -count=1 ./...
 go test -race -count=1 ./...
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「内置 Git 与逐步回退」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+## 内置 Git 与逐步回退
+
+Git 仓库内默认启用工作区检查点：每次**修改型工具调用之前**先保存一份可恢复
+状态。`read`、只读 Git 子命令和 MCP 资源读取不触发快照；`bash`、`write`、
+`edit`、`git branch topic`、裸 `git stash` 等会触发。快照失败时工具不执行，
+不会出现“改了但退不回去”的情况。
+
+```text
+/checkpoints                 # 最近的检查点，带 [current] / safety 标记
+/checkpoints create before-refactor
+/rewind                      # 只回退工作区：回到当前状态之前的下一个检查点
+/rewind 2                    # 显式选择列表第 2 项
+/undo                        # 整回合撤销：工作区 + 会话分支回到本回合开始前
+/undo 2                      # 显式选择第 2 个检查点并撤销到它的回合边界
+```
+
+`/rewind` 和 `/undo` 的区别是“工作区”与“工作区 + 对话”：
+
+- `/rewind` 只恢复 Git 工作树、index、HEAD/refs 和 stash，会话历史不变。
+- `/undo` 在同样恢复工作区之后，把会话 leaf 移到该检查点绑定的
+  **本轮用户消息之前**。这样不会留下一条没有 tool result 的 assistant
+  tool call，模型也不会继续记得已被撤销的步骤。
+- 一个回合可能有多次工具调用；`/undo` 选该回合**最早**的检查点，
+  所以会回到第一次修改之前，而不是只撤销最后一次。只读回合没有工作区
+  检查点时，仍然只移动会话并明确报告 `workspace unchanged`。
+- 只有绑定了当前会话的检查点能整回合撤销；旧检查点没有 `sessionId` 时
+  仍可用 `/rewind`。每次 `/undo` 会先建 safety 检查点，所以
+  `/undo <safety-id>` 可以 redo。
+
+每个检查点保存：非忽略工作树、**精确 index**（包括 merge 冲突 stage）、
+HEAD/分支/detached 状态、本地分支/tag/远程跟踪 ref 等普通 refs，以及
+stash 栈和它的 reflog。恢复前会再建一个独立 safety 检查点，所以回退本身也能
+再回退。默认 `reset_head=true`；`checkpoint` 工具的 `reset_head:false`
+只恢复文件与 index。跨分支恢复会被允许，但拒绝改动另一个 worktree 正在
+checkout 的分支。
+
+模型侧对应 `git` 和 `checkpoint` 两个内置工具。`git` 的 `args` 是字符串
+数组，不经过 shell；支持 `stdin`（`git apply`、`commit -F -` 等）和仓库内
+相对 `workdir`。所有 Git 调用都关闭 pager/editor/终端提示，必须使用非交互
+形式。
+
+边界：忽略文件、`.git/config`、hooks、`FETCH_HEAD`、除 stash 外的 reflog、
+submodule 工作树、LFS 实际内容、split/sparse index、partial clone、空目录本身
+和工作区之外的副作用不在恢复范围；
+快照可能包含未跟踪文件里的本地密钥，`git push --mirror` / `git bundle --all`
+会把 `refs/harness/*` 一起带走。完整语义、存储格式、失败回滚和测试矩阵见
+[docs/git-checkpoints.md](git-checkpoints.md)。

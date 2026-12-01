@@ -101,3 +101,26 @@ provider 错误等），不再把模型原文截断后当作「不是 JSON」糊
 
 真实模型验收（各 provider 结构化输出命中率、修复成功率、网关降级覆盖率）仍需要
 对应 key 和真实流量，当前环境无法验证，不能声称已完成。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「结构化输出（[llm/structured.go](llm/structured.go)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 结构化输出（[llm/structured.go](llm/structured.go)）
+
+需要模型返回确定 JSON 的地方（评测 judge、初始计划生成）不再只靠提示词：
+`ChatRequest.ResponseSchema` 会把 JSON Schema 送到 provider 原生约束——OpenAI
+用 `response_format: json_schema`，Gemini 用 `response_schema`，Anthropic 用
+强制工具调用（合成 `structured_output` 工具 + `tool_choice`）。网关不支持原生
+字段时自动退回提示词约束，解析与校验仍在本地执行。
+
+`CompleteJSON` 在解析或校验失败后做**一次**修复重试：把模型自己的输出和具体错误
+发回去再要一次；两次都失败才返回明确错误。校验复用工具参数同一套 JSON Schema
+子集（[jsonschema](jsonschema/validate.go)），不再维护两份规则。
+
+初始计划在会话第一次用户运行时生成：todo 工具激活且当前分支计划为空才调用，走
+`utility_model`，生成 2–8 步写入计划并发 `todo_update` 事件；失败只告警，不阻断
+运行。`planning.enabled=false` 可关闭。语义与限制见
+[docs/structured-output.md](docs/structured-output.md)。

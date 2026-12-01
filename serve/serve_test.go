@@ -521,7 +521,7 @@ func TestUIPage(t *testing.T) {
 		t.Fatalf("content type = %q", contentType)
 	}
 	body, _ := io.ReadAll(response.Body)
-	for _, want := range []string{"Start run", "/v1/approvals", "Authorization"} {
+	for _, want := range []string{"Start run", "/v1/approvals", "Authorization", "/v1/sessions/", "Continue"} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("ui lacks %q", want)
 		}

@@ -6,7 +6,9 @@ package session
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +19,14 @@ import (
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/todo"
 )
+
+// ErrNotFound reports that a session id names no file on disk.
+//
+// A caller that turns a failed load into an answer for someone else (the HTTP
+// service does: "you named a session that does not exist" is a 404, a broken
+// transcript is not) tells the two apart with errors.Is. The message stays
+// short because it is wrapped as `session <id>: no such session`.
+var ErrNotFound = errors.New("no such session")
 
 // DefaultDir is the per-user session store location.
 func DefaultDir() string {
@@ -136,6 +146,9 @@ func Load(dir, id string) (*Session, error) {
 	path := filepath.Join(dir, id+".jsonl")
 	f, err := os.Open(path)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("session %s: %w", id, ErrNotFound)
+		}
 		return nil, fmt.Errorf("session %s: %w", id, err)
 	}
 	defer f.Close()

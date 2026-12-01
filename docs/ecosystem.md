@@ -119,3 +119,31 @@ go test ./eval/ -run 'Board'
 go test ./skilldraft/
 go test ./cmd/harness/ -run 'TestEvalBoard|TestSkillDraft'
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「生态：pack 发现、榜单与 skill 草案（[eval/board.go](../eval/board.go)、[skilldraft/](../skilldraft/)、[docs/ecosystem.md](ecosystem.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 生态：pack 发现、榜单与 skill 草案（[eval/board.go](../eval/board.go)、[skilldraft/](../skilldraft/)、[docs/ecosystem.md](ecosystem.md)）
+
+```bash
+harness pack index packs -o index.json          # 从 pack 目录生成可检索索引
+harness pack search cod -index index.json        # 名字 > 前缀 > 包含 > domain > 描述 > 标签
+harness eval board -reports sonnet.json,opus.json -labels "sonnet,opus" -markdown board.md
+harness skill draft run.jsonl -o draft.md
+```
+
+**pack 发现**：`pack index` 扫描目录生成索引（跳过坏 pack、按名字去重），`pack search` 按
+可解释的规则排序——名字精确 > 前缀 > 包含 > domain > 描述 > 标签，同分按名字稳定排序。
+索引可以从文件或 https 读取（明文 HTTP 仅限 loopback，与插件 registry 同一条规则）。
+
+**榜单**排序是成功率优先、其次**每次通过的成本**——只报第一名会把「贵五倍换一个点」藏
+起来；held-out 率与 public 率并排，只在调过任务上赢的配置会露馅。
+
+**skill 草案**只写运行里真的发生过的事：user 请求 → `When to use`，工具调用序列 →
+`Steps`（去重、上限 12），**退出码为 0** 的命令 → `Verification`，推导不出来的部分进
+`Draft notes`。**不安装**：skill 是给模型的指示，未经审阅就落进 `~/.harness/skills/`
+等于有人没读过就教模型做事；CLI 只写文件并提示 review。**未做**：pack 搜索/市场 UI、
+A2A、真实榜单数据（无 key）。细节见 [docs/ecosystem.md](ecosystem.md)。

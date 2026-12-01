@@ -105,3 +105,23 @@ OpenAI 协议服务 Anthropic 形状的模型 ID）；没有 `base_url` 时 prov
 和真实流量，当前环境无法验证，不能声称已完成。上线前用同一任务集跑「只有主模型」
 与「主模型 + fallbacks」两组，主 provider 返回 503/配额错误时观察运行是否完成、
 `fallbacks` 是否计入、费用是否在预期范围。
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「模型路由与降级（[config/routing.go](../config/routing.go)、[agent/fallback.go](../agent/fallback.go)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 模型路由与降级（[config/routing.go](../config/routing.go)、[agent/fallback.go](../agent/fallback.go)）
+
+`routing` 决定主模型、候选模型、后台工具模型和单次运行费用上限。候选顺序是主模型
+加 `fallbacks`：配额/计费、模型下线、鉴权类错误立即换下一个；429/5xx/超时先按现有
+策略重试，耗尽后再降级；请求格式错误不降级。能力过滤会跳过窗口不够、不支持图片/
+思考/工具调用的候选；同一模型连续失败 2 次冷却 60 秒，冷却期内跳过。降级成功后
+本次运行固定用新模型，下一次用户运行重新从主模型开始。
+
+压缩和自动摘要走 `utility_model`（未配置用主模型，解析失败回退主模型）；评测
+judge 在 check/task 都没指定模型时也用它，初始计划生成同样走它。费用上限按**实际
+服务的模型**累计估算，超限在下一轮前停跑并标记 `budget`。每次路由决策发 `fallback`
+事件；评测报表记录 `fallbacks` / `fallback_models`，RPC `get_session_stats` 返回
+`fallbacks`。完整优先级、触发规则和验收边界见 [docs/routing.md](routing.md)。

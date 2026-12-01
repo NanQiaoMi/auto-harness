@@ -133,3 +133,26 @@ smoke1   succeeded   smoke-flow   2026-11-30T20:24:36Z
 go test ./workflow/...                      # 校验/拓扑/顺序/阻塞/重试/超时/审批/取消/并发/恢复/持久化
 go test ./cmd/harness/ -run 'TestWorkflow|TestParseWorkflowFlags'
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「工作流：把计划交给引擎（[workflow/](../workflow/)、[docs/workflow.md](workflow.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 工作流：把计划交给引擎（[workflow/](../workflow/)、[docs/workflow.md](workflow.md)）
+
+```bash
+harness workflow run flow.json -dir /tmp/wf -run-id r1
+harness workflow resume r1 -dir /tmp/wf     # 只重跑没成功的步骤
+```
+
+一个有向无环图：每步是 **agent 提示**、**命令**或**审批门**。每次状态迁移**先落盘再执行
+下一步**（`state.json` 原子写 + `definition.json` 副本 + `events.jsonl`），所以死掉的运行
+从最后一个完成的步骤继续。恢复规则只有一条：**非 `succeeded` 的步骤重置为 pending，
+succeeded 永不重跑**——它们就是检查点。
+
+依赖失败会级联跳过（并写明原因），`continue_on_error` 让单步失败不判整轮失败但依赖它的
+步骤仍跳过；运行取消时不再重试（继续重试等于无视用户）；没有审批人时审批门**判否**。
+命令步来自**定义文件**（用户输入，不是模型输出），通过 bash 工具走同一套执行器与沙箱，
+但不经过权限守卫——这是文档写死的信任边界。细节见 [docs/workflow.md](workflow.md)。

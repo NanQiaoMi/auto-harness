@@ -57,6 +57,8 @@ const uiPage = `<!doctype html>
     <pre id="events"></pre>
   </section>
   <section>
+    <h2>Sessions</h2>
+    <ul id="sessions"><li class="muted">no sessions yet</li></ul>
     <h2>Approvals</h2>
     <ul id="approvals"><li class="muted">nothing waiting</li></ul>
   </section>
@@ -91,14 +93,40 @@ async function startRun() {
   if (!prompt) return;
   setStatus('starting');
   const response = await fetch('/v1/runs', { method: 'POST', headers: headers(), body: JSON.stringify({ prompt }) });
+  follow(response);
+}
+
+// resumeSession appends a run to a session this server already knows. The
+// prompt box carries the new message; the history comes from the session file,
+// not from this page.
+async function resumeSession(sessionID) {
+  const prompt = $('prompt').value.trim();
+  if (!prompt) { setStatus('type a prompt to continue'); return; }
+  setStatus('starting');
+  const response = await fetch('/v1/sessions/' + encodeURIComponent(sessionID) + '/runs', {
+    method: 'POST', headers: headers(), body: JSON.stringify({ prompt }),
+  });
+  follow(response);
+}
+
+// follow reads a start response and streams the run it names. A 409 means the
+// session is busy with another run, a 404 that it no longer exists: both are
+// shown where the events go instead of only in the console.
+async function follow(response) {
   const body = await response.json();
-  if (!response.ok) { log('error: ' + (body.error || response.status)); setStatus('error'); return; }
+  if (!response.ok) {
+    log('error: ' + (body.error || response.status));
+    setStatus(response.status === 409 ? 'session busy' : 'error');
+    pollSessions();
+    return;
+  }
   currentRun = body.id;
   $('runid').textContent = 'run ' + body.id + ' · session ' + body.session_id;
   $('abort').disabled = false;
   $('events').textContent = '';
   setStatus('streaming');
   stream(body.events || ('/v1/runs/' + body.id + '/events'));
+  pollSessions();
 }
 
 async function stream(path) {
@@ -183,6 +211,42 @@ async function pollApprovals() {
   } catch (err) { /* the server may be restarting */ }
 }
 
+// pollSessions renders the sessions this server knows, each with a Continue
+// button: resuming is the point of the list, so the entry point lives on the
+// row rather than behind another form. A session with a live run says so and
+// its button still shows the 409 if someone tries.
+async function pollSessions() {
+  try {
+    const response = await fetch('/v1/sessions', { headers: headers() });
+    if (!response.ok) return;
+    const body = await response.json();
+    const list = $('sessions');
+    const rows = body.sessions || [];
+    if (rows.length === 0) {
+      list.innerHTML = '<li class="muted">no sessions yet</li>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const item of rows) {
+      const li = document.createElement('li');
+      const name = document.createElement('div');
+      name.textContent = item.session_id;
+      const meta = document.createElement('div');
+      meta.className = 'muted';
+      meta.textContent = 'run ' + item.run_id + (item.busy ? ' · running' : ' · idle');
+      const resume = document.createElement('button');
+      resume.textContent = 'Continue';
+      resume.disabled = Boolean(item.busy);
+      resume.onclick = () => resumeSession(item.session_id);
+      const row = document.createElement('div');
+      row.className = 'row';
+      row.append(resume);
+      li.append(name, meta, row);
+      list.append(li);
+    }
+  } catch (err) { /* the server may be restarting */ }
+}
+
 async function decide(id, allow) {
   await fetch('/v1/approvals/' + id, { method: 'POST', headers: headers(), body: JSON.stringify({ allow }) });
   pollApprovals();
@@ -191,7 +255,9 @@ async function decide(id, allow) {
 $('start').onclick = startRun;
 $('abort').onclick = abortRun;
 setInterval(pollApprovals, 2000);
+setInterval(pollSessions, 2000);
 pollApprovals();
+pollSessions();
 </script>
 </body>
 </html>

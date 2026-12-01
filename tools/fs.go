@@ -416,6 +416,17 @@ func newEditToolWith(root string, ex executor.Executor) *Tool {
 	}
 }
 
+// ResolveToolPath applies the tool layer's containment rule to a path.
+//
+// It is exported for the other surfaces that read the same workspace: the
+// MCP server's resources (harness mcp-serve) resolves a resource URI with
+// this function, so a file it can open is a file the read tool could open
+// and a path outside the workspace is refused with the same message. Two
+// rules would drift, and the second one is the one nobody tests.
+func ResolveToolPath(root, path string, ex executor.Executor) (string, error) {
+	return resolveToolPath(root, path, ex)
+}
+
 // resolveToolPath picks the containment rule for the executor. A remote
 // root (container or ssh host) is a path the host does not have, so symlink
 // resolution must not run: containment is lexical. The local executor keeps

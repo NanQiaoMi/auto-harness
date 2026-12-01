@@ -16,12 +16,33 @@
   因为开发机就该能查文档——一个会静默挡住文档的策略，最终会被关掉而不是被调好。
 - 端口、路径、scheme 都不该出现在规则里（`https://x` 会被拒绝，报错说明原因）。
 
-**覆盖面**：`webfetch`（含每一次重定向跳转）、知识库的 URL 摄入。它们共用一个策略对象，
-所以不存在「webfetch 关了、ingest 还开着」的缝。地址层面的防护（loopback、私网、
-云元数据）仍由 `web` 的拨号检查负责，两者互补：策略管名字，拨号管地址。
+**覆盖面**：`webfetch`（含每一次重定向跳转）、知识库的 URL 摄入、**MCP HTTP 传输**、
+**插件子进程**。它们共用一个 `egress.Policy` 对象和同一个判定函数（`CheckURL` /
+`CheckHostPort` / `DialControl`），所以不存在「webfetch 关了、ingest 还开着」的缝，也不会
+出现 MCP 和插件各写一套规则。地址层面的防护（loopback、私网、云元数据）仍由 `web` 的拨号
+检查负责，两者互补：策略管名字，拨号管地址。
 
-**实测**：策略拒绝发生在请求发出**之前**（测试断言本地测试服务器零命中）。解析失败直接
-让运行启动失败——带着错的reach跑比不跑更糟。
+**MCP HTTP**：URL 在建立传输前先过策略，被拒时连接直接失败，报文含域名与命中的规则
+（`egress: api.blocked.test is denied by rule "*.blocked.test"`）；连接建立后，每个请求、
+每一次重定向、每一次拨号再各查一次。stdio server 是本机子进程，不由这一层管。
+
+**插件子进程**：子进程拿不到回调，只能拿环境变量。策略启用时 harness 在 `127.0.0.1:0` 起一个
+只监听本机的策略代理，注入 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`（大小写各一份）并清空
+`NO_PROXY`——继承来的 `NO_PROXY`（开发机上常是 `*`）正是绕过策略的通道。插件清单或 profile
+自带的 `HTTP_PROXY` 会被覆盖：策略要让插件绕得过去就不叫策略。
+
+| 平台 | 覆盖 | 说明 |
+|---|---|---|
+| macOS | 代理环境 + seatbelt | `--sandbox-plugins` 且关闭网络时，seatbelt 拒绝子进程的每个网络 syscall |
+| Linux | 代理环境 + landlock/seccomp | 同上，由 Landlock + seccomp 拒绝网络 |
+| Windows | 只有代理环境 | 没有 OS 网络沙箱：忽略 `HTTP_PROXY` 的插件不受约束 |
+
+**不假装**：代理环境是「请求」不是「边界」。`harness doctor` 的 `plugin-egress` 一行说明当前
+平台能做到什么：Windows 是 `[warn]` + `no OS network confinement`；沙箱打开时注明是「拒绝全部
+网络」而不是「按域名放行」——OS 层没有按域名放行的机制。
+
+**实测**：策略拒绝发生在请求发出**之前**（测试断言本地测试服务器/计数拨号器零命中）。解析失败
+直接让运行启动失败——带着错的reach跑比不跑更糟。
 
 ## 2. 密钥（[secret/](../secret/)）
 
@@ -107,17 +128,47 @@ harness -plugin-install demo@1.0.0                      # revoked.json 命中时
   SBOM 没做）。
 - **提示注入红队套件**（`evals/safety`）：没有模型 key 时只能验证任务定义合法，无法验证
   行为，所以这轮没有加空壳任务来充数。
-- 出网策略不覆盖：MCP server 自己的连接、插件子进程的网络（后者由 `sandbox` 的
-  `allow_network` 管）。
+- 出网策略覆盖 MCP HTTP 与插件子进程的**代理感知**流量；不覆盖：忽略代理环境变量的插件、
+  非 HTTP(S) 协议（裸 TCP）、以及 stdio MCP server 自己发的请求（后者的兜底是 `sandbox` 的
+  `allow_network`）。
 - `secret://cmd` 会执行配置里的命令：信任边界与验证命令相同——配置文件是用户的输入。
 
 ## 测试
 
 ```bash
 go test ./egress/                     # 规则、通配、deny 优先、URL/主机解析、非法规则
-go test ./runtime/ -run Egress        # 装载、hook、请求前拦截（服务器零命中）
+go test ./egress/ -run Proxy          # 策略代理：拒绝先于拨号、放行、NO_PROXY 清空
+go test ./runtime/ -run Egress        # 装载、hook、请求前拦截（服务器零命中）、插件代理环境
+go test ./mcp/ -run HTTP              # HTTP 传输：拨号前/重定向/每请求校验，计数拨号器零命中
+go test ./cmd/harness/ -run PluginEgress   # doctor 的「插件出网约束」覆盖说明
 go test ./secret/                     # env/file/cmd 解析、redactor、最长优先、字节级脱敏
 go test ./config/ -run ResolveSecrets # 解析与失败不半应用
 go test ./plugins/ -run SBOM          # 清单构建、签名事实、缺锁
 go test ./cmd/harness/ -run TestPlugin
 ```
+
+---
+
+## 附：自根 README 迁入的章节
+
+> 迁移自根 `README.md`「安全治理：出网、密钥、供应链（[egress/](../egress/)、[secret/](../secret/)、[plugins/sbom.go](../plugins/sbom.go)、[docs/security.md](security.md)）」：R3-1 README 瘦身时整节移入本文件，正文逐字保留（唯一改动是把链接的相对路径从仓库根改写为相对 `docs/`）；根 README 只留一句概述与链接。
+
+### 安全治理：出网、密钥、供应链（[egress/](../egress/)、[secret/](../secret/)、[plugins/sbom.go](../plugins/sbom.go)、[docs/security.md](security.md)）
+
+```json
+{"egress": {"allow": ["docs.python.org", "*.github.com"], "default": "deny"},
+ "api_key": "secret://env/ANTHROPIC_API_KEY"}
+```
+
+**出网**：域名 allow/deny，`*.x` 匹配子域、deny 优先、默认 allow（白名单模式写
+`default:"deny"`）。策略在请求发出**之前**生效（测试断言本地服务器零命中），且覆盖每一次
+重定向跳转和知识库的 URL 摄入——两者共用一个对象，没有「webfetch 关了 ingest 还开着」的缝。
+地址层防护（loopback/私网/云元数据）仍由 `web` 的拨号检查负责：策略管名字，拨号管地址。
+
+**密钥**：`secret://env|file|cmd|keychain` 让配置文件只写来源。解析出的每个值都进
+`secret.Redactor`（<8 字节忽略、最长优先），挂在 `--mode json`/serve 事件流和审计日志上；
+值本身从不进审计。**脱敏是兜底不是防线**：真正的保证是凭据不落盘。
+
+**供应链**：`harness plugin sbom` 从 `plugins.lock.json` 输出清单（树摘要、artifact 摘要、
+来源、发布者、签名 key、依赖边、`installed`）。**未做**：吊销列表、防回滚、红队套件——
+[docs/security.md](security.md) 里逐条写明。
