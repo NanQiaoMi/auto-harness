@@ -35,6 +35,26 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "skill" {
+		code, err := runSkillCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness skill: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "eval" {
+		code, err := runEvalCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness eval: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "trace" {
 		code, err := runTraceCommand(os.Args[2:])
 		if err != nil {

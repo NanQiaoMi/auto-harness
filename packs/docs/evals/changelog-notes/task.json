@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "docs-pack-changelog",
+  "name": "Turn release notes into a changelog entry",
+  "suite": "docs",
+  "domain": "docs",
+  "prompt": "Read notes.md and write CHANGELOG.md with a single version section for 1.4.0 that lists one Added, one Changed and one Removed item, using the exact names from the notes. Do not invent items.",
+  "held_out": true,
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "CHANGELOG.md"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "1\\.4\\.0"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "(?i)added"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "(?i)changed"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "(?i)removed"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "batch_import"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "retry_backoff"},
+    {"type": "file_contains", "path": "CHANGELOG.md", "pattern": "legacy_auth"}
+  ],
+  "repeats": 1,
+  "tags": ["held-out", "changelog"]
+}

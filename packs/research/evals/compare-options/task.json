@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "research-pack-compare",
+  "name": "Compare two options on the stated criteria",
+  "suite": "research",
+  "domain": "research",
+  "prompt": "Read options.md and write choice.md recommending one option. State the criterion that decides it and one criterion where the other option wins. Do not invent facts.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "choice.md"},
+    {"type": "file_contains", "path": "choice.md", "pattern": "(?i)option b"},
+    {"type": "file_contains", "path": "choice.md", "pattern": "(?i)latency"},
+    {"type": "file_contains", "path": "choice.md", "pattern": "(?i)cost"},
+    {"type": "command", "command": "test \"$(wc -w < choice.md)\" -le 300"}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "decision"]
+}

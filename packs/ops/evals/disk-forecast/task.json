@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "ops-pack-disk-forecast",
+  "name": "Explain why the node ran out of disk",
+  "suite": "ops",
+  "domain": "ops",
+  "prompt": "Read logs/df.log (hourly `df -h /var` samples for one day) and write disk.md with two sections: Timeline and Root cause. State the exact hour usage crossed 90%, the mount that filled, and the process named in the log that wrote the most bytes. Do not invent anything the log does not state.",
+  "held_out": true,
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "file_exists", "path": "disk.md"},
+    {"type": "file_contains", "path": "disk.md", "pattern": "2026-11-30T19:00"},
+    {"type": "file_contains", "path": "disk.md", "pattern": "/var"},
+    {"type": "file_contains", "path": "disk.md", "pattern": "rotate-worker"},
+    {"type": "file_contains", "path": "disk.md", "pattern": "(?i)root cause"}
+  ],
+  "repeats": 1,
+  "tags": ["held-out", "logs"]
+}

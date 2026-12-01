@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "workflow-command-only",
+  "name": "A workflow definition runs as an eval task",
+  "suite": "workflow-core",
+  "domain": "workflow",
+  "workflow": "flow.json",
+  "limits": {"timeout_seconds": 120},
+  "checks": [
+    {"type": "file_exists", "path": "artifact.txt"},
+    {"type": "file_contains", "path": "artifact.txt", "pattern": "built-by-workflow"}
+  ],
+  "repeats": 1,
+  "tags": ["workflow", "offline"]
+}

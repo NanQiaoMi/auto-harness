@@ -130,14 +130,16 @@ type RunResult struct {
 
 // TaskSummary aggregates the repetitions of one task.
 type TaskSummary struct {
-	TaskID           string  `json:"task_id"`
-	TaskName         string  `json:"task_name,omitempty"`
-	Suite            string  `json:"suite,omitempty"`
-	Domain           string  `json:"domain,omitempty"`
-	Runs             int     `json:"runs"`
-	Passed           int     `json:"passed"`
-	Failed           int     `json:"failed"`
-	PassRate         float64 `json:"pass_rate"`
+	TaskID   string  `json:"task_id"`
+	TaskName string  `json:"task_name,omitempty"`
+	Suite    string  `json:"suite,omitempty"`
+	Domain   string  `json:"domain,omitempty"`
+	Runs     int     `json:"runs"`
+	Passed   int     `json:"passed"`
+	Failed   int     `json:"failed"`
+	PassRate float64 `json:"pass_rate"`
+	// HeldOut marks a task that is reported separately from the gate.
+	HeldOut          bool    `json:"held_out,omitempty"`
 	AvgTurns         float64 `json:"avg_turns"`
 	AvgCostUSD       float64 `json:"avg_cost_usd,omitempty"`
 	AvgDuration      int64   `json:"avg_duration_ms"`
@@ -364,7 +366,26 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		env = append(env, "HARNESS_CONFIG="+configPath)
 	}
 
-	args := []string{"--mode", "json", "-quiet"}
+	// A workflow task runs the definition, not a prompt: the steps and
+	// gates are the task, and the model only fills the agent steps inside.
+	var args []string
+	if strings.TrimSpace(task.Workflow) != "" {
+		definition := task.Workflow
+		if !filepath.IsAbs(definition) {
+			definition = filepath.Join(task.Dir, definition)
+		}
+		args = []string{"workflow", "run", definition,
+			"-dir", filepath.Join(base, "workflow-state"),
+			"-run-id", "eval-" + nodeID(task.ID, repeat),
+			"-workdir", workspace,
+			"-yes", "-quiet", "-json"}
+		if task.Limits.TimeoutSeconds > 0 {
+			args = append(args, "-max-parallel", "1")
+		}
+		args = append(args, r.opts.ExtraArgs...)
+	} else {
+		args = []string{"--mode", "json", "-quiet"}
+	}
 	if task.Model != "" {
 		args = append(args, "-model", task.Model)
 	}
@@ -378,10 +399,12 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		args = append(args, "-profile", task.Profile)
 	}
 	args = append(args, r.opts.ExtraArgs...)
-	if task.Limits.MaxTurns > 0 {
-		args = append(args, "-max-turns", strconv.Itoa(task.Limits.MaxTurns))
+	if strings.TrimSpace(task.Workflow) == "" {
+		if task.Limits.MaxTurns > 0 {
+			args = append(args, "-max-turns", strconv.Itoa(task.Limits.MaxTurns))
+		}
+		args = append(args, "--", task.Prompt)
 	}
-	args = append(args, "--", task.Prompt)
 
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(task.Timeout())*time.Second)
 	defer cancel()
@@ -647,6 +670,13 @@ func parseStream(data []byte) streamStats {
 					CacheWriteTokens: record.Usage.CacheWriteTokens,
 				})
 			}
+		case "run_finished":
+			// A workflow task's terminal record. The harness's own settle
+			// event does not exist in that mode, and "no more work is
+			// coming" is exactly what this means.
+			// A cancelled workflow exits non-zero, which the runner already
+			// treats as a failure; the stream only needs the settled flag.
+			stats.Settled = true
 		case "agent_settled":
 			stats.Settled = true
 			stats.Aborted = record.Aborted
@@ -970,6 +1000,11 @@ func (b *cappedBuffer) String() string  { return b.buffer.String() }
 func (b *cappedBuffer) Truncated() bool { return b.truncated }
 
 func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
+	// The task file says whether it is held out; a run result does not.
+	heldOut := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		heldOut[task.ID] = task.HeldOut
+	}
 	report := &Report{
 		SchemaVersion:  SchemaVersion,
 		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
@@ -987,6 +1022,7 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 				TaskName: result.TaskName,
 				Suite:    result.Suite,
 				Domain:   result.Domain,
+				HeldOut:  heldOut[result.TaskID],
 			}
 			byTask[result.TaskID] = summary
 		}
@@ -1202,4 +1238,18 @@ func markdownReport(report *Report) string {
 		fmt.Fprintf(&builder, "\n")
 	}
 	return builder.String()
+}
+
+// nodeID makes a stable per-task, per-repeat identifier.
+func nodeID(taskID string, repeat int) string {
+	clean := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return '-'
+	}, taskID)
+	return fmt.Sprintf("%s-%d", clean, repeat+1)
 }

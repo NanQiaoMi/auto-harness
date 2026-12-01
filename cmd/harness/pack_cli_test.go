@@ -60,3 +60,41 @@ func TestPackCommandValidateReportsBrokenPack(t *testing.T) {
 		t.Fatalf("invalid pack: code=%d err=%v", code, err)
 	}
 }
+
+// TestPackIndexAndSearch covers discovery: build an index from the repository
+// packs, then search it.
+func TestPackIndexAndSearch(t *testing.T) {
+	indexPath := filepath.Join(t.TempDir(), "index.json")
+	if code, err := runPackCommand([]string{"index", filepath.Join("..", "..", "packs"), "-o", indexPath}); err != nil || code != 0 {
+		t.Fatalf("index: %v %d", err, code)
+	}
+	if _, err := os.Stat(indexPath); err != nil {
+		t.Fatalf("index file: %v", err)
+	}
+	index, err := pack.LoadIndex(indexPath)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(index.Packs) != 5 {
+		t.Fatalf("packs = %d", len(index.Packs))
+	}
+
+	if code, err := runPackCommand([]string{"search", "coding", "-index", indexPath}); err != nil || code != 0 {
+		t.Fatalf("search: %v %d", err, code)
+	}
+	if code, err := runPackCommand([]string{"search", "-index", indexPath, "-domain", "ops"}); err != nil || code != 0 {
+		t.Fatalf("domain search: %v %d", err, code)
+	}
+	if code, err := runPackCommand([]string{"search", "x", "-index", indexPath, "-json"}); err != nil || code != 0 {
+		t.Fatalf("json search: %v %d", err, code)
+	}
+	if code, err := runPackCommand([]string{"search", "coding"}); err == nil || code == 0 {
+		t.Fatal("search without an index must fail")
+	}
+	if code, err := runPackCommand([]string{"search", "x", "-index", filepath.Join(t.TempDir(), "missing.json")}); err == nil || code == 0 {
+		t.Fatal("a missing index must fail")
+	}
+	if code, err := runPackCommand([]string{"search", "x", "-index", indexPath, "-bogus"}); err == nil || code == 0 {
+		t.Fatal("an unknown option must fail")
+	}
+}

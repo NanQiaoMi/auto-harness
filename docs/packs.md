@@ -15,7 +15,7 @@ The first-party packs live under [packs/](../packs/):
 | `research` | Source-driven briefs | Local notes, web fetch/search, knowledge |
 | `ops` | Service diagnosis | Shell, logs, background processes, read-only allow rules |
 | `data` | Local datasets | Shell, files, rerunnable summaries |
-| `docs` | Documentation | Sources, web, editing, exact values |
+| `docs` | Documentation | Sources, PDF/Office extraction, web, editing |
 
 ## Layout
 

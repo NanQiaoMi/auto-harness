@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "coding-pack-rename",
+  "name": "Rename a function across the package",
+  "suite": "coding",
+  "domain": "coding",
+  "prompt": "Rename Total to Sum in the whole package (definition and every call site). Keep behaviour identical and keep the build green: `go build ./...`.",
+  "limits": {"max_turns": 20, "timeout_seconds": 300, "max_usd": 0.5},
+  "checks": [
+    {"type": "command", "command": "go build ./...", "expect_exit": 0},
+    {"type": "file_contains", "path": "mathx.go", "pattern": "func Sum\\("},
+    {"type": "file_not_contains", "path": "mathx.go", "pattern": "func Total\\("},
+    {"type": "file_contains", "path": "use.go", "pattern": "Sum\\("}
+  ],
+  "repeats": 1,
+  "tags": ["smoke", "go", "refactor"]
+}

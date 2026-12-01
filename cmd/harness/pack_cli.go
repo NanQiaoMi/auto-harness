@@ -1,11 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/pack"
@@ -21,10 +23,22 @@ commands:
   list              list installed packs
   remove <name>     remove an installed pack
   eval <spec>       run the pack's eval suite with the pack active
+  index [dir...]    build a searchable index from pack directories
+  search <query>    search a pack index
 
 pack install options:
   -index <path|url>     registry index for remote installs
   -allow-unsigned       allow an unsigned remote registry
+
+pack index options:
+  -o <path>             write the index here (default: stdout)
+
+pack search options:
+  -index <path|url>     index to search (required)
+  -domain <name>        keep one domain
+  -tag <tag>            keep entries with this tag (repeatable with commas)
+  -json                 print the matches as JSON
+  -limit <n>            cap the results (default 20)
 
 pack eval options:
   -report <path>        JSON report (default: pack-eval-report.json)
@@ -58,6 +72,10 @@ func runPackCommand(args []string) (int, error) {
 		return runPackRemove(rest)
 	case "eval":
 		return runPackEval(rest)
+	case "index":
+		return runPackIndex(rest)
+	case "search":
+		return runPackSearch(rest)
 	case "help", "-h", "--help":
 		fmt.Fprint(os.Stdout, packUsage)
 		return 0, nil
@@ -302,4 +320,157 @@ func looksLikePackPath(selector string) bool {
 	return strings.Contains(selector, "/") || strings.HasPrefix(selector, ".") ||
 		strings.HasPrefix(selector, "~") || strings.HasSuffix(selector, pack.ManifestFile) ||
 		strings.HasPrefix(selector, `\`)
+}
+
+// runPackIndex builds an index from pack directories.
+func runPackIndex(args []string) (int, error) {
+	output := ""
+	var roots []string
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		switch {
+		case arg == "-o" || arg == "--output":
+			if index+1 >= len(args) {
+				return 1, fmt.Errorf("-o needs a value")
+			}
+			index++
+			output = args[index]
+		case strings.HasPrefix(arg, "-o="):
+			output = strings.TrimPrefix(arg, "-o=")
+		case strings.HasPrefix(arg, "-"):
+			return 1, fmt.Errorf("unknown option %q", arg)
+		default:
+			roots = append(roots, arg)
+		}
+	}
+	if len(roots) == 0 {
+		roots = []string{"packs"}
+	}
+	index, err := pack.BuildIndex(roots, time.Now())
+	if err != nil {
+		return 1, err
+	}
+	if output != "" {
+		if err := pack.WriteIndex(output, index); err != nil {
+			return 1, err
+		}
+		fmt.Printf("wrote %s (%d pack(s))\n", output, len(index.Packs))
+		return 0, nil
+	}
+	encoded, err := json.MarshalIndent(index, "", "  ")
+	if err != nil {
+		return 1, err
+	}
+	fmt.Println(string(encoded))
+	return 0, nil
+}
+
+// runPackSearch searches a pack index.
+func runPackSearch(args []string) (int, error) {
+	indexSource := ""
+	domain := ""
+	var tags []string
+	asJSON := false
+	limit := 20
+	var query []string
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		value := func(name string) (string, error) {
+			if index+1 >= len(args) {
+				return "", fmt.Errorf("%s needs a value", name)
+			}
+			index++
+			return args[index], nil
+		}
+		switch arg {
+		case "-index", "--index":
+			raw, err := value(arg)
+			if err != nil {
+				return 1, err
+			}
+			indexSource = raw
+		case "-domain":
+			raw, err := value(arg)
+			if err != nil {
+				return 1, err
+			}
+			domain = raw
+		case "-tag":
+			raw, err := value(arg)
+			if err != nil {
+				return 1, err
+			}
+			for _, part := range strings.Split(raw, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					tags = append(tags, trimmed)
+				}
+			}
+		case "-json":
+			asJSON = true
+		case "-limit":
+			raw, err := value(arg)
+			if err != nil {
+				return 1, err
+			}
+			if _, err := fmt.Sscanf(raw, "%d", &limit); err != nil {
+				return 1, fmt.Errorf("-limit needs a number")
+			}
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return 1, fmt.Errorf("unknown option %q", arg)
+			}
+			query = append(query, arg)
+		}
+	}
+	if strings.TrimSpace(indexSource) == "" {
+		indexSource = os.Getenv("HARNESS_PACK_INDEX")
+	}
+	if strings.TrimSpace(indexSource) == "" {
+		return 1, fmt.Errorf("pack search needs -index or HARNESS_PACK_INDEX")
+	}
+	index, err := pack.LoadIndex(indexSource)
+	if err != nil {
+		return 1, err
+	}
+	matches := index.Search(strings.Join(query, " "), domain, tags)
+	if limit > 0 && len(matches) > limit {
+		matches = matches[:limit]
+	}
+	if asJSON {
+		// A flat shape: the search output is a list of packs, and a nested
+		// "Entry" object would make every consumer unpack twice.
+		flat := make([]map[string]any, 0, len(matches))
+		for _, match := range matches {
+			flat = append(flat, map[string]any{
+				"name":        match.Entry.Name,
+				"version":     match.Entry.Version,
+				"domain":      match.Entry.Domain,
+				"description": match.Entry.Description,
+				"profile":     match.Entry.Profile,
+				"tags":        match.Entry.Tags,
+				"requires":    match.Entry.Requires,
+				"source":      match.Entry.Source,
+				"score":       match.Points,
+			})
+		}
+		encoded, err := json.MarshalIndent(flat, "", "  ")
+		if err != nil {
+			return 1, err
+		}
+		fmt.Println(string(encoded))
+		return 0, nil
+	}
+	if len(matches) == 0 {
+		fmt.Println("no matching packs")
+		return 0, nil
+	}
+	for _, match := range matches {
+		requires := ""
+		if len(match.Entry.Requires.Binaries) > 0 {
+			requires = " requires: " + strings.Join(match.Entry.Requires.Binaries, ",")
+		}
+		fmt.Printf("%-12s %-9s %-8s %s%s\n",
+			match.Entry.Name, match.Entry.Version, match.Entry.Domain, match.Entry.Description, requires)
+	}
+	return 0, nil
 }
