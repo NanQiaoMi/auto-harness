@@ -26,8 +26,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     # Windows is observational, not a gate: it has no OS sandbox, no Unix
     # signals and no ssh ControlMaster, so the point of the run is the list
-    # of failures. Flip this to false once the list is empty for a few runs.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # of failures, not a verdict. Each Go step below carries
+    # continue-on-error for that leg; when the list stays empty for a few
+    # runs, drop those and let the job gate again.
     # PowerShell cannot run the gofmt step, and bash is on every runner.
     defaults:
       run:
@@ -42,12 +43,15 @@ jobs:
           go-version-file: go.mod
 
       - name: build
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: go build ./...
 
       - name: vet
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: go vet ./...
 
       - name: test
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         # The ubuntu leg also keeps a coverage profile; the test gate is the
         # same on every runner.
         run: |
