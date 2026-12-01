@@ -35,6 +35,26 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "trace" {
+		code, err := runTraceCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness trace: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "audit" {
+		code, err := runAuditCommand(os.Args[2:])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "harness audit: %v\n", err)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		code, err := runPluginScaffoldCommand(os.Args[2:])
 		if err != nil {
@@ -96,6 +116,7 @@ func main() {
 		pluginUntrust    = flag.String("plugin-untrust", "", "remove trust for one plugin publisher")
 		pluginTrustList  = flag.Bool("plugin-trust-list", false, "list trusted plugin publishers and keys")
 		pluginUnsigned   = flag.Bool("plugin-allow-unsigned", false, "allow an unsigned remote plugin registry")
+		pluginDowngrade  = flag.Bool("plugin-allow-downgrade", false, "allow installing an older version than the lock records")
 		noGitCheckpoints = flag.Bool("no-git-checkpoints", false, "disable automatic workspace checkpoints")
 		checkpointLimit  = flag.Int("checkpoint-limit", gitkit.DefaultCheckpointLimit, "maximum retained workspace checkpoints")
 		noSubagents      = flag.Bool("no-subagents", false, "disable delegated background agents")
@@ -148,15 +169,16 @@ func main() {
 	}
 
 	if handled, code, err := runPluginCommand(pluginCommandOptions{
-		Index:         *pluginIndex,
-		Install:       *pluginInstall,
-		Remove:        *pluginRemove,
-		List:          *pluginList,
-		Verify:        *pluginVerify,
-		Trust:         *pluginTrust,
-		Untrust:       *pluginUntrust,
-		TrustList:     *pluginTrustList,
-		AllowUnsigned: *pluginUnsigned,
+		Index:          *pluginIndex,
+		Install:        *pluginInstall,
+		Remove:         *pluginRemove,
+		List:           *pluginList,
+		Verify:         *pluginVerify,
+		Trust:          *pluginTrust,
+		Untrust:        *pluginUntrust,
+		TrustList:      *pluginTrustList,
+		AllowUnsigned:  *pluginUnsigned,
+		AllowDowngrade: *pluginDowngrade,
 	}); handled {
 		if err != nil {
 			fatal(err)
@@ -335,7 +357,7 @@ func main() {
 		if expanded, ok := rt.ExpandSkill(prompt); ok {
 			prompt = expanded
 		}
-		if code := runJSONMode(ctx, rt.Agent, rt.Session, rt.Bus, prompt, cliImages, rt.Workdir); code != 0 {
+		if code := runJSONMode(ctx, rt.Agent, rt.Session, rt.Bus, prompt, cliImages, rt.Workdir, redactorFunc(rt)); code != 0 {
 			exitStatus(code, shutdown)
 		}
 		return
@@ -568,4 +590,12 @@ func exitStatus(status int, cleanups ...func()) {
 		}
 	}
 	os.Exit(status)
+}
+
+// redactorFunc exposes the runtime's redactor as a byte-level hook.
+func redactorFunc(rt *harnessruntime.Runtime) func([]byte) []byte {
+	if rt == nil || rt.Redact == nil {
+		return nil
+	}
+	return rt.Redact.RedactBytes
 }

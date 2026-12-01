@@ -79,6 +79,10 @@ type Profile struct {
 	// Environment overrides the environment probe for this profile: the
 	// prompt block and its probe budget.
 	Environment *config.EnvironmentConfig `json:"environment,omitempty"`
+	// Audit overrides the audit log for this profile.
+	Audit *config.AuditConfig `json:"audit,omitempty"`
+	// Egress overrides the network allow/deny lists for this profile.
+	Egress *config.EgressConfig `json:"egress,omitempty"`
 	// ToolDirs adds directories of declarative tool manifests for this
 	// profile. They load before the shared directories, so a profile can
 	// pin one version of a tool.
@@ -471,6 +475,12 @@ func (r *Resolved) ApplyToConfig(cfg *config.Config) {
 	}
 	if p.Environment != nil {
 		cfg.Environment = cfg.Environment.Merge(p.Environment)
+	}
+	if p.Audit != nil {
+		cfg.Audit = cfg.Audit.Merge(p.Audit)
+	}
+	if p.Egress != nil {
+		cfg.Egress = cfg.Egress.Merge(p.Egress)
 	}
 	if len(p.ToolDirs) > 0 {
 		cfg.ToolDirs = append(append([]string{}, p.ToolDirs...), cfg.ToolDirs...)

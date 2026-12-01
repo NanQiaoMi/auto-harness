@@ -79,6 +79,15 @@ func InstallDir() string {
 // verifies every artifact, then atomically replaces the managed
 // directories and writes the lockfile.
 func Install(root string, catalog *Catalog, name, constraint string) ([]InstalledRecord, error) {
+	return InstallWith(root, catalog, name, constraint, InstallOptions{})
+}
+
+// installResolved performs the download, verification, staging and lock
+// update for an already-resolved set.
+//
+// The caller owns the supply-chain decisions (revocation, downgrade): this
+// function only installs what it was handed.
+func installResolved(root string, catalog *Catalog, resolved []ResolvedPackage) ([]InstalledRecord, error) {
 	if catalog == nil {
 		return nil, fmt.Errorf("plugin install: catalog is nil")
 	}
@@ -87,10 +96,6 @@ func Install(root string, catalog *Catalog, name, constraint string) ([]Installe
 		return nil, err
 	}
 	lock, err := ReadLock(root)
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := catalog.Resolve(name, constraint)
 	if err != nil {
 		return nil, err
 	}
