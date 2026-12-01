@@ -58,7 +58,7 @@
 | 10 万文件规模压测 | 守卫测试用 3000 文件控制测试时长 |
 | `POST /v1/sessions`（恢复已有会话） | serve 只支持新运行；CLI 的 `-session` 才有 |
 | 出网策略覆盖 MCP/插件子进程 | 插件网络由 `sandbox.allow_network` 管，MCP 未接 |
-| 审计日志轮转/远端汇聚 | 单文件追加，需要外部 logrotate/sink |
+| 审计日志远端汇聚 | 按大小轮转已内建（`max_file_bytes`/`keep_files`，跨文件验链）；远端 sink 未做 |
 | 工作流循环/迭代语义 | 引擎刻意只做 DAG；迭代写在 agent 步里 |
 | 多租户、配额、TLS | serve 是单进程单用户服务，前置网关负责这些 |
 

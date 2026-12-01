@@ -506,6 +506,9 @@ func merge(dst *Config, src Config) {
 	if src.Knowledge != nil {
 		dst.Knowledge = dst.Knowledge.Merge(src.Knowledge)
 	}
+	if src.Audit != nil {
+		dst.Audit = dst.Audit.Merge(src.Audit)
+	}
 	if src.MaxTurns > 0 {
 		dst.MaxTurns = src.MaxTurns
 	}

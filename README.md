@@ -594,9 +594,11 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 审计日志（`~/.harness/audit/audit.jsonl`，默认开启）是追加写 JSONL + 哈希链：权限判定
 （allow/deny/ask→approved/declined）、工具结果（ok/error/blocked）、插件装载、项目信任、
-会话起止。改一行、删一行、换顺序，后面每条都对不上；`Open` 先验链，断了就拒绝继续写——
-往断链上追加等于把断裂藏起来。`harness audit verify` 指出第一处断裂。**篡改证据，不是
-篡改免疫**：有写权限者能重写全文件，文档写明了。
+会话起止。按大小轮转（`max_file_bytes`，默认 8 MiB，0 关闭）为 `audit.000001.jsonl`
+等代文件，新文件首条记录的 `prev` 锚定上一文件末条哈希，`seq` 跨文件连续；改一行、
+删一行、换顺序，后面每条都对不上。`Open` 先验全量链，断了就拒绝继续写——往断链上追加
+等于把断裂藏起来。`harness audit verify` 跨文件指出第一处断裂（`broken_at` 全局序号 +
+`broken_file`）。**篡改证据，不是篡改免疫**：有写权限者能重写全文件，文档写明了。
 
 ```bash
 harness trace run.jsonl     # JSONL 事件流 → 自包含 HTML：时间线/按类型过滤/点开原始记录
