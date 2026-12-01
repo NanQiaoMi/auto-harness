@@ -18,6 +18,7 @@
 | 自编写自验证 M3 | `tool_forge` 五动作；`toolsmith` 原子安装 + 回滚；权限 `ask`/`list` 放行 |
 | 执行器 M4/M12 | local 全绿；`executor.ShellFor` 平台解析；SSH 用假 `ssh`/`rsync` 覆盖命令构造、引号、路径包含、push/pull |
 | HTTP 服务 M5 | 真机 `harness serve`：healthz/401/列表/指标/UI/起运行/SSE；运行生命周期与审批 fail-closed 有回归测试 |
+| HTTP 服务续跑会话 R2-1 | `POST /v1/sessions/{id}/runs` 走 CLI 的 `runtime.Options.SessionID` 载入路径；`go test ./serve/ -run Session` 覆盖历史入上下文、404/409/400/501；`TestServeResumesASavedSession` 用假 provider 驱动真 runtime：续跑时发给模型的消息里有第一轮问答，会话文件从 2 条增长到 4 条 |
 | MCP 服务端 M6 | 自带客户端连自带服务端端到端；`harness mcp-serve` 手工 stdio 回放 |
 | 工作流 M7 | CLI 全命令；`POST /v1/workflows` + 审批门真机 curl 跑通（批准后 `result.text` 逐步骤）；HTTP 起的运行可 CLI resume |
 | 工作流即评测任务 M7 | `evals/workflow-core` 离线跑通（`eval matrix` 100%）；`TestWorkflowTaskRunsOffline` 真构建二进制 |
@@ -56,9 +57,8 @@
 | pack 市场 UI、用户评分 | 需要服务端数据（下载量/打分），不是本地能力 |
 | 插件加载并行化 | `ext.Manager` 的 scope 是栈，并发 `Setup` 会互相 undo，需改接口；理由见 [portability.md](portability.md) |
 | 10 万文件规模压测 | 守卫测试用 3000 文件控制测试时长 |
-| `POST /v1/sessions`（恢复已有会话） | serve 只支持新运行；CLI 的 `-session` 才有 |
 | 出网策略覆盖 MCP/插件子进程 | 插件网络由 `sandbox.allow_network` 管，MCP 未接 |
-| 审计日志轮转/远端汇聚 | 单文件追加，需要外部 logrotate/sink |
+| 审计日志远端汇聚 | 按大小轮转已内建（`max_file_bytes`/`keep_files`，跨文件验链）；远端 sink 未做 |
 | 工作流循环/迭代语义 | 引擎刻意只做 DAG；迭代写在 agent 步里 |
 | 多租户、配额、TLS | serve 是单进程单用户服务，前置网关负责这些 |
 
