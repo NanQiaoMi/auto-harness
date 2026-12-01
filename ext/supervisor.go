@@ -182,7 +182,7 @@ func (e *ProcessExtension) startProcess(api *API) (*processRun, Manifest, error)
 	})
 
 	var manifest Manifest
-	if err := run.conn.callTimeout(MethodManifest, nil, &manifest, handshakeTimeout); err != nil {
+	if err := run.conn.callTimeout(MethodManifest, nil, &manifest, handshakeBudget()); err != nil {
 		terminateRun(run)
 		return nil, Manifest{}, fmt.Errorf("ext: %s: manifest: %w", e.Command, err)
 	}

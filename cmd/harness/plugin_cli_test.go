@@ -49,6 +49,11 @@ func TestPluginNewNodeRoundTrip(t *testing.T) {
 // test performs when the binary is missing.
 func TestPluginNewGoBuilds(t *testing.T) {
 	requireBinary(t, "go")
+	// The scaffold compiles a plugin and then handshakes with it. On a loaded
+	// machine (go test ./... runs 56 packages at once) that build can eat the
+	// ten-second handshake budget, which has nothing to do with the code under
+	// test.
+	t.Setenv("HARNESS_PLUGIN_HANDSHAKE_TIMEOUT", "120s")
 	root := t.TempDir()
 	if code, err := runPluginScaffoldCommand([]string{"new", "demo", root, "-lang", "go", "-tool", "shout"}); err != nil || code != 0 {
 		t.Fatalf("new: %v %d", err, code)
