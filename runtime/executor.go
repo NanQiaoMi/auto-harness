@@ -59,3 +59,41 @@ func dockerEnvironmentPrompt(workspace, image string) string {
 	b.WriteString("Only the workspace is mounted. Git and checkpoint commands run on the host against the same files.\n")
 	return b.String()
 }
+
+// remoteEnvironmentPrompt tells the model where its tools run.
+//
+// A model that saw a host path in a Git result may try to read that path with
+// a tool that only sees the remote workspace, so the backend is stated once,
+// in the static part of the prompt.
+func remoteEnvironmentPrompt(exec executor.Executor, cfg *config.Config) string {
+	if exec == nil {
+		return ""
+	}
+	switch exec.Name() {
+	case executor.BackendDocker:
+		image := ""
+		if cfg != nil && cfg.Executor != nil {
+			image = cfg.Executor.Image
+		}
+		return dockerEnvironmentPrompt(exec.Workspace(), image)
+	case executor.BackendSSH:
+		host := ""
+		if target, ok := exec.(interface{ RemoteHost() string }); ok {
+			host = target.RemoteHost()
+		}
+		return sshEnvironmentPrompt(host, exec.Workspace())
+	}
+	return ""
+}
+
+// sshEnvironmentPrompt describes a remote run.
+func sshEnvironmentPrompt(host, workspace string) string {
+	var b strings.Builder
+	b.WriteString("\n\n## Execution environment\n")
+	fmt.Fprintf(&b, "Shell commands and the read/write/edit tools run on the remote host %s, in %s. ", host, workspace)
+	fmt.Fprintf(&b, "Use paths under %s; host paths are not the remote filesystem.\n", workspace)
+	b.WriteString("The workspace is copied there when the first command runs and copied back when the run ends. ")
+	b.WriteString("Git, checkpoints, delegated agents and verification commands run on the host against the host copy, ")
+	b.WriteString("so remote changes are not visible to them until the run ends.\n")
+	return b.String()
+}

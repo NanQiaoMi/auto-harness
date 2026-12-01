@@ -228,6 +228,25 @@ type ExecutorConfig struct {
 	Docker string `json:"docker,omitempty"`
 	// Workspace is the container mount point; default /workspace.
 	Workspace string `json:"workspace,omitempty"`
+	// SSHHost is the ssh destination ("host" or "user@host") for the ssh
+	// backend. The workspace is copied to RemoteRoot with rsync, commands
+	// run there, and Close copies the result back.
+	SSHHost string `json:"ssh_host,omitempty"`
+	// SSHPort, SSHIdentity, SSHOptions and SSHConnectTimeoutSeconds refine
+	// the connection. BatchMode and accept-new are always applied.
+	SSHPort                  string   `json:"ssh_port,omitempty"`
+	SSHIdentity              string   `json:"ssh_identity,omitempty"`
+	SSHOptions               []string `json:"ssh_options,omitempty"`
+	SSHConnectTimeoutSeconds int      `json:"ssh_connect_timeout_seconds,omitempty"`
+	// SSH and Rsync are the CLI executables; defaults "ssh" and "rsync".
+	SSH   string `json:"ssh,omitempty"`
+	Rsync string `json:"rsync,omitempty"`
+	// RemoteRoot is the remote workspace directory; empty generates one
+	// under /tmp/auto-harness-.
+	RemoteRoot string `json:"remote_root,omitempty"`
+	// SSHPullBack copies the remote workspace back on close. Nil means
+	// yes.
+	SSHPullBack *bool `json:"ssh_pull_back,omitempty"`
 }
 
 // Merge overlays a profile's executor block on the global one. Fields
@@ -252,6 +271,31 @@ func (c *ExecutorConfig) Merge(over *ExecutorConfig) *ExecutorConfig {
 	}
 	if over.Network != "" {
 		merged.Network = over.Network
+	}
+	for _, field := range []struct {
+		dst *string
+		src string
+	}{
+		{&merged.SSHHost, over.SSHHost},
+		{&merged.SSHPort, over.SSHPort},
+		{&merged.SSHIdentity, over.SSHIdentity},
+		{&merged.SSH, over.SSH},
+		{&merged.Rsync, over.Rsync},
+		{&merged.RemoteRoot, over.RemoteRoot},
+	} {
+		if field.src != "" {
+			*field.dst = field.src
+		}
+	}
+	if len(over.SSHOptions) > 0 {
+		merged.SSHOptions = append([]string{}, over.SSHOptions...)
+	}
+	if over.SSHConnectTimeoutSeconds > 0 {
+		merged.SSHConnectTimeoutSeconds = over.SSHConnectTimeoutSeconds
+	}
+	if over.SSHPullBack != nil {
+		value := *over.SSHPullBack
+		merged.SSHPullBack = &value
 	}
 	if over.CPUs != "" {
 		merged.CPUs = over.CPUs

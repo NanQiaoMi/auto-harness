@@ -307,7 +307,7 @@ func (r *repoMapRunner) listFiles(ctx context.Context, target string) ([]string,
 			}
 		}
 		if !listed {
-			if !executor.IsDocker(r.ex) {
+			if !executor.IsRemote(r.ex) {
 				local, walkErr := walkRepoFiles(target)
 				if walkErr != nil {
 					return nil, walkErr
