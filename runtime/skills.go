@@ -229,3 +229,16 @@ func (s *skillSetup) report(out func(string)) {
 		out(fmt.Sprintf("  [missing] profile selected skill %q", name))
 	}
 }
+
+// SkillList returns the skills loaded for this run, in listing order.
+//
+// It is the read-only view an entry point needs to publish the library
+// somewhere else — harness mcp-serve turns the same list into MCP prompts —
+// and it stays a copy, so a caller cannot reorder or drop the registry's
+// entries by mutating the slice.
+func (r *Runtime) SkillList() []*skills.Skill {
+	if r.skills == nil || r.skills.registry == nil {
+		return nil
+	}
+	return r.skills.registry.Skills()
+}

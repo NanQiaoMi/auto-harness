@@ -10,6 +10,11 @@
 // link-local, cloud metadata) belong to the web fetcher, which owns that
 // problem. A policy that is empty is not a policy: silence means "no rule",
 // and the default decides.
+//
+// The same policy covers more than the fetch tool: the MCP HTTP transport
+// checks it before every request and every dial, and a plugin child process
+// is pointed at a loopback proxy that answers with it (see Proxy), because a
+// subprocess can be handed an address but not a callback.
 package egress
 
 import (
@@ -125,6 +130,11 @@ func (p *Policy) Allow(host string) bool {
 }
 
 // Check decides one host.
+//
+// The error names the rule that decided, so a refusal in a log line says
+// which allow/deny entry to change. A host the default refuses has no
+// rule pattern; the message says the default decided instead of inventing
+// one.
 func (p *Policy) Check(host string) error {
 	if p == nil || !p.enabled {
 		return nil
@@ -133,16 +143,41 @@ func (p *Policy) Check(host string) error {
 	if name == "" {
 		return fmt.Errorf("egress: an empty host cannot be checked")
 	}
-	if matchAny(p.deny, name) {
-		return fmt.Errorf("egress: %s is denied by policy", name)
-	}
-	if matchAny(p.allow, name) {
+	rule, matched := p.Match(name)
+	switch {
+	case matched && rule.Action == ActionDeny:
+		return fmt.Errorf("egress: %s is denied by rule %q", name, rule.Pattern)
+	case matched:
 		return nil
 	}
 	if p.def == ActionDeny {
-		return fmt.Errorf("egress: %s is not in the allowlist", name)
+		return fmt.Errorf("egress: %s is not in the allowlist (default deny)", name)
 	}
 	return nil
+}
+
+// Match returns the rule that decides a host.
+//
+// matched is false when no rule applies and the policy's default decides;
+// the returned rule then carries the default action and an empty pattern.
+// A deny rule is reported before an allow rule, which is the same
+// precedence Check applies.
+func (p *Policy) Match(host string) (Rule, bool) {
+	if p == nil || !p.enabled {
+		return Rule{}, false
+	}
+	name := normalizeHost(host)
+	for _, pattern := range p.deny {
+		if match(pattern, name) {
+			return Rule{Pattern: pattern, Action: ActionDeny}, true
+		}
+	}
+	for _, pattern := range p.allow {
+		if match(pattern, name) {
+			return Rule{Pattern: pattern, Action: ActionAllow}, true
+		}
+	}
+	return Rule{Action: p.def}, false
 }
 
 // CheckURL decides the host of a URL.
@@ -155,6 +190,44 @@ func (p *Policy) CheckURL(rawURL string) error {
 		return fmt.Errorf("egress: %q has no host", rawURL)
 	}
 	return p.Check(host)
+}
+
+// CheckHostPort decides a dial target such as "api.example.com:443" or a
+// bare host.
+//
+// It is the same decision Check makes; the separate name says the caller
+// is about to open a connection. A target without an identifiable host is
+// refused: a policy that cannot name the destination cannot allow it.
+func (p *Policy) CheckHostPort(address string) error {
+	if p == nil || !p.enabled {
+		return nil
+	}
+	host := normalizeHost(address)
+	if host == "" {
+		return fmt.Errorf("egress: %q has no host", address)
+	}
+	return p.Check(host)
+}
+
+// DialControl is a guard for a dialer: it receives the network and the
+// host:port a connection is about to reach.
+type DialControl func(network, address string) error
+
+// DialControl returns the guard for the policy, or nil when the policy is
+// disabled.
+//
+// One guard is shared by the MCP HTTP transport, its redirect hops and
+// the plugin proxy, so there is exactly one place that decides whether an
+// address may be reached. Returning nil for a disabled policy keeps the
+// hot path free of a callback that always succeeds, the same convention
+// the fetcher's allow hook uses.
+func (p *Policy) DialControl() DialControl {
+	if p == nil || !p.enabled {
+		return nil
+	}
+	return func(network, address string) error {
+		return p.CheckHostPort(address)
+	}
 }
 
 // Describe renders the policy for a report or a log line.
@@ -179,16 +252,6 @@ func (p *Policy) Rules() []Rule {
 		rules = append(rules, Rule{Pattern: pattern, Action: ActionDeny})
 	}
 	return rules
-}
-
-// matchAny reports whether a host matches one pattern.
-func matchAny(patterns []string, host string) bool {
-	for _, pattern := range patterns {
-		if match(pattern, host) {
-			return true
-		}
-	}
-	return false
 }
 
 // match implements the pattern rule.

@@ -139,7 +139,7 @@ web/                 Web 访问：抓取与 SSRF 防护、HTML→文本、搜索
 memory/              记忆：耐久笔记的 JSONL 存储、BM25 索引、召回与抽取
 knowledge/           知识库：文档分块、JSONL 清单与分片、BM25 检索与摄入
 textutil/            共享文本工具：分词（中英文/CJK）、token 估算
-egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch 与知识库摄入
+egress/              出网策略：域名 allow/deny（deny 优先），覆盖 webfetch / 知识库 / MCP HTTP / 插件子进程
 secret/              密钥：secret:// 引用（env/file/cmd/keychain）+ 解析值脱敏
 audit/               审计日志：追加写 + 哈希链（permission/tool/plugin/trust/session），verify 指断裂点
 traceview/           轨迹查看器：JSONL → 自包含 HTML（时间线 + 过滤 + 原始记录）
@@ -574,7 +574,10 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 **出网**：域名 allow/deny，`*.x` 匹配子域、deny 优先、默认 allow（白名单模式写
 `default:"deny"`）。策略在请求发出**之前**生效（测试断言本地服务器零命中），且覆盖每一次
-重定向跳转和知识库的 URL 摄入——两者共用一个对象，没有「webfetch 关了 ingest 还开着」的缝。
+重定向跳转、知识库的 URL 摄入、MCP HTTP 传输（拨号前 + 每个请求 + 每次重定向）与插件子进程
+（loopback 策略代理 + `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`）——共用一个策略对象，没有
+「webfetch 关了 ingest 还开着」的缝。代理环境只是对子进程的「请求」，真正能拒绝的只有 OS 沙箱；
+`harness doctor` 的 `plugin-egress` 一行按平台如实说明（Windows 没有 OS 网络沙箱，标 warn）。
 地址层防护（loopback/私网/云元数据）仍由 `web` 的拨号检查负责：策略管名字，拨号管地址。
 
 **密钥**：`secret://env|file|cmd|keychain` 让配置文件只写来源。解析出的每个值都进
@@ -594,9 +597,11 @@ agent），把五个 pack 汇成一份 JSON + 一张 Markdown 表。
 
 审计日志（`~/.harness/audit/audit.jsonl`，默认开启）是追加写 JSONL + 哈希链：权限判定
 （allow/deny/ask→approved/declined）、工具结果（ok/error/blocked）、插件装载、项目信任、
-会话起止。改一行、删一行、换顺序，后面每条都对不上；`Open` 先验链，断了就拒绝继续写——
-往断链上追加等于把断裂藏起来。`harness audit verify` 指出第一处断裂。**篡改证据，不是
-篡改免疫**：有写权限者能重写全文件，文档写明了。
+会话起止。按大小轮转（`max_file_bytes`，默认 8 MiB，0 关闭）为 `audit.000001.jsonl`
+等代文件，新文件首条记录的 `prev` 锚定上一文件末条哈希，`seq` 跨文件连续；改一行、
+删一行、换顺序，后面每条都对不上。`Open` 先验全量链，断了就拒绝继续写——往断链上追加
+等于把断裂藏起来。`harness audit verify` 跨文件指出第一处断裂（`broken_at` 全局序号 +
+`broken_file`）。**篡改证据，不是篡改免疫**：有写权限者能重写全文件，文档写明了。
 
 ```bash
 harness trace run.jsonl     # JSONL 事件流 → 自包含 HTML：时间线/按类型过滤/点开原始记录
@@ -637,8 +642,15 @@ harness 之前一直是 MCP 客户端，这次是反方向：stdio 上的 JSON-R
 
 默认只暴露读类工具，`bash`/`process`/`tool_forge` 必须 `-allow-shell`——把「谁能跑命令」
 从「用户点同意」变成「对端模型决定」需要打字越过一道坎。这个进程没有终端，需要确认的
-调用按「无人可问就拒绝」处理。**兼容性由一条端到端测试守着**：harness 自己的 MCP 客户端
-连自己的服务端跑完整回合。细节见 [docs/mcp-serve.md](docs/mcp-serve.md)。
+调用按「无人可问就拒绝」处理。
+
+除工具之外还有两面对端可见的读能力：**resources**（工作区里的文本文件，URI 是
+`file:///绝对路径`，走和 read 工具**同一条**包含规则——越界拒绝且文案不区分文件是否存在）
+与 **prompts**（每个加载到的 skill 一个 prompt，`prompts/get` 渲染出的就是 `/skill:name`
+那块）。两者都不轮询文件系统：列表每次请求实时枚举，`notifications/..._list_changed`
+只在显式 reload 时发（`harness mcp-serve` 接的是 `SIGHUP`）。**兼容性由两条端到端测试
+守着**：harness 自己的 MCP 客户端连自己的服务端跑完整回合（工具与资源各一条），以及进程内
+原始 JSON-RPC 客户端覆盖通知与越界拒绝。细节见 [docs/mcp-serve.md](docs/mcp-serve.md)。
 
 ### HTTP 服务：把 harness 变成服务（[serve/](serve/)、[docs/serve.md](docs/serve.md)）
 
@@ -655,7 +667,14 @@ curl -N -H 'Authorization: Bearer …' http://127.0.0.1:8080/v1/runs/<id>/events
 
 两条设计要点：**运行属于服务而不是发起它的 POST**（把请求 ctx 交给运行会在客户端收到
 202 的瞬间取消它——实测踩过，有回归测试）；**审批 fail-closed**（超时、运行结束、服务
-停机、传输失败都判否，与「无交互会话就拒绝」同一条规则）。细节见 [docs/serve.md](docs/serve.md)。
+停机、传输失败都判否，与「无交互会话就拒绝」同一条规则）。
+
+**运行元数据落盘**（`~/.harness/runs/runs.jsonl`，一行一次快照，也可用 `-runs-dir` 换
+目录、`-no-run-log` 关掉）：重启后 `GET /v1/runs` 仍列出历史运行，仍标记为 `running` 的记录
+改判 `interrupted`（进程死了，不是正常结束），历史运行**只读**——`abort` / `prompt` /
+`events` 一律 410，`GET /v1/runs/{id}` 照常可读。事件流不复制一份：它本来就在会话文件
+里。追加式写入 + 逐行解析，`kill -9` 最多丢最后一行，坏行跳过并计入
+`harness_run_log_skipped_total`。细节见 [docs/serve.md](docs/serve.md)。
 
 ### SSH 执行器：在远端机器上干活（[executor/ssh.go](executor/ssh.go)、[docs/ssh-executor.md](docs/ssh-executor.md)）
 

@@ -42,6 +42,11 @@ const (
 	DefaultSSHRemoteRoot = "/tmp/auto-harness-"
 	DefaultSSHCLI        = "ssh"
 	DefaultRsyncCLI      = "rsync"
+	// DefaultSSHControlPersist is how long an idle multiplexing master
+	// keeps its connection open after the last client session ended. It
+	// is long enough to cover the gaps between tool calls and short
+	// enough that a crashed harness does not pin a connection for long.
+	DefaultSSHControlPersist = "60s"
 )
 
 // ErrClosed is returned when an operation uses a closed executor.
@@ -143,6 +148,13 @@ type Config struct {
 	// SSHPullBack copies the remote workspace back on Close. Nil means
 	// yes: a run that edits files remotely should leave them on the host.
 	SSHPullBack *bool
+	// SSHMultiplex enables OpenSSH connection multiplexing
+	// (ControlMaster=auto, a session-private ControlPath and
+	// ControlPersist). Nil means on: every ssh and rsync call then
+	// shares one transport. Set it to false for environments where the
+	// control socket cannot work (Windows OpenSSH, read-only or very
+	// short-path filesystems).
+	SSHMultiplex *bool
 }
 
 // Normalize fills the defaults.
@@ -189,6 +201,13 @@ func (c Config) Normalize() Config {
 // PullBack reports whether Close copies the remote workspace onto the host.
 func (c Config) PullBack() bool {
 	return c.SSHPullBack == nil || *c.SSHPullBack
+}
+
+// Multiplex reports whether the configuration wants ssh connection
+// multiplexing. It ignores platform support; the executor checks that
+// separately and refuses an explicit request it cannot honor.
+func (c Config) Multiplex() bool {
+	return c.SSHMultiplex == nil || *c.SSHMultiplex
 }
 
 // Validate checks a normalized configuration.

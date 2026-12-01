@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/egress"
 	"github.com/NanQiaoMi/auto-harness/envprobe"
 	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/mcp"
@@ -50,6 +52,7 @@ func runDoctor(cfg *config.Config, workdir string, asJSON bool) int {
 		checkSandbox(),
 		checkMCP(workdir),
 		checkPlugins(),
+		checkPluginEgress(cfg),
 		checkPacks(),
 		checkDocuments(),
 		checkEnvironment(cfg, workdir),
@@ -71,18 +74,23 @@ func runDoctor(cfg *config.Config, workdir string, asJSON bool) int {
 		encoder.SetIndent("", "  ")
 		_ = encoder.Encode(report)
 	} else {
-		marks := map[string]string{"ok": "[ok]  ", "warn": "[warn]", "fail": "[fail]"}
-		for _, check := range checks {
-			fmt.Printf("%s %-14s %s\n", marks[check.Status], check.Name, check.Detail)
-		}
-		if !ok {
-			fmt.Println("\nsome checks failed; fix the [fail] items before running tasks")
-		}
+		printDoctorChecks(os.Stdout, checks, ok)
 	}
 	if !ok {
 		return 1
 	}
 	return 0
+}
+
+// printDoctorChecks renders the human-readable report.
+func printDoctorChecks(out io.Writer, checks []doctorCheck, ok bool) {
+	marks := map[string]string{"ok": "[ok]  ", "warn": "[warn]", "fail": "[fail]"}
+	for _, check := range checks {
+		fmt.Fprintf(out, "%s %-14s %s\n", marks[check.Status], check.Name, check.Detail)
+	}
+	if !ok {
+		fmt.Fprintln(out, "\nsome checks failed; fix the [fail] items before running tasks")
+	}
 }
 
 func checkGoRuntime() doctorCheck {
@@ -240,6 +248,40 @@ func checkPlugins() doctorCheck {
 			Detail: detail + "; revoked: " + strings.Join(revoked, ", ")}
 	}
 	return doctorCheck{Name: "plugins", Status: "ok", Detail: detail}
+}
+
+// checkPluginEgress states how far a plugin child process's network
+// traffic is constrained on this platform.
+//
+// The claim has to be exact: the proxy environment variables are a
+// request to the child, and only an operating-system sandbox can refuse a
+// socket the child opens itself. macOS (Seatbelt) and Linux (Landlock plus
+// seccomp) have such a mechanism; Windows has none, and the line says so
+// rather than implying a coverage that does not exist.
+func checkPluginEgress(cfg *config.Config) doctorCheck {
+	confinement := egress.CurrentConfinement()
+	policy := "no egress rules: plugin traffic is unchanged"
+	if cfg != nil && cfg.Egress.IsEnabled() {
+		policy = "egress rules in effect: HTTP_PROXY/HTTPS_PROXY/ALL_PROXY point at a loopback policy proxy"
+	}
+	sandbox := "plugin sandbox off, so the child chooses whether to use the proxy"
+	switch {
+	case cfg != nil && cfg.SandboxPlugins && !cfg.SandboxPluginsNetwork && confinement.Enforced():
+		sandbox = "plugin sandbox on with network denied: every socket the child opens is refused"
+	case cfg != nil && cfg.SandboxPlugins && !cfg.SandboxPluginsNetwork:
+		sandbox = "plugin sandbox requested but this platform has none: the child runs unconfined"
+	case cfg != nil && cfg.SandboxPlugins:
+		sandbox = "plugin sandbox on, network allowed: only the proxy environment constrains the child"
+	}
+	status := "ok"
+	if !confinement.Enforced() {
+		status = "warn"
+	}
+	return doctorCheck{
+		Name:   "plugin-egress",
+		Status: status,
+		Detail: fmt.Sprintf("插件出网约束: %s; %s; %s", confinement.Describe(), policy, sandbox),
+	}
 }
 
 // checkPacks verifies the installed packs against their lockfile. A
