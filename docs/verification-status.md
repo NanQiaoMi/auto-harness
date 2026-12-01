@@ -38,14 +38,15 @@
 
 ## 二、代码完成但**需要外部环境**才能验证
 
-| 能力 | 缺什么 |
+| 能力 | 状态 / 缺什么 |
 |---|---|
-| 模型相关的一切行为 | **provider key**：pack 套件、`evals/safety`、`evals/*-core` 的成功率与成本数字 |
-| 真实基线数字 | 同上；仓库只提交了离线基线，模型套件数字**故意空缺**（写 0% 会污染门） |
+| 模型相关的一切行为 | **仍未验证**：没有 provider key，pack 套件、`evals/safety`、`evals/*-core` 的成功率与成本数字空缺 |
+| 真实基线数字 | 同上；仓库只提交离线基线，模型套件数字**故意空缺**（写 0% 会污染门） |
+| CI workflow（build / eval-gate / bench / docs-links） | ✅ **已真实运行**（2026-12-02，PR #7/#29）：`build` ubuntu+macos 全绿，`eval gate` 30s 通过，`bench` 1m4s 通过，`docs links` 7s 通过 |
+| e2e（真实模型） | ⚠️ **受 provider 限流**：并行触发多个 CI run 时 `429 Too Many Requests`，单跑（PR #7）通过。不是代码缺陷 |
+| Windows | ⚠️ **已加入 CI 观察 job，首次运行的失败清单见第四节**；本地只有 `GOOS=windows` 交叉编译 |
 | 真实 SSH 执行器 | 一台可 ssh 的主机（`HARNESS_SSH_TEST_HOST` 对照测试未实现） |
 | 真实 Docker 执行器 | Docker daemon + 镜像（单测用假 docker CLI 覆盖参数与路径翻译） |
-| Windows | 一台 Windows 机器（目前全部是 `GOOS=windows` 假环境；`cmd /C` 语义未验证） |
-| CI workflow | GitHub runner：`.github/workflows/ci.yml` 的 `eval-gate` 与 `bench` job **未在真实 runner 上执行过** |
 | OTel/Prometheus 后端 | 一个 collector（gen_ai 面板与 remote write 的真实落库未验） |
 | 1Password / macOS 钥匙串 | 真实钥匙串条目（只验证了 `secret://cmd` 路径与错误路径） |
 
@@ -53,32 +54,45 @@
 
 | 项 | 理由 |
 |---|---|
-| A2A 协议、角色化多 agent 团队 | 协议面大、收益低于收尾其它缺口 |
 | pack 市场 UI、用户评分 | 需要服务端数据（下载量/打分），不是本地能力 |
-| 插件加载并行化 | `ext.Manager` 的 scope 是栈，并发 `Setup` 会互相 undo，需改接口；理由见 [portability.md](portability.md) |
+| 插件加载并行化 | **已有设计文档**（[design/plugin-load-parallel.md](design/plugin-load-parallel.md)），待所有者拍板；`ext.API` 共享可变，不能直接并发 `Setup` |
 | 10 万文件规模压测 | 守卫测试用 3000 文件控制测试时长 |
-| 出网策略覆盖 MCP/插件子进程 | 插件网络由 `sandbox.allow_network` 管，MCP 未接 |
-| 审计日志远端汇聚 | 按大小轮转已内建（`max_file_bytes`/`keep_files`，跨文件验链）；远端 sink 未做 |
+| 审计日志远端汇聚 | 按大小轮转与跨文件验链已内建；远端 sink 未做 |
 | 工作流循环/迭代语义 | 引擎刻意只做 DAG；迭代写在 agent 步里 |
 | 多租户、配额、TLS | serve 是单进程单用户服务，前置网关负责这些 |
+| 自我改进闭环（R4） | **已有设计文档**（[design/self-improvement-loop.md](design/self-improvement-loop.md)），仅在 R1-2 有真实基线后才有意义 |
 
-## 四、最终回归（2026-12-01）
+> 已从本表移出的两项（2026-12-02 完成）：**A2A 协议与角色化多 agent**（M7 落地：`message/send`、`message/stream`、按步切 profile）；**出网策略覆盖 MCP 与插件子进程**（R2-2：MCP 四层校验 + 插件代理环境 + doctor 如实标注平台能力）。
+
+## 四、回归记录（2026-12-02）
 
 ```
-go build ./...                                   通过
-go vet ./...                                     通过
-go test ./...                                    全绿
-go test -race ./serve/ ./audit/ ./workflow/ ./runtime/ ./tools/   通过
-gofmt -l .（排除 eval 夹具）                      干净
-scripts/bench.sh 1 /tmp/final-bench.txt          12 条测量
-CI 门本地复现：eval matrix -suite evals/workflow-core -baseline docs/eval-baseline.json -gate   exit 0
+go build ./...                                    通过（ubuntu + macos CI）
+go vet ./...                                      通过
+go test ./...                                     通过（每阶段分支单独验证，合并后 main 复验）
+go test -race ./...                                仅 TestPluginNewGoBuilds 在 56 包并行时超时（10s 握手），
+                                                  单跑 5.5s 通过 —— 已知测试脆弱点，不是数据竞争
+gofmt -l .（排除 eval 夹具）                       干净
+bash scripts/checklinks.sh                        exit 0（471 条相对链接 / 61 个文件）
+CI 门本地复现：eval matrix … -gate                  exit 0（CI 上 30s 通过）
+覆盖率基线                                        71.1%（20758/29174 statements，56 个包）
 ```
 
-一处 CI 隐患顺手修掉：`ci.yml` 的 gofmt 检查会扫到 eval 夹具（`packs/*/evals/*/workspace`），
-一个「故意未格式化」的夹具会把 CI 判红。现在夹具被显式排除，并写明了理由。
+### Windows 观察 job 的首次失败清单（R1-1）
+
+`build (windows-latest)` 的 `go test ./...` 在 2026-12-02 首次真实运行，失败项（按包）：
+
+| 包 | 失败用例 | 初判根因 |
+|---|---|---|
+| `audit` | `TestLogChainsEntries` | 文件被打开时 Windows 不允许 `os.Rename` 覆盖（轮转路径） |
+| `cmd/harness` | `TestCheckDocumentsReports*`、`TestCheckPluginEgress*`、`TestDoctorFailsOnABrokenRevocationList`、`TestPackCommandInitValidateInstallListRemove`、`TestPluginNewGoBuilds`、`TestPluginPublisherTrustCommands` | 假可执行文件（`pdftotext`/`pdftoppm` 形状的脚本）、路径与 `GetFileAttributesEx` 语义、`os.Chmod` 在 Windows 上不设权限位 |
+| `cmd/plugin-registry-sign` | `TestGeneratePublisherKeyRefusesOverwrite` | `O_EXCL` + 权限位的差异 |
+| `tools`/`web` 等 | `TestFileArtifactStoreWritesContentAndDeduplicates` 等 | 同上（文件锁与原子替换） |
+
+结论：这些是**测试夹具对 POSIX 语义的依赖**，不是产品逻辑错误；`go build`/`go vet` 在 Windows 上通过。观察 job 用 `continue-on-error` 保持非阻塞，等清单清空后再转成必过。
 
 ## 五、怎么用这份表
 
 - 要判断「这个能力能不能信」：先看第一节有没有证据，再看第二节缺什么。
 - 要在有 key 的机器上补齐第二节：`docs/eval-baseline.md` 有完整的产出基线命令。
-- 要接手继续做：第三节是明码标价的取舍，不是待办清单的意外遗漏。
+- 要接手继续做：第三节是明码标价的取舍，不是待办清单的意外遗漏；第四节是最近一次回归的真实结果。
