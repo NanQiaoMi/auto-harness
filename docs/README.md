@@ -116,6 +116,8 @@
 | [design/self-improvement-loop.md](design/self-improvement-loop.md) | 设计（待拍板）：评测失败 → skill 草案 → 人工审 → 回归对比，人始终是闭环里的执行器。 |
 | [design/plugin-load-parallel.md](design/plugin-load-parallel.md) | 设计（待拍板）：插件串行加载的并行化方案，先测量再决定，含 `ext.Extension` 接口变更的取舍。 |
 
+| [coverage-baseline.md](coverage-baseline.md) | 覆盖率基线：56 个包的实测覆盖率（合计 71.1%）、低于 50% 的核心包与补测建议；`scripts/coverage.sh` 可重算。 |
+
 ## 维护这份索引
 
 1. 新增一份 `docs/*.md`，就在对应分组里加一行；找不到组时先问「使用者拿它做什么」，别为一份文档新开一个分组。
