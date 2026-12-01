@@ -178,7 +178,7 @@ func TestMCPServerAllowlistAndEnvironment(t *testing.T) {
 	}
 	cfg := &config.Config{}
 	setup := loadMCPServers(t.Context(), cfg, t.TempDir(), tools.NewRegistry(), false,
-		[]string{"beta"}, map[string]string{"PROFILE_ONLY": "yes"})
+		[]string{"beta"}, map[string]string{"PROFILE_ONLY": "yes"}, nil)
 	defer setup.manager.Close()
 	if len(setup.configs) != 1 || setup.configs[0].Name != "beta" {
 		t.Fatalf("attempted servers = %#v", setup.configs)
@@ -200,7 +200,7 @@ func TestMCPServerAllowlistAndEnvironment(t *testing.T) {
 	}
 
 	empty := loadMCPServers(t.Context(), cfg, t.TempDir(), tools.NewRegistry(), false,
-		[]string{}, nil)
+		[]string{}, nil, nil)
 	defer empty.manager.Close()
 	if len(empty.configs) != 0 || len(empty.errors) != 0 || len(empty.missing) != 0 {
 		t.Fatalf("explicit empty MCP selection = configs %d, errors %v, missing %v",

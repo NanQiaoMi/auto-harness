@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -92,5 +93,63 @@ func TestCheckWorkspaceDetectsGit(t *testing.T) {
 	check = checkWorkspace(dir)
 	if !strings.Contains(check.Detail, "git repository") {
 		t.Fatalf("check = %+v, want git", check)
+	}
+}
+
+// TestDoctorPrintsPluginEgressCoverage pins the coverage sentence the
+// acceptance looks for: the doctor line says how far a plugin child
+// process's traffic is constrained, in every mode.
+func TestDoctorPrintsPluginEgressCoverage(t *testing.T) {
+	var out strings.Builder
+	printDoctorChecks(&out, []doctorCheck{checkPluginEgress(&config.Config{})}, true)
+	if !strings.Contains(out.String(), "插件出网约束") {
+		t.Fatalf("doctor output = %q, want the plugin egress coverage label", out.String())
+	}
+	if !strings.Contains(out.String(), "proxy env") {
+		t.Fatalf("doctor output = %q, want the proxy coverage", out.String())
+	}
+}
+
+// TestCheckPluginEgressIsHonestAboutThePlatform checks that the line does
+// not claim OS enforcement on a platform that has none.
+func TestCheckPluginEgressIsHonestAboutThePlatform(t *testing.T) {
+	check := checkPluginEgress(&config.Config{})
+	if check.Status == "fail" {
+		t.Fatalf("coverage is informational, not a failure: %+v", check)
+	}
+	switch runtime.GOOS {
+	case "darwin", "linux":
+		if check.Status != "ok" {
+			t.Fatalf("check = %+v, want the OS mechanism to be reported as available", check)
+		}
+		if !strings.Contains(check.Detail, "seatbelt") && !strings.Contains(check.Detail, "landlock+seccomp") {
+			t.Fatalf("detail = %q, want the kernel mechanism", check.Detail)
+		}
+	default:
+		if check.Status != "warn" {
+			t.Fatalf("check = %+v, want a warning without an OS mechanism", check)
+		}
+		if !strings.Contains(check.Detail, "no OS network confinement") {
+			t.Fatalf("detail = %q, want the missing confinement stated", check.Detail)
+		}
+	}
+}
+
+// TestCheckPluginEgressReportsTheConfiguredPolicy checks the line follows
+// the configuration instead of being a constant.
+func TestCheckPluginEgressReportsTheConfiguredPolicy(t *testing.T) {
+	check := checkPluginEgress(&config.Config{
+		Egress:         &config.EgressConfig{Default: "deny"},
+		SandboxPlugins: true,
+	})
+	if !strings.Contains(check.Detail, "egress rules in effect") {
+		t.Fatalf("detail = %q, want the policy mode", check.Detail)
+	}
+	if !strings.Contains(check.Detail, "plugin sandbox on") {
+		t.Fatalf("detail = %q, want the sandbox mode", check.Detail)
+	}
+	off := checkPluginEgress(&config.Config{})
+	if !strings.Contains(off.Detail, "no egress rules") {
+		t.Fatalf("detail = %q, want the unrestricted mode", off.Detail)
 	}
 }

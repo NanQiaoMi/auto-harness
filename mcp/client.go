@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/NanQiaoMi/auto-harness/egress"
 )
 
 // ServerConfig describes an MCP server to connect to.
@@ -58,11 +60,32 @@ type Client struct {
 	stderr *strings.Builder
 }
 
+// ConnectOptions carries the harness-level controls a connection needs.
+type ConnectOptions struct {
+	// Egress is the outbound policy. A nil policy, or an empty one,
+	// leaves the connection unrestricted — the historical behavior.
+	//
+	// It applies to HTTP servers: a stdio server is a local child
+	// process, and what it may reach is the operating-system sandbox's
+	// business, not the MCP client's.
+	Egress *egress.Policy
+}
+
 // Connect starts a server and completes the MCP handshake.
 //
 // The handshake is: initialize, then the initialized notification, then
 // the tool list.
 func Connect(ctx context.Context, cfg ServerConfig) (*Client, error) {
+	return ConnectWithOptions(ctx, cfg, ConnectOptions{})
+}
+
+// ConnectWithOptions starts a server and completes the MCP handshake,
+// applying the outbound policy to an HTTP server.
+//
+// The URL is checked before a transport exists, so a server the policy
+// refuses fails at connect with the domain and the rule in the message
+// instead of surfacing as a transport error later.
+func ConnectWithOptions(ctx context.Context, cfg ServerConfig, opts ConnectOptions) (*Client, error) {
 	if cfg.Name == "" {
 		return nil, fmt.Errorf("mcp: server needs a name")
 	}
@@ -73,7 +96,13 @@ func Connect(ctx context.Context, cfg ServerConfig) (*Client, error) {
 	var transport Transport
 	switch {
 	case cfg.URL != "" && cfg.Type != "stdio":
-		transport = NewHTTPTransport(cfg.URL, cfg.Headers)
+		if err := opts.Egress.CheckURL(cfg.URL); err != nil {
+			return nil, fmt.Errorf("mcp: %s: %w", cfg.Name, err)
+		}
+		transport = NewHTTPTransportWithOptions(cfg.URL, HTTPTransportOptions{
+			Headers: cfg.Headers,
+			Policy:  opts.Egress,
+		})
 	case cfg.Command != "":
 		t, err := NewStdioTransport(ctx, cfg.Command, cfg.Args, envSlice(cfg.Env), cfg.CWD)
 		if err != nil {
