@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "name": "maker-checker",
+  "description": "One agent writes, a second agent with a different profile reviews, then a human gates the result.",
+  "steps": [
+    {
+      "id": "make",
+      "title": "Make the change",
+      "kind": "agent",
+      "profile": "maker",
+      "prompt": "Implement the requested change with the smallest diff that is correct. Run the project's checks before you finish.",
+      "timeout_seconds": 1800
+    },
+    {
+      "id": "check",
+      "title": "Review the change",
+      "kind": "agent",
+      "profile": "checker",
+      "depends_on": [
+        "make"
+      ],
+      "prompt": "Review the diff the maker wrote. Look for correctness, missing tests and unintended behaviour changes. Do not fix anything: report findings only.",
+      "timeout_seconds": 900,
+      "continue_on_error": true
+    },
+    {
+      "id": "ship",
+      "title": "Ship it?",
+      "kind": "approval",
+      "depends_on": [
+        "check"
+      ],
+      "message": "The maker and the checker have finished. Ship the change?"
+    }
+  ],
+  "limits": {
+    "max_parallel": 1,
+    "timeout_seconds": 3600
+  }
+}

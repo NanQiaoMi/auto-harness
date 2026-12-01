@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/envsubst"
@@ -111,9 +112,12 @@ func loadMCPServers(ctx context.Context, cfg *config.Config, projectRoot string,
 			continue
 		}
 		setup.configs = append(setup.configs, s)
-		if err := setup.manager.Connect(ctx, s); err != nil {
-			setup.errors[name] = err
-		}
+	}
+	// The connections are independent — separate processes or HTTP
+	// clients — so they run at the same time. A startup that waits for
+	// each server in turn pays the slowest one N times.
+	for name, err := range connectMCPServers(ctx, setup.manager, setup.configs, nil) {
+		setup.errors[name] = err
 	}
 
 	// The resource tools cover every server with resources. They are
@@ -357,4 +361,50 @@ func expandHome(path string) string {
 		return path
 	}
 	return filepath.Join(home, path[2:])
+}
+
+// mcpConnector connects one server. It is a parameter so a test can prove the
+// connections overlap without spawning processes.
+type mcpConnector func(ctx context.Context, manager *mcp.Manager, cfg mcp.ServerConfig) error
+
+// connectMCPServers connects every server concurrently and returns the
+// failures by name.
+//
+// The manager registers tools under its own lock and the tool registry is
+// concurrency-safe, so the only shared state is the error map, which this
+// function owns. A bounded pool keeps a machine with twenty servers from
+// starting twenty processes at once.
+func connectMCPServers(ctx context.Context, manager *mcp.Manager, configs []mcp.ServerConfig, connect mcpConnector) map[string]error {
+	errors := map[string]error{}
+	if len(configs) == 0 {
+		return errors
+	}
+	if connect == nil {
+		connect = func(ctx context.Context, manager *mcp.Manager, cfg mcp.ServerConfig) error {
+			return manager.Connect(ctx, cfg)
+		}
+	}
+	limit := len(configs)
+	if limit > 4 {
+		limit = 4
+	}
+	var mu sync.Mutex
+	sem := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	for _, cfg := range configs {
+		cfg := cfg
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := connect(ctx, manager, cfg); err != nil {
+				mu.Lock()
+				errors[cfg.Name] = err
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return errors
 }
