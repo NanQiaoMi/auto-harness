@@ -17,6 +17,40 @@
 
 ---
 
+## 0.5 执行状态（2026-12-02 更新）
+
+> 本节由执行过程维护：每张卡落地时补 PR 号与验证证据的位置。
+
+| 卡 | 状态 | PR | 备注 |
+|---|---|---|---|
+| R0-1 | ✅ 已合入 | #7 | 17 个提交 + web 代理豁免修复 + 仓库卫生 + 计划文档 |
+| R0-2 | ✅ 已合入 | #8 #9 #10 #11 #12 #13 | 按包依赖拆的 6 个阶段，每阶段单独构建+测试 |
+| R0-3 | ✅ 已合入 | #8 | 删除 16MB `harness`、`.gitignore` 加 `/harness` |
+| R0-4 | ✅ 已合入 | #7 + 后续各卡 | 文档矛盾随对应卡修正；`verification-status` 已重写 |
+| R1-1 | ✅ 已合入 | #29 | Windows 观察 job + docs-links + 覆盖率 artifact；失败清单见 verification-status §四 |
+| R1-2 | ⏸ 未做 | — | 需要 provider key |
+| R1-3 | ⏸ 未做 | — | 需要 Docker daemon 与可 ssh 主机 |
+| R1-4 | ⏸ 未做（可选） | — | 需要 collector / 钥匙串条目 |
+| R2-1 | ✅ 已合入 | #18 | `POST /v1/sessions/{id}/runs`，409 占用，501 不支持 |
+| R2-2 | ✅ 已合入 | #19 | MCP 四层校验 + 插件代理环境 + doctor 平台标注；顺带修 `config.merge` 丢 `egress` |
+| R2-3 | ✅ 已合入 | #14 | 按大小轮转 + 跨文件哈希链 |
+| R2-4 | ✅ 已合入 | #24 | resources/prompts + SIGHUP list_changed |
+| R2-5 | ✅ 已合入 | #23 | ControlMaster 复用 + 远端进程组清理 |
+| R2-6 | ✅ 已合入 | #30 | `timeout_seconds`，上限受 `-timeout` 约束 |
+| R2-7 | ✅ 已合入 | #25 | 运行元数据持久化，重启只读，未完成标 interrupted |
+| R2-8 | 📄 设计文档 | #17 | `docs/design/plugin-load-parallel.md`，待拍板 |
+| R3-1 | ✅ 已合入 | #26 | README 2679 → 277 行，内容迁入 docs/，核对脚本证明未丢 |
+| R3-2 | ✅ 已合入 | #20 | `scripts/checklinks.sh` + `docs/README.md` 索引 |
+| R3-3 | ✅ 已合入 | #15 | 六平台发布脚本 + tag artifact job；顺带修好 Windows 构建（tui） |
+| R3-4 | ✅ 已合入 | #22 | `CHANGELOG.md` + `docs/versioning.md`，首版号待定 |
+| R3-5 | ✅ 已合入 | #28 | 配置/会话版本化，只读迁移 + `harness config migrate` |
+| R3-6 | ✅ 已合入 | #21 | `docs/architecture-review.md`（只出报告） |
+| R3-7 | ✅ 已合入 | #27 | 覆盖率基线 71.1%，不设门 |
+| R4 | 📄 设计文档 | #16 | `docs/design/self-improvement-loop.md`，待拍板 |
+| （额外） | ✅ 已合入 | #31 | 插件握手预算可调，修 `go test ./...` 的本地必红 |
+
+**未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。其余全部落地。
+
 ## 1. 现状基线（2026-12-02 实测）
 
 | 项 | 数值 / 状态 | 证据 |
