@@ -21,7 +21,10 @@ path defaults to ~/.harness/audit/audit.jsonl.
 
 The log is append-only JSONL with a hash chain: each entry carries the previous
 entry's hash. verify reports where a rewritten, removed or reordered entry
-breaks the chain. It is tamper evidence, not tamper proof.
+breaks the chain, and reads every rotated generation next to path
+(audit.000001.jsonl, audit.000002.jsonl, ...) as one chain. The report lists the
+files that make up the log and the file that holds the first break. It is
+tamper evidence, not tamper proof.
 `
 
 // runAuditCommand handles "harness audit ...".
@@ -70,7 +73,11 @@ func runAuditVerify(args []string) (int, error) {
 	}
 	fmt.Println(string(encoded))
 	if !report.Valid {
-		return 1, fmt.Errorf("the chain is broken at entry %d: %s", report.BrokenAt, report.Problem)
+		where := report.BrokenFile
+		if where == "" {
+			where = path
+		}
+		return 1, fmt.Errorf("the chain is broken at entry %d in %s: %s", report.BrokenAt, where, report.Problem)
 	}
 	return 0, nil
 }
@@ -108,7 +115,7 @@ func runAuditTail(args []string) (int, error) {
 		return 1, err
 	}
 	if len(entries) == 0 {
-		fmt.Printf("no entries in %s\n", path)
+		fmt.Printf("no entries in %s or its rotated files\n", path)
 		return 0, nil
 	}
 	encoder := json.NewEncoder(os.Stdout)
