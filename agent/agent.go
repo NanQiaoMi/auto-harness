@@ -72,6 +72,21 @@ type Config struct {
 	RetryBaseDelay time.Duration
 	// RetryMaxDelay caps one backoff delay (default 60s).
 	RetryMaxDelay time.Duration
+	// RateLimitRetries bounds how many times a request that was
+	// throttled (HTTP 429) is tried again. Zero means the default (6);
+	// a negative value disables these retries. It is separate from
+	// MaxRetries so throttling gets a longer budget without making
+	// ordinary failures retry more.
+	RateLimitRetries int
+	// RateLimitRetryBaseDelay is the first backoff for a throttled
+	// request that carried no Retry-After header (default 5s). Further
+	// attempts double it, jitter is applied, and one delay is capped by
+	// RetryMaxDelay.
+	RateLimitRetryBaseDelay time.Duration
+	// RateLimitRetryBudget caps the total time one request may spend
+	// sleeping between throttled attempts (default 2m). The context is
+	// still the final word.
+	RateLimitRetryBudget time.Duration
 	// ToolMaxRetries bounds how many times a failed execution of a tool
 	// that declares Retryable is tried again. Zero means the default
 	// (1); a negative value disables tool retries.
@@ -254,6 +269,15 @@ func New(cfg Config, bus *ext.Bus, registry *tools.Registry) *Agent {
 	}
 	if cfg.RetryMaxDelay <= 0 {
 		cfg.RetryMaxDelay = DefaultRetryMaxDelay
+	}
+	if cfg.RateLimitRetries == 0 {
+		cfg.RateLimitRetries = DefaultRateLimitRetries
+	}
+	if cfg.RateLimitRetryBaseDelay <= 0 {
+		cfg.RateLimitRetryBaseDelay = DefaultRateLimitBaseDelay
+	}
+	if cfg.RateLimitRetryBudget <= 0 {
+		cfg.RateLimitRetryBudget = DefaultRateLimitRetryBudget
 	}
 	if cfg.ToolRetryDelay <= 0 {
 		cfg.ToolRetryDelay = DefaultToolRetryDelay

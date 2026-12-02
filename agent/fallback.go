@@ -155,7 +155,7 @@ func (a *Agent) completeWithFallback(ctx context.Context, req llm.ChatRequest, c
 		// A retryable error that exhausted its retries is exactly the
 		// case fallback exists for. A non-retryable request error would
 		// fail the same way on every candidate, so it is reported.
-		if !fallbackWorthy(err) && !isRetryable(err) {
+		if !fallbackWorthy(err) && !isRetryable(err) && !isRateLimit(err) {
 			return llm.Message{}, usage, info, err
 		}
 		cfg.Health.Failure(model)
@@ -167,6 +167,12 @@ func (a *Agent) completeWithFallback(ctx context.Context, req llm.ChatRequest, c
 // requestWithRetry performs the retry loop for one model. It reports
 // whether content reached the transcript, which tells the caller that
 // neither a retry nor a fallback is safe.
+//
+// Throttling (HTTP 429) is retried more patiently than a transient
+// server error: the server's Retry-After is honoured when present, a
+// missing hint starts at RateLimitRetryBaseDelay with jitter, and the
+// total time one request may spend waiting is bounded by
+// RateLimitRetryBudget as well as by the context.
 func (a *Agent) requestWithRetry(ctx context.Context, provider llm.Provider, req llm.ChatRequest) (llm.Message, llm.Usage, ext.Request, bool, error) {
 	// The facts about the request that are safe to record.
 	info := ext.Request{
@@ -184,6 +190,9 @@ func (a *Agent) requestWithRetry(ctx context.Context, provider llm.Provider, req
 	var msg llm.Message
 	var usage llm.Usage
 	started := time.Now()
+	// rateLimitSpent is the total time this request has waited out
+	// throttling; RateLimitRetryBudget bounds it.
+	var rateLimitSpent time.Duration
 	for attempt := 0; ; attempt++ {
 		a.emit(&ext.Event{Type: ext.EventRequestStart, Request: info})
 		started = time.Now()
@@ -195,18 +204,64 @@ func (a *Agent) requestWithRetry(ctx context.Context, provider llm.Provider, req
 		info.Duration = time.Since(started)
 
 		cfg := a.Config()
-		if streamed || attempt >= cfg.MaxRetries || !isRetryable(err) {
+		throttled := isRateLimit(err)
+		if streamed || (!isRetryable(err) && !throttled) {
 			return llm.Message{}, usage, info, streamed, err
 		}
+		maxRetries := cfg.MaxRetries
+		if throttled {
+			maxRetries = cfg.RateLimitRetries
+		}
+		if attempt >= maxRetries {
+			if throttled {
+				// Keep the attempt count in the message: when a run does
+				// die of throttling, the log must say how hard it tried.
+				return llm.Message{}, usage, info, streamed,
+					fmt.Errorf("agent: rate limit: gave up after %d attempts: %w", attempt+1, err)
+			}
+			return llm.Message{}, usage, info, streamed, err
+		}
+
+		kind := "transient"
 		delay := retryDelay(cfg.RetryBaseDelay, cfg.RetryMaxDelay, attempt+1)
+		hint := time.Duration(0)
+		if throttled {
+			kind = "rate_limit"
+			hint = retryAfterHint(err)
+			if hint > 0 {
+				// The server's schedule beats our guess. One wait is
+				// still capped so a bogus header cannot stall the run.
+				delay = hint
+				if delay > cfg.RetryMaxDelay {
+					delay = cfg.RetryMaxDelay
+				}
+			} else {
+				delay = jitterDelay(retryDelay(cfg.RateLimitRetryBaseDelay, cfg.RetryMaxDelay, attempt+1))
+			}
+			remaining := cfg.RateLimitRetryBudget - rateLimitSpent
+			if remaining <= 0 {
+				return llm.Message{}, usage, info, streamed,
+					fmt.Errorf("agent: rate limit: retry budget of %s spent after %d attempts: %w",
+						cfg.RateLimitRetryBudget, attempt+1, err)
+			}
+			if delay > remaining {
+				delay = remaining
+			}
+			rateLimitSpent += delay
+		}
+		data := map[string]any{
+			"attempt":     attempt + 1,
+			"maxAttempts": maxRetries,
+			"delayMs":     delay.Milliseconds(),
+			"kind":        kind,
+		}
+		if hint > 0 {
+			data["retryAfterMs"] = hint.Milliseconds()
+		}
 		a.emit(&ext.Event{
 			Type:   ext.EventRetry,
 			Reason: err.Error(),
-			Data: map[string]any{
-				"attempt":     attempt + 1,
-				"maxAttempts": cfg.MaxRetries,
-				"delayMs":     delay.Milliseconds(),
-			},
+			Data:   data,
 		})
 		if !sleepCtx(ctx, delay) {
 			return llm.Message{}, usage, info, streamed, ctx.Err()
