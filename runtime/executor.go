@@ -97,3 +97,18 @@ func sshEnvironmentPrompt(host, workspace string) string {
 	b.WriteString("so remote changes are not visible to them until the run ends.\n")
 	return b.String()
 }
+
+// toolRootFor returns the root the file tools are confined to.
+//
+// Every backend gets one: a local run is rooted at its workspace just like
+// a container run is rooted at the mount point. An empty root is not a
+// neutral default — resolveToolPath treats it as "no containment", which
+// is how an absolute path outside the workspace used to be writable.
+func toolRootFor(ex executor.Executor, workdir string) string {
+	if ex != nil {
+		if root := ex.Workspace(); root != "" {
+			return root
+		}
+	}
+	return workdir
+}
