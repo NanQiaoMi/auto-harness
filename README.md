@@ -32,6 +32,18 @@
 | :---: | :---: |
 | ![auto-harness REPL 与工具审批](docs/images/cli-repl-approval.png) | ![auto-harness 遥测与权限检查](docs/images/cli-commands-telemetry.png) |
 
+| 工具审批放行 vs 拦截对照 | 多轮工具调用与会话统计 |
+| :---: | :---: |
+| ![工具审批放行与拦截对照](docs/images/cli-approval-allow-deny.png) | ![多轮工具调用与会话统计](docs/images/cli-multiturn-tools.png) |
+
+| `/telemetry` 遥测面板 | 输出模式与评测矩阵对比 |
+| :---: | :---: |
+| ![遥测面板](docs/images/cli-telemetry-panel.png) | ![输出模式与评测矩阵](docs/images/cli-eval-matrix.png) |
+
+| OS 沙箱越权写入拦截 | CLI 启动参数总览（`--help`） |
+| :---: | :---: |
+| ![OS 沙箱拦截提示](docs/images/cli-sandbox-block.png) | ![CLI 参数总览](docs/images/cli-help-flags.png) |
+
 ## 架构总览
 
 ```mermaid
