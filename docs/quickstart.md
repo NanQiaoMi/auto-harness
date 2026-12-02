@@ -26,9 +26,9 @@ export OPENAI_API_KEY=sk-...               # 其他模型（可配合 OPENAI_BAS
 ./bin/harness -model deepseek-chat -base-url https://api.deepseek.com/v1
 
 # OpenCode Go 订阅（注意：Go 订阅走 /inference/go/ 路由，不是 /inference/）
-# 按量付费路由会报 402 余额不足；harness 会自动带 x-opencode-session 会话头
+# 本机 DSH 的模型路由（magpie）；任何 OpenAI 兼容端点都可以这样指过去
 export OPENAI_API_KEY=oc_sk-...
-./bin/harness -model deepseek-v4.1-flash -base-url https://opencode.ai/inference/go/openai/v1
+./bin/harness -model mistral/deepseek-v4-1-flash-1017 -base-url http://127.0.0.1:3425/v1
 
 # one-shot 模式（脚本/自动化）
 ./bin/harness -print "解释一下这个项目的结构"

@@ -60,11 +60,11 @@ cp /tmp/baseline.json docs/eval-baseline.json
 第一次在有 provider key 的机器上跑出来的数字。它回答的是「这套评测在真实模型上到底测出了什么」，
 而不是「CI 该比什么」——CI 上没有 key，把模型数字写进门只会让门永远失败。
 
-**环境**：`provider=openai`、`base_url=https://opencode.ai/inference/go/openai/v1`、
-`model=deepseek-v4.1-flash`，`-eval-parallel 3 -eval-repeats 3`（10 个任务 × 3 次 = 30 次运行）。
+**环境**：`provider=openai`、`base_url=https://opencode.ai/inference/go/openai/v1`（公共路由，
+现已停用）、`model=deepseek-v4.1-flash`，`-eval-parallel 3 -eval-repeats 3`（10 个任务 × 3 次 = 30 次运行）。
 
 ```bash
-export OPENCODE_API_KEY=…                     # 只走环境变量，写进文件的是 secret://env/OPENCODE_API_KEY
+export OPENCODE_API_KEY=…                     # 当时的公共路由；现在改用本机 MAGPIE_GATEWAY_KEY
 harness -eval evals/coding-core -eval-user-config -eval-parallel 3 -eval-repeats 3 \
   -eval-report /tmp/r12-coding-3x.json
 ```

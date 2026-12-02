@@ -371,11 +371,13 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			return nil, err
 		}
 	}
-	// Gateways like OpenCode Go use a stable session header for routing
-	// and prompt caching; identify the conversation up front. The registry
-	// applies it to every provider it builds, so switching models across
-	// providers keeps the header.
-	llmReg.SetHeaders(map[string]string{"x-opencode-session": r.Session.Meta.ID})
+	// OpenCode's gateway asks for a stable session header (routing and
+	// prompt caching). No other endpoint needs it, and sending a vendor
+	// header to an unrelated gateway is noise at best, so it is scoped to
+	// that route. The local route (magpie) ignores it either way.
+	if strings.Contains(cfg.BaseURL, "opencode.ai") {
+		llmReg.SetHeaders(map[string]string{"x-opencode-session": r.Session.Meta.ID})
+	}
 
 	if opts.RecordPath != "" && opts.ReplayPath != "" {
 		return nil, fmt.Errorf("-record and -replay cannot be combined")

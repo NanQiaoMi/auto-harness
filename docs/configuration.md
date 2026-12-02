@@ -133,8 +133,8 @@
   "providers": [                    // 额外 provider：/model 可跨 provider 切换
     {
       "name": "go-anthropic",
-      "base_url": "https://opencode.ai/inference/go/anthropic",
-      "api_key": "secret://env/OPENCODE_API_KEY",  // 只写来源，不写值
+      "base_url": "http://127.0.0.1:3425/v1",
+      "api_key": "secret://env/MAGPIE_GATEWAY_KEY",  // 只写来源，不写值
       "protocol": "anthropic"       // openai | anthropic | gemini
     }
   ],
@@ -181,7 +181,7 @@
 
 ```jsonc
 {
-  "model": "deepseek-v4.1-flash",
+  "model": "mistral/deepseek-v4-1-flash-1017",
   "model_allowlist": ["deepseek-v4.1-flash"]   // 通常只写一个；省略则行为与以前完全一致
 }
 ```
@@ -209,9 +209,9 @@
 {
   "version": 2,
   "provider": "openai",
-  "model": "deepseek-v4.1-flash",
-  "base_url": "https://opencode.ai/inference/go/openai/v1",
-  "api_key": "secret://env/OPENCODE_API_KEY"
+  "model": "mistral/deepseek-v4-1-flash-1017",
+  "base_url": "http://127.0.0.1:3425/v1",
+  "api_key": "secret://env/MAGPIE_GATEWAY_KEY"
 }
 ```
 
@@ -220,7 +220,7 @@ stdout 取，`secret://keychain/<service>` 从钥匙串取。解析出的值会�
 出现在事件流、日志或 `--mode json` 里；配置文件本身可以安全地进版本库。
 
 ```bash
-export OPENCODE_API_KEY=...          # 或任何网关的 key
+export MAGPIE_GATEWAY_KEY=...        # 或任何网关的 key
 harness -doctor | grep provider      # → [ok] provider  model …；credential set
 harness -print "say hi"              # 真跑一次
 ```
@@ -228,8 +228,8 @@ harness -print "say hi"              # 真跑一次
 想先确认端点上到底有哪些模型，直接问 OpenAI 兼容的 `/models`：
 
 ```bash
-curl -sS -H "Authorization: Bearer $OPENCODE_API_KEY" \
-  https://opencode.ai/inference/go/openai/v1/models |
+curl -sS -H "Authorization: Bearer $MAGPIE_GATEWAY_KEY" \
+  http://127.0.0.1:3425/v1/models |
   python3 -c 'import json,sys; [print(m["id"]) for m in json.load(sys.stdin)["data"]]'
 ```
 
@@ -237,6 +237,6 @@ curl -sS -H "Authorization: Bearer $OPENCODE_API_KEY" \
 `harness -provider openai -base-url <url> -model <id> -print "…"`。要在会话里切换多个
 端点，把它们写进 `providers[]`（见上一节的 schema），然后用 `/model` 切。
 
-> 本仓库的 `e2e/` 套件就是按这个形状接的：`OPENCODE_API_KEY` +
-> `https://opencode.ai/inference/go/openai/v1` + `deepseek-v4.1-flash`，见
-> [testing.md](testing.md)。
+> 本仓库的 `e2e/` 套件就是按这个形状接的，默认值就是这个本机路由（`magpie`，
+> `mistral/deepseek-v4-1-flash-1017`），用 `E2E_BASE_URL` / `E2E_MODEL` / `E2E_API_KEY`
+> 可以指向任何 OpenAI 兼容端点，见 [testing.md](testing.md)。

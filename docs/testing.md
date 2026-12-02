@@ -18,7 +18,9 @@ go test ./...            # 单元 + 离线集成（不联网）
 [e2e/](../e2e/live_test.go) 里的测试打真实网关，模型固定为 `deepseek-v4.1-flash`（OpenCode Go 路由）。它们用 `e2e` build tag 隔离，默认 `go test ./...` 不会执行：
 
 ```bash
-export OPENCODE_API_KEY=<你的 key>
+export E2E_API_KEY=<你的 key>        # 或 MAGPIE_GATEWAY_KEY（本机路由）
+export E2E_BASE_URL=http://127.0.0.1:3425/v1
+export E2E_MODEL=mistral/deepseek-v4-1-flash-1017
 go test -tags e2e -timeout 600s -v ./e2e/
 ```
 
@@ -39,7 +41,7 @@ SHA-256 与树摘要、升级/卸载事务、lockfile v1→v2 兼容和来源校
 
 - **build**：`ubuntu-latest` 和 `macos-latest` 两个平台上跑 `go build ./...`、`go vet ./...`、`go test ./...`、`go test -race ./...`，外加一个 gofmt 检查。工具链跟着 `go.mod` 走（`go-version-file: go.mod`），所以 CI 用的版本就是模块声明的那个。Linux 能跑是因为终端代码按平台拆开了：`tui/term_bsd.go` 用 BSD 的 termios 布局，`tui/term_linux.go` 用 Linux 的（控制字符在前，标志位在后，顺序相反）。**tag 上也会跑**（`tags: ["v*"]`）。
 - **sdk-contract**：编译真实 `harness` 与 `mockllm` 二进制，分别跑 Python 与 TypeScript SDK 的跨语言黑盒契约测试（覆盖 RPC 文本/多模态问答与进程扩展工具/命令/`event.consult`）。
-- **e2e**：真实模型的端到端测试。key 从仓库 secret `OPENCODE_API_KEY` 读，**没有 key 时这一步跳过而不是失败**（`if: env.OPENCODE_API_KEY != ''`）——所以公开仓库克隆下来也不会红。模型固定 `deepseek-v4.1-flash`，和测试源码里写死的一致。
+- **e2e**：真实模型的端到端测试。路由由仓库变量 `E2E_BASE_URL` / `E2E_MODEL` 与 secret `E2E_API_KEY` 决定，**没有配齐时这一步跳过而不是失败**（`if: env.E2E_BASE_URL != '' && env.E2E_API_KEY != ''`）——所以公开仓库克隆下来、或者换一把新 key 的过程中都不会红。本地默认值指到本机路由（`http://127.0.0.1:3425/v1`、`mistral/deepseek-v4-1-flash-1017`）。
 
 ### 评测与自检（[eval/](../eval/)、[docs/eval.md](eval.md)）
 

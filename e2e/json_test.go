@@ -102,7 +102,8 @@ func jsonEnv(t *testing.T, key string) []string {
 	return append(os.Environ(),
 		"HOME="+home,
 		"OPENAI_API_KEY="+key,
-		"OPENCODE_API_KEY="+key,
+		"E2E_API_KEY="+key,
+		"OPENAI_API_KEY="+key,
 		"HARNESS_SESSION_DIR="+filepath.Join(t.TempDir(), "sessions"),
 		"HARNESS_PROVIDER=openai",
 	)
@@ -274,7 +275,8 @@ func TestLiveJSONModeRejectsABadMode(t *testing.T) {
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(),
 		"OPENAI_API_KEY="+key,
-		"OPENCODE_API_KEY="+key,
+		"E2E_API_KEY="+key,
+		"OPENAI_API_KEY="+key,
 		"HARNESS_SESSION_DIR="+filepath.Join(t.TempDir(), "sessions"),
 	)
 	var stderr strings.Builder

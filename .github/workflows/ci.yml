@@ -113,10 +113,13 @@ jobs:
     name: e2e (live model)
     runs-on: ubuntu-latest
     env:
-      # The key comes from the repository secrets, never from the
-      # workflow file.
-      OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
-      OPENAI_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+      # The route is not hard-coded: a repository variable points at any
+      # OpenAI-compatible endpoint (a gateway, a proxy, a vendor), and the
+      # key comes from secrets. Without both, the job skips.
+      E2E_BASE_URL: ${{ vars.E2E_BASE_URL }}
+      E2E_MODEL: ${{ vars.E2E_MODEL }}
+      E2E_API_KEY: ${{ secrets.E2E_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.E2E_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -125,12 +128,12 @@ jobs:
           go-version-file: go.mod
 
       - name: run the live end-to-end tests
-        # Without a key there is no model to talk to, so the step is
-        # skipped rather than failed. The tests themselves skip too;
-        # this keeps the reason in one visible place.
-        if: ${{ env.OPENCODE_API_KEY != '' }}
-        # The model is fixed to deepseek-v4.1-flash in the test source,
-        # so the suite stays on the one model it was written for.
+        # A live model needs a reachable endpoint and a key. Both are
+        # repository configuration, not workflow content, so a fork or a
+        # keyless checkout skips instead of failing.
+        if: ${{ env.E2E_BASE_URL != '' && env.E2E_API_KEY != '' }}
+        # E2E_MODEL defaults to the model the suite is written for; set the
+        # variable when the endpoint serves a different id.
         run: go test -tags e2e -timeout 600s ./e2e/ -v
 
   sdk-contract:
