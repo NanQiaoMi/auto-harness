@@ -3,7 +3,12 @@
 // Package e2e holds live-model end-to-end tests. They are excluded from
 // the default test run by the "e2e" build tag and hit the real gateway.
 //
-//	OPENCODE_API_KEY=<key> go test -tags e2e -timeout 300s ./e2e/ -v
+//	E2E_API_KEY=<key> go test -tags e2e -timeout 300s ./e2e/ -v
+//
+// The route is configurable because the model does not have to come from a
+// public gateway: a local OpenAI-compatible endpoint works the same way.
+// Defaults match the local DSH route (magpie), which is what this project
+// is developed against.
 //
 // The model is fixed to deepseek-v4.1-flash on the OpenCode Go route.
 package e2e
@@ -25,31 +30,48 @@ import (
 	"github.com/NanQiaoMi/auto-harness/tools"
 )
 
+// Defaults for the live route. Override them with E2E_BASE_URL, E2E_MODEL
+// and E2E_API_KEY to run the suite against any OpenAI-compatible endpoint.
 const (
-	// testModel is the only model used for live end-to-end tests.
-	testModel = "deepseek-v4.1-flash"
-	// goBaseURL is the OpenCode Go route for OpenAI-compatible APIs.
-	goBaseURL = "https://opencode.ai/inference/go/openai/v1"
+	defaultModel   = "mistral/deepseek-v4-1-flash-1017"
+	defaultBaseURL = "http://127.0.0.1:3425/v1"
 )
+
+// testModel is the model id every live test uses.
+var testModel = envOr("E2E_MODEL", defaultModel)
+
+// goBaseURL is the OpenAI-compatible root the suite talks to.
+var goBaseURL = envOr("E2E_BASE_URL", defaultBaseURL)
+
+func envOr(name, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return fallback
+}
 
 // apiKey returns the gateway key from the environment.
 func apiKey(t *testing.T) string {
 	t.Helper()
-	key := os.Getenv("OPENCODE_API_KEY")
-	if key == "" {
-		key = os.Getenv("OPENAI_API_KEY")
+	for _, name := range []string{"E2E_API_KEY", "MAGPIE_GATEWAY_KEY", "OPENAI_API_KEY"} {
+		if key := os.Getenv(name); key != "" {
+			return key
+		}
 	}
-	if key == "" {
-		t.Skip("set OPENCODE_API_KEY to run live end-to-end tests")
-	}
-	return key
+	t.Skip("set E2E_API_KEY (or MAGPIE_GATEWAY_KEY) to run live end-to-end tests")
+	return ""
 }
 
-// newProvider builds a provider pointed at the Go route.
+// newProvider builds a provider pointed at the live route.
+//
+// The OpenCode gateway wants an x-opencode-session header; other
+// endpoints do not, so it is only sent when the route asks for it.
 func newProvider(t *testing.T) llm.Provider {
 	t.Helper()
 	p := llm.NewOpenAIProvider(apiKey(t), goBaseURL)
-	p.ExtraHeaders = map[string]string{"x-opencode-session": "harness-e2e-" + t.Name()}
+	if strings.Contains(goBaseURL, "opencode.ai") {
+		p.ExtraHeaders = map[string]string{"x-opencode-session": "harness-e2e-" + t.Name()}
+	}
 	return p
 }
 

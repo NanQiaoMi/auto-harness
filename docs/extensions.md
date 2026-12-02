@@ -265,7 +265,7 @@ JSON-RPC。
 ```bash
 chmod +x examples/extensions/demo_extension.py
 ./bin/harness -model deepseek-v4.1-flash \
-  -base-url https://opencode.ai/inference/go/openai/v1
+  -base-url http://127.0.0.1:3425/v1
 # 或在 config.json 里： "extension_dirs": ["examples/extensions"]
 ```
 
