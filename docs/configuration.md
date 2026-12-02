@@ -35,9 +35,12 @@
   },
   "max_turns": 25,
   "max_run_tokens": 0,              // 一次运行最多花多少 token（0 = 不限）
-  "max_retries": 3,                 // 一次模型请求最多重试几次（负数 = 不重试）
-  "retry_base_delay_ms": 1000,      // 首次退避，之后翻倍
-  "retry_max_delay_ms": 60000,      // 单次退避上限
+  "max_retries": 3,                 // 普通错误（5xx/超时/断流）最多重试几次（负数 = 不重试）
+  "retry_base_delay_ms": 1000,      // 普通错误首次退避，之后翻倍
+  "retry_max_delay_ms": 60000,      // 单次退避上限（两类错误共用）
+  "rate_limit_retries": 6,          // 429/限流单独的重试次数（省略 = 6，负数 = 不重试）
+  "rate_limit_retry_base_delay_ms": 5000, // 429 没带 Retry-After 时的首次退避（省略 = 5000，带 jitter）
+  "rate_limit_retry_budget_ms": 120000,   // 一次请求用于等限流的总时长上限（省略 = 120000）
   "tool_max_retries": 1,            // 声明 Retryable 的工具失败后重跑几次（省略 = 1，负数 = 不重试）
   "tool_retry_delay_ms": 500,       // 工具重试的首次退避，之后翻倍（省略 = 500）
   "subagents": {                    // 委派子代理（全部可省略）
@@ -162,6 +165,13 @@
   "no_mcp": false                   // 关掉 MCP
 }
 ```
+
+重试相关的默认值刻意分成两档：`max_retries` 只管普通故障，`rate_limit_retries`
+只管 429/限流。限流重试优先使用响应头 `Retry-After`（秒数或 HTTP 日期），没有头时
+从 `rate_limit_retry_base_delay_ms` 起指数退避并加 jitter；单次等待受
+`retry_max_delay_ms` 约束，一次请求所有的等待总时长再受 `rate_limit_retry_budget_ms`
+和请求 ctx 双重约束。`harness -eval` 的隔离子进程默认用 8 次 / base 5s / budget
+300s 的限流预算，`-eval-user-config` 则沿用用户自己的配置。
 
 多 provider 的效果：`/models` 列出全部已知模型及其协议，`/model <id>` 切换时自动路由到能服务该模型的 provider（同一 harness 内可混用 OpenAI 兼容 / Anthropic / Gemini 三种协议）。
 

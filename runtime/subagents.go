@@ -170,8 +170,14 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 		// a delegated run has its own spend, and handing every child
 		// the parent's limit would multiply it by the number of
 		// children rather than bounding the tree.
-		ToolMaxRetries: parentCfg.ToolMaxRetries,
-		ToolRetryDelay: parentCfg.ToolRetryDelay,
+		MaxRetries:              parentCfg.MaxRetries,
+		RetryBaseDelay:          parentCfg.RetryBaseDelay,
+		RetryMaxDelay:           parentCfg.RetryMaxDelay,
+		RateLimitRetries:        parentCfg.RateLimitRetries,
+		RateLimitRetryBaseDelay: parentCfg.RateLimitRetryBaseDelay,
+		RateLimitRetryBudget:    parentCfg.RateLimitRetryBudget,
+		ToolMaxRetries:          parentCfg.ToolMaxRetries,
+		ToolRetryDelay:          parentCfg.ToolRetryDelay,
 		ContextBudget: func(modelID string) (int, int) {
 			if info, ok := r.llmReg.Model(modelID); ok {
 				return info.ContextWindow, info.MaxOutput

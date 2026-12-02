@@ -3,9 +3,12 @@ package agent
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/NanQiaoMi/auto-harness/llm"
 )
 
 // Retry defaults. They mirror pi's policy: a few attempts, exponential
@@ -18,6 +21,19 @@ const (
 	DefaultRetryBaseDelay = time.Second
 	// DefaultRetryMaxDelay caps one backoff delay.
 	DefaultRetryMaxDelay = 60 * time.Second
+	// DefaultRateLimitRetries is how many times a throttled (HTTP 429)
+	// request is retried. A rate limit clears in seconds or minutes,
+	// unlike a transient server error, so it gets a longer budget than
+	// DefaultMaxRetries.
+	DefaultRateLimitRetries = 6
+	// DefaultRateLimitBaseDelay is the first backoff for a throttled
+	// request that carried no Retry-After header. It is longer than the
+	// ordinary base delay so a per-minute limit has time to reset.
+	DefaultRateLimitBaseDelay = 5 * time.Second
+	// DefaultRateLimitRetryBudget caps the total time one request may
+	// spend sleeping between rate-limited attempts. Together with the
+	// context it keeps a hopeless run from sleeping for minutes.
+	DefaultRateLimitRetryBudget = 2 * time.Minute
 	// DefaultToolMaxRetries is how many times a failed tool execution
 	// is retried. One retry covers a dropped connection or a momentary
 	// "resource busy" without hiding a tool that is broken.
@@ -111,6 +127,20 @@ var retryablePattern = regexp.MustCompile(`(?i)` + strings.Join([]string{
 	"please retry",
 }, "|"))
 
+// rateLimitPattern matches throttling that arrives without a typed
+// provider error (a gateway in front of the API, a transport that lost
+// the status line). The observed gateways say "rate limit exceeded" or
+// "reached the concurrency limit for this model".
+var rateLimitPattern = regexp.MustCompile(`(?i)` + strings.Join([]string{
+	`\b429\b`,
+	"rate.?limit",
+	"too many requests",
+	"concurrency limit",
+	"requests? per (?:minute|second)",
+	"tokens? per (?:minute|second)",
+	"retry.?after",
+}, "|"))
+
 // isRetryable reports whether a failed request is worth retrying.
 //
 // The non-retryable list wins: a message that looks like a transport
@@ -130,6 +160,52 @@ func isRetryable(err error) bool {
 		return false
 	}
 	return retryablePattern.MatchString(msg)
+}
+
+// isRateLimit reports whether a failure is provider throttling.
+// Throttling gets its own, more patient policy.
+//
+// The check does not simply ride on isRetryable: a gateway can report
+// only "Your workspace has reached the concurrency limit for this
+// model" without a 429 status line, and that is still throttling. The
+// non-retryable list stays authoritative, so a permanent quota error
+// that happens to say "429" is not treated as a temporary limit.
+func isRateLimit(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if nonRetryablePattern.MatchString(err.Error()) {
+		return false
+	}
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) && httpErr.IsRateLimit() {
+		return true
+	}
+	return rateLimitPattern.MatchString(err.Error())
+}
+
+// retryAfterHint returns the server's suggested wait, or zero when the
+// provider did not send a usable Retry-After header.
+func retryAfterHint(err error) time.Duration {
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) && httpErr.RetryAfter > 0 {
+		return httpErr.RetryAfter
+	}
+	return 0
+}
+
+// jitterDelay spreads a delay over the second half of its value, so
+// runs that were throttled together do not retry in lockstep and
+// re-trigger the same limit.
+func jitterDelay(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	half := d / 2
+	return half + time.Duration(rand.Int64N(int64(half)+1))
 }
 
 // retryDelay returns the backoff before the given attempt (1-based).
