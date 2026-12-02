@@ -130,7 +130,7 @@
     {
       "name": "go-anthropic",
       "base_url": "https://opencode.ai/inference/go/anthropic",
-      "api_key": "oc_sk_...",
+      "api_key": "secret://env/OPENCODE_API_KEY",  // 只写来源，不写值
       "protocol": "anthropic"       // openai | anthropic | gemini
     }
   ],
@@ -165,3 +165,46 @@
 多 provider 的效果：`/models` 列出全部已知模型及其协议，`/model <id>` 切换时自动路由到能服务该模型的 provider（同一 harness 内可混用 OpenAI 兼容 / Anthropic / Gemini 三种协议）。
 
 环境变量：`HARNESS_PROVIDER` / `HARNESS_MODEL` / `HARNESS_BASE_URL` / `HARNESS_SESSION_DIR` / `HARNESS_CONFIG`（覆盖配置文件路径，评测用它隔离用户配置）/ `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`。
+
+## 接到 OpenAI 兼容网关（以本机的 DSH 路由为例）
+
+`provider: openai` 接受任何 OpenAI 兼容端点：只要 `base_url` 指到带版本号的根
+（`.../v1`），`/chat/completions` 由 harness 自己拼。这样接一个网关不需要改代码、也不需要
+新增依赖。
+
+```jsonc
+// ~/.harness/config.json
+{
+  "version": 2,
+  "provider": "openai",
+  "model": "deepseek-v4.1-flash",
+  "base_url": "https://opencode.ai/inference/go/openai/v1",
+  "api_key": "secret://env/OPENCODE_API_KEY"
+}
+```
+
+密钥只写**来源**：`secret://env/NAME` 从环境变量取，`secret://cmd/<命令>` 从命令的
+stdout 取，`secret://keychain/<service>` 从钥匙串取。解析出的值会进 redactor，所以它不会
+出现在事件流、日志或 `--mode json` 里；配置文件本身可以安全地进版本库。
+
+```bash
+export OPENCODE_API_KEY=...          # 或任何网关的 key
+harness -doctor | grep provider      # → [ok] provider  model …；credential set
+harness -print "say hi"              # 真跑一次
+```
+
+想先确认端点上到底有哪些模型，直接问 OpenAI 兼容的 `/models`：
+
+```bash
+curl -sS -H "Authorization: Bearer $OPENCODE_API_KEY" \
+  https://opencode.ai/inference/go/openai/v1/models |
+  python3 -c 'import json,sys; [print(m["id"]) for m in json.load(sys.stdin)["data"]]'
+```
+
+一次性覆盖也可以走命令行，不改配置文件：
+`harness -provider openai -base-url <url> -model <id> -print "…"`。要在会话里切换多个
+端点，把它们写进 `providers[]`（见上一节的 schema），然后用 `/model` 切。
+
+> 本仓库的 `e2e/` 套件就是按这个形状接的：`OPENCODE_API_KEY` +
+> `https://opencode.ai/inference/go/openai/v1` + `deepseek-v4.1-flash`，见
+> [testing.md](testing.md)。
