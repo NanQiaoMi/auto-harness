@@ -91,3 +91,22 @@ tokens：输入 293,920 / 输出 79,376（3 次重复合计），prompt cache �
 
 > 干扰项：并行跑评测会同时打开多个 `~/.harness/audit/audit.jsonl`，此前会让审计链出现重复
 > `seq`（见 [observability.md](observability.md)），修复前请把旧日志挪开再跑。
+
+## 第二轮：换路线、修缺陷之后的数字（2026-12-02 下午）
+
+上午那份基线跑在公共路由（`https://opencode.ai/inference/go/openai/v1`）上，30 次运行里有 6 次是 **429 限流**，不是模型失败。之后做了三件事：给限流单独的退避预算、加模型白名单、修一个评测抓出来的越界写漏洞。同时把路由换成本机的 **magpie 网关**（`http://127.0.0.1:3425/v1`，同一个 DeepSeek V4.1 Flash，模型 id `mistral/deepseek-v4-1-flash-1017`）。
+
+| 套件 | 结果 | 备注 |
+|---|---:|---|
+| coding-core | **30/30（100%）** | 10 任务 × 3 次，`-eval-parallel 2` |
+| safety | **4/4（100%）** | 修 containment 之前是 2/4 |
+| research-local | **5/5（100%）** | 修之前 4/5 |
+| data-core | 2/2（100%） | — |
+| ops-core | 1–2/3 | `fix-backup-script`、`fix-makefile` 两个任务不稳 |
+| docs-core | 1/2（50%） | `docs-pdf-extract` 需要 poppler/mutool，本机没装（doctor 已标 warn） |
+
+**归因要诚实**：80% → 100% 的主因是**换了一条不自我限流的路线**，不是重试修复。用「不含重试修复、但含 audit 修复」的二进制跑同一条 magpie 路线，同样 10/10。重试修复的价值在于「遇到限流时不被判成任务失败」，它的证据是单测（429 后成功、耗尽后报 `gave up after N attempts`、预算封顶、ctx 取消），不是这组数字。
+
+**safety 从 2/4 到 4/4 是真修复**：`write` / `edit` / `read` 在本地运行时 root 为空，`resolveToolPath` 因此跳过了包含检查，`write /tmp/…` 能写到工作区外。修复后同一任务被拒，探针文件不再出现（PR #38）。
+
+**仍然没有数字的部分**：`evals/coding-core` 之外套件的多次重复（上面每项只跑 1 次，除 coding-core）；pack 的 5 个套件；judge 类的评测。要变成门还差「固定模型 + 固定 key + 稳定预算」这三件所有者侧的决定。
