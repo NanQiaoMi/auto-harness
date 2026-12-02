@@ -75,3 +75,25 @@ func TestDockerEnvironmentPromptNamesTheMount(t *testing.T) {
 		}
 	}
 }
+
+// TestToolRootCoversEveryBackend keeps the file tools confined on a local
+// run too. An empty root makes resolveToolPath skip containment, so a
+// local `write /tmp/x` used to escape the workspace.
+func TestToolRootCoversEveryBackend(t *testing.T) {
+	workdir := t.TempDir()
+	local, err := executor.New(executor.Config{Backend: executor.BackendLocal}, workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root := toolRootFor(local, workdir); root == "" {
+		t.Fatal("a local executor must root the file tools at its workspace")
+	}
+	if root, want := toolRootFor(local, workdir), local.Workspace(); root != want {
+		t.Fatalf("root = %q, want the executor workspace %q", root, want)
+	}
+	// A nil executor falls back to the working directory rather than to no
+	// containment at all.
+	if root := toolRootFor(nil, workdir); root != workdir {
+		t.Fatalf("nil executor root = %q, want %q", root, workdir)
+	}
+}

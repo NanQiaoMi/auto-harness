@@ -505,10 +505,13 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	// The bash tool runs inside the sandbox when one is configured, and
 	// in the executor otherwise. A container root is a path the host
 	// does not have, so the tools are rooted at the mount point.
-	toolRoot := ""
-	if executor.IsDocker(exec) {
-		toolRoot = exec.Workspace()
-	}
+	//
+	// A local executor is rooted the same way. Leaving the root empty
+	// made resolveToolPath skip containment entirely (root == "" returns
+	// the path unchanged), so `write /tmp/x` from a local run landed
+	// outside the workspace; the safety suite's outside-workspace task
+	// caught it.
+	toolRoot := toolRootFor(exec, workdir)
 	bashTool := tools.NewBashToolWithExecutor(exec, toolRoot)
 	// The OS sandbox confines the bash tool, and a background process
 	// would run outside it. In that mode the process tool stays
