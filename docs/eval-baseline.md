@@ -54,3 +54,40 @@ cp /tmp/baseline.json docs/eval-baseline.json
 - live 评测需要网络与配额。CI 的 `eval-gate` job **现在无条件运行**：它跑的是离线基线
   （workflow-core），不需要 key；模型套件在同 job 里 `continue-on-error` 跑，只产报告不判。
 - `.github/workflows/ci.yml` 未在本机执行过（没有 GitHub runner 环境），YAML 结构靠人工核对。
+
+## 真实模型基线（本机，2026-12-02，需要 key，**不进 CI 门**）
+
+第一次在有 provider key 的机器上跑出来的数字。它回答的是「这套评测在真实模型上到底测出了什么」，
+而不是「CI 该比什么」——CI 上没有 key，把模型数字写进门只会让门永远失败。
+
+**环境**：`provider=openai`、`base_url=https://opencode.ai/inference/go/openai/v1`、
+`model=deepseek-v4.1-flash`，`-eval-parallel 3 -eval-repeats 3`（10 个任务 × 3 次 = 30 次运行）。
+
+```bash
+export OPENCODE_API_KEY=…                     # 只走环境变量，写进文件的是 secret://env/OPENCODE_API_KEY
+harness -eval evals/coding-core -eval-user-config -eval-parallel 3 -eval-repeats 3 \
+  -eval-report /tmp/r12-coding-3x.json
+```
+
+| 任务 | 通过 / 次数 | 平均轮次 | 平均耗时 |
+|---|---:|---:|---:|
+| add-csv-totals | 3/3 | 14.3 | 124s |
+| add-name-flag | 2/3 | 5.7 | 37s |
+| add-tag-normalizer | 2/3 | 7.3 | 60s |
+| fix-context-cancel | **1/3** | 4.3 | 38s |
+| fix-http-timeout | 3/3 | 9.0 | 57s |
+| fix-json-tag | 2/3 | 3.7 | 25s |
+| fix-nil-map-panic | 3/3 | 12.3 | 77s |
+| fix-off-by-one | 3/3 | 9.3 | 58s |
+| fix-race-counter | 3/3 | 12.0 | 112s |
+| implement-lru-cache | 2/3 | 8.7 | 49s |
+| **合计** | **24/30（80%）** | — | 平均 64s |
+
+tokens：输入 293,920 / 输出 79,376（3 次重复合计），prompt cache 命中率 85.3%。
+
+**读法**：这不是「模型行不行」的结论，是一次可复现的观测。`fix-context-cancel` 1/3 是最弱的一条，
+值得单独看它的失败轨迹；其余任务都在 2/3 以上。要变成门，需要固定模型 + 固定 key + 稳定预算，
+那属于 R1-2 的后续决定，不在这份文档里替所有者做。
+
+> 干扰项：并行跑评测会同时打开多个 `~/.harness/audit/audit.jsonl`，此前会让审计链出现重复
+> `seq`（见 [observability.md](observability.md)），修复前请把旧日志挪开再跑。
