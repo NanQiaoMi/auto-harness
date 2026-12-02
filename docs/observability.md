@@ -38,6 +38,7 @@
   audit.jsonl          （活动文件；目录 0700，文件 0600）
   audit.000001.jsonl   （第 1 代，较旧）
   audit.000002.jsonl   （第 2 代，较新）
+  audit.jsonl.lock     （跨进程追加锁的载体，0 字节，不是日志的一部分）
 ```
 
 活动文件写满 `max_file_bytes` 后轮转为 `audit.000001.jsonl`、`audit.000002.jsonl`……
@@ -65,6 +66,14 @@
 第一条记录的 `prev` 就是上一文件末条记录的 `hash`。`seq` 跨文件连续，所以 `verify`
 读的是「所有代 + 活动文件」拼起来的一条链，而不是每个文件各自从 1 开始的链。轮转在
 写锁内完成：一个 `Log` 调用最多触发一次轮转，并发写不会出现两条记录各自轮转一次。
+
+**多进程并发写同一日志是安全的**：每次追加前先对 `audit.jsonl.lock` 取排他文件锁
+（unix 用 `flock`，windows 用 `LockFileEx`），锁一直覆盖「读尾部 → 算 `seq`/`prev` →
+轮转判断 → 写入 → `fsync` → 解锁」整段；拿到锁后按活动文件的大小与 inode 判断是否被
+别的进程写过，变了就重读尾部条目刷新 `seq`/`prev`/`size`（没变就跳过，不重读整个文件），
+所以并行跑评测（多个 harness 进程）不会再出现重复 `seq`。锁文件与日志同目录、不参与
+轮转、也不被 `verify` 当作一代读取。边界：Solaris / AIX / js / plan9 没有可用的文件锁
+（标准库没有 `syscall.Flock`），这些平台上不提供跨进程串行化——不是「假装有」。
 
 **打开即校验**：`Open` 先按顺序读全量（所有代 + 活动文件）并验证链，链断了就拒绝继续
 写——往一条已经断掉的链上追加，等于把断裂藏起来。`Verify` 报告 `broken_at`（全局
@@ -144,6 +153,10 @@ harness trace - -o out.html        # 从 stdin
 - `gen_ai.response.model` / `tool.call.id` / `agent.name` 未发出（见上）。
 - 审计不含**工具参数、提示词、文件内容**；需要回放内容用 `-record`（显式、带警告）。
 - 审计按大小轮转已在进程内完成；远端汇聚仍未做，需要外部 sink。
+- 跨进程串行化只在实现了文件锁的平台成立：windows 走 `LockFileEx`（**只做过交叉编译
+  vet，没有在真实 windows 上跑过测试**），Solaris / AIX / js / plan9 没有实现，这些平台
+  上并行进程仍可能写出重复 `seq`。锁也只约束走 `audit` 包的写入者：绕过它直接写文件的
+  程序照样能破链。
 - `keep_files` 剪掉的最老前缀无法再核对（`pruned: true` 会说明这一点）；哈希链不防有
   写权限的攻击者，需要更强保证时把 `hash` 定期抄送到外部系统。
 - traceview 只读 JSONL，不读会话树（`~/.harness/sessions` 的树结构另有一套格式）。
@@ -154,6 +167,7 @@ harness trace - -o out.html        # 从 stdin
 go test ./telemetry/ ./telemetryext/     # 两套词汇、schema 覆盖、脱敏
 go test ./audit/                         # 链、续写、篡改/删除检测、断链拒绝打开、越权写入拒绝
                                          # 轮转：跨文件链、锚点、篡改定位、并发写、0 关闭、keep 裁剪
+                                         # 多进程：两个 Logger 同文件、锁内刷新、轮转 + 并发不破链
 go test ./runtime/ -run Audit            # 权限/工具/扩展接线与隐私边界
 go test ./traceview/                     # 解析、摘要、注入安全、空轨迹
 ```

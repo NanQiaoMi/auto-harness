@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -87,10 +88,22 @@ type Options struct {
 }
 
 // Logger appends entries.
+//
+// Appends are serialized across processes with a lock on a file beside the
+// log, so several harness processes (a parallel eval run, a daemon and a CLI
+// command) can share one log. The lock is advisory: a writer that does not
+// take it can still corrupt the chain, and Verify reports that.
 type Logger struct {
 	mu   sync.Mutex
 	path string
 	file *os.File
+	// info identifies the file behind file; os.SameFile compares it with the
+	// path to notice that another process rotated the log. size is the file's
+	// length, used to decide both refresh and rotation.
+	info os.FileInfo
+	// lock is the cross-process append lock. It is nil only before Open
+	// returns (Open itself takes the lock through this field).
+	lock *fileLock
 	seq  int64
 	prev string
 	now  func() time.Time
@@ -116,6 +129,11 @@ func Open(path string) (*Logger, error) {
 // opened for append. Rotated files are named <stem>.000001<suffix>,
 // <stem>.000002<suffix>, ... in the same directory as path; a generation with
 // a smaller number is older.
+//
+// Reading and opening happen under the same cross-process lock an append
+// takes, so another process cannot append in the middle of the read: a
+// half-written line would look like a corrupt entry, and resuming from a tail
+// that is about to be replaced is what duplicated sequence numbers.
 func OpenWithOptions(path string, opts Options) (*Logger, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, fmt.Errorf("audit: a path is required")
@@ -129,44 +147,232 @@ func OpenWithOptions(path string, opts Options) (*Logger, error) {
 	if opts.KeepFiles < 0 {
 		opts.KeepFiles = 0
 	}
-	files, err := logFiles(path)
+	lock, err := openFileLock(lockPath(path))
 	if err != nil {
-		return nil, err
-	}
-	report, entries, err := inspectLog(path, files)
-	if err != nil {
-		return nil, err
-	}
-	if !report.Valid {
-		where := report.BrokenFile
-		if where == "" {
-			where = path
-		}
-		return nil, fmt.Errorf("audit: %s: the chain is broken at entry %d: %s", where, report.BrokenAt, report.Problem)
+		return nil, fmt.Errorf("audit: %w", err)
 	}
 	logger := &Logger{
 		path:      path,
 		now:       time.Now,
 		maxBytes:  opts.MaxFileBytes,
 		keepFiles: opts.KeepFiles,
+		lock:      lock,
 	}
-	if len(entries) > 0 {
-		last := entries[len(entries)-1]
-		logger.seq = last.Seq
-		logger.prev = last.Hash
+	release, err := logger.acquireLock()
+	if err == nil {
+		logger.seq, logger.prev, err = resumeLocked(path)
+		if err == nil {
+			err = logger.adoptLocked()
+		}
+		release()
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
+		_ = logger.Close()
+		return nil, err
+	}
+	return logger, nil
+}
+
+// lockPath names the file that serializes appends to an audit log. It sits
+// next to the log, and the rotated-generation reader ignores it because its
+// name does not end in the log suffix.
+func lockPath(path string) string { return path + ".lock" }
+
+// resumeLocked reads every generation in order and returns the tail the chain
+// continues from. The caller holds the append lock.
+func resumeLocked(path string) (int64, string, error) {
+	files, err := logFiles(path)
+	if err != nil {
+		return 0, "", err
+	}
+	report, entries, err := inspectLog(path, files)
+	if err != nil {
+		return 0, "", err
+	}
+	if !report.Valid {
+		where := report.BrokenFile
+		if where == "" {
+			where = path
+		}
+		return 0, "", fmt.Errorf("audit: %s: the chain is broken at entry %d: %s", where, report.BrokenAt, report.Problem)
+	}
+	if len(entries) == 0 {
+		return 0, "", nil
+	}
+	last := entries[len(entries)-1]
+	return last.Seq, last.Hash, nil
+}
+
+// acquireLock takes the cross-process append lock and returns the matching
+// release. The release is never nil, and releasing twice is safe.
+func (l *Logger) acquireLock() (func(), error) {
+	lock := l.lock
+	if lock == nil {
+		return func() {}, nil
+	}
+	if err := lock.lock(); err != nil {
 		return nil, fmt.Errorf("audit: %w", err)
+	}
+	released := false
+	return func() {
+		if released {
+			return
+		}
+		released = true
+		// A failed unlock is not actionable: closing the descriptor drops
+		// the lock as well, and the append it guarded has finished.
+		_ = lock.unlock()
+	}, nil
+}
+
+// adoptLocked opens the active file for append and records the identity and
+// length of the file behind the descriptor. It replaces a descriptor that
+// another process's rotation turned into a generation. The caller holds the
+// append lock.
+func (l *Logger) adoptLocked() error {
+	file, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("audit: %w", err)
 	}
 	info, err := file.Stat()
 	if err != nil {
 		_ = file.Close()
-		return nil, fmt.Errorf("audit: %w", err)
+		return fmt.Errorf("audit: %w", err)
 	}
-	logger.file = file
-	logger.size = info.Size()
-	return logger, nil
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+	l.file, l.info, l.size = file, info, info.Size()
+	return nil
+}
+
+// refreshLocked brings the cached tail up to date with what other processes
+// wrote. The active file's length and identity are impossible to know without
+// a stat, so it pays one stat per append and re-reads the last entry only when
+// something changed; the common case (nobody else appended) costs nothing.
+//
+// The caller holds l.mu and the append lock.
+func (l *Logger) refreshLocked() error {
+	info, statErr := os.Stat(l.path)
+	if statErr != nil && !os.IsNotExist(statErr) {
+		return fmt.Errorf("audit: %w", statErr)
+	}
+	if statErr == nil && l.info != nil && os.SameFile(l.info, info) && info.Size() == l.size {
+		// The path still names the file we hold, at the length we left it:
+		// our cached seq and prev are its tail.
+		return nil
+	}
+	if statErr != nil || l.info == nil || !os.SameFile(l.info, info) {
+		// Another process rotated the log: the path names a new file while
+		// our descriptor points at the generation it renamed. Appending
+		// through the old descriptor would write into the middle of the
+		// chain, so reopen before reading the tail.
+		if err := l.adoptLocked(); err != nil {
+			return err
+		}
+	} else {
+		l.size = info.Size()
+	}
+	seq, prev, ok, err := lastEntryLocked(l.path)
+	if err != nil {
+		return err
+	}
+	if ok {
+		l.seq, l.prev = seq, prev
+	}
+	return nil
+}
+
+// lastEntryLocked returns the final entry of the log at path: the tail of the
+// active file, or of the newest non-empty generation when another process just
+// rotated and the active file is still empty. The caller holds the append
+// lock, so no line can be half written while it reads.
+func lastEntryLocked(path string) (int64, string, bool, error) {
+	seq, hash, ok, err := lastEntry(path)
+	if err != nil || ok {
+		return seq, hash, ok, err
+	}
+	files, err := logFiles(path)
+	if err != nil {
+		return 0, "", false, err
+	}
+	// logFiles always ends with the active file, which was just found empty.
+	for index := len(files) - 2; index >= 0; index-- {
+		seq, hash, ok, err := lastEntry(files[index].path)
+		if err != nil || ok {
+			return seq, hash, ok, err
+		}
+	}
+	return 0, "", false, nil
+}
+
+// tailWindow is how far back lastEntry reads to find the last line. An entry
+// is a few hundred bytes, so one window holds the tail unless a single entry
+// is larger than this.
+const tailWindow = 64 << 10
+
+// lastEntry reads only the end of one file and decodes the last complete
+// line, so a refresh costs a window rather than the whole active file.
+func lastEntry(path string) (int64, string, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, "", false, nil
+		}
+		return 0, "", false, fmt.Errorf("audit: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return 0, "", false, fmt.Errorf("audit: %w", err)
+	}
+	size := info.Size()
+	if size == 0 {
+		return 0, "", false, nil
+	}
+	window := int64(tailWindow)
+	if size < window {
+		window = size
+	}
+	buffer := make([]byte, window)
+	if _, err := file.ReadAt(buffer, size-window); err != nil && err != io.EOF {
+		return 0, "", false, fmt.Errorf("audit: %w", err)
+	}
+	text := string(buffer)
+	if !strings.Contains(text, "\n") && window < size {
+		// A single entry larger than the window: fall back to the full
+		// reader instead of decoding half a record.
+		entries, err := readEntries(path)
+		if err != nil {
+			return 0, "", false, err
+		}
+		if len(entries) == 0 {
+			return 0, "", false, nil
+		}
+		last := entries[len(entries)-1]
+		return last.Seq, last.Hash, true, nil
+	}
+	text = strings.TrimSpace(text)
+	if index := strings.LastIndexByte(text, '\n'); index >= 0 {
+		text = strings.TrimSpace(text[index+1:])
+	}
+	if text == "" {
+		// The file ends with a blank line; the entry before it is the tail.
+		entries, err := readEntries(path)
+		if err != nil {
+			return 0, "", false, err
+		}
+		if len(entries) == 0 {
+			return 0, "", false, nil
+		}
+		last := entries[len(entries)-1]
+		return last.Seq, last.Hash, true, nil
+	}
+	var entry Entry
+	if err := json.Unmarshal([]byte(text), &entry); err != nil {
+		return 0, "", false, fmt.Errorf("audit: %s: %w", path, err)
+	}
+	return entry.Seq, entry.Hash, true, nil
 }
 
 // SetClock is for tests.
@@ -183,11 +389,24 @@ func (l *Logger) Seq() int64 {
 }
 
 // Log appends one entry.
+//
+// The whole append — reading whatever another process wrote, deriving seq and
+// prev, deciding whether to rotate, writing and syncing — runs under the
+// cross-process lock. That is what keeps several processes on one chain: seq
+// and prev are read from the file, not guessed from memory.
 func (l *Logger) Log(kind, subject, action, detail string) (Entry, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
 		return Entry{}, fmt.Errorf("audit: the log is closed")
+	}
+	release, err := l.acquireLock()
+	if err != nil {
+		return Entry{}, err
+	}
+	defer release()
+	if err := l.refreshLocked(); err != nil {
+		return Entry{}, err
 	}
 	entry := Entry{
 		Seq:     l.seq + 1,
@@ -228,7 +447,9 @@ func (l *Logger) Log(kind, subject, action, detail string) (Entry, error) {
 }
 
 // rotateLocked moves the active file to the next generation and opens a
-// fresh active file. The caller holds l.mu.
+// fresh active file. The caller holds l.mu and the cross-process lock, so no
+// other process is rotating or appending at the same time: the generation
+// number and the cross-file anchor cannot be computed twice.
 func (l *Logger) rotateLocked() error {
 	if l.file == nil {
 		return fmt.Errorf("audit: the log is closed")
@@ -254,12 +475,9 @@ func (l *Logger) rotateLocked() error {
 	if err := os.Rename(l.path, target); err != nil {
 		return l.rotationError(fmt.Errorf("audit: rotate to %s: %w", target, err))
 	}
-	file, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return l.rotationError(fmt.Errorf("audit: %w", err))
+	if err := l.adoptLocked(); err != nil {
+		return l.rotationError(err)
 	}
-	l.file = file
-	l.size = 0
 	if err := pruneFiles(l.path, l.keepFiles); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
@@ -270,29 +488,29 @@ func (l *Logger) rotateLocked() error {
 // logger for the rest of the run would hide every later decision, which is
 // worse than the rotation failure itself.
 func (l *Logger) rotationError(cause error) error {
-	file, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
+	if err := l.adoptLocked(); err != nil {
 		return fmt.Errorf("%w (reopen: %v)", cause, err)
 	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return fmt.Errorf("%w (reopen: %v)", cause, err)
-	}
-	l.file = file
-	l.size = info.Size()
 	return cause
 }
 
-// Close releases the file.
+// Close releases the file and the append lock.
 func (l *Logger) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.file == nil {
-		return nil
+	var err error
+	if l.file != nil {
+		err = l.file.Close()
+		l.file = nil
 	}
-	err := l.file.Close()
-	l.file = nil
+	if l.lock != nil {
+		// Closing the descriptor releases the flock as well, so nothing can
+		// be left locked behind a closed logger.
+		if lockErr := l.lock.close(); err == nil {
+			err = lockErr
+		}
+		l.lock = nil
+	}
 	return err
 }
 
