@@ -257,6 +257,18 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	}
 	cfg.ResolveProviderEnvironment()
 
+	// The model allowlist is a hard deployment constraint, so it is
+	// resolved here, on the final configuration: the profile, the -model
+	// flag and routing.primary have all been applied by now. A forbidden
+	// main model fails the run before a session, executor or provider
+	// exists, rather than at the first completion.
+	if err := cfg.ValidateModelAllowlist(); err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidateEffectiveModel(); err != nil {
+		return nil, err
+	}
+
 	r := &Runtime{
 		audit:       auditLog,
 		Redact:      redactor,
@@ -292,6 +304,11 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 
 	// --- model registry: one harness, many providers ------------------
 	llmReg := llm.NewRegistry()
+	// One seam bounds every model this run may call: the agent, the
+	// /model switch, the resolver behind routing fallbacks, delegated
+	// agents, compaction, planning and memory extraction all get their
+	// provider from ProviderFor. An empty allowlist changes nothing.
+	llmReg.SetModelAllowlist(cfg.ModelAllowlist)
 	// The configured provider is registered under both its own name and
 	// its protocol, so protocol-based routing (a catalog that says a
 	// model speaks the Anthropic API) finds the right endpoint.

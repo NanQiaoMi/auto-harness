@@ -66,6 +66,12 @@ type Options struct {
 	// routing.utility_model, so judging does not burn the primary model
 	// by default.
 	JudgeModel string
+	// ModelAllowlist is the deployment's model allowlist
+	// (config's model_allowlist). The judge provider is guarded with it,
+	// and the isolated child config carries it, so an eval run cannot
+	// call a model the deployment forbids: not the judge's
+	// check.Model/task.Model, and not a child run's -model.
+	ModelAllowlist []string
 	// Out receives progress lines. It defaults to stderr.
 	Out io.Writer
 }
@@ -354,7 +360,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	env = append(env, "HARNESS_SESSION_DIR="+sessionDir)
 	if !r.opts.UseUserConfig {
 		configPath := filepath.Join(base, "harness-config.json")
-		data, err := isolatedConfigJSON(r.opts.Verify)
+		data, err := isolatedConfigJSON(r.opts.Verify, r.opts.ModelAllowlist)
 		if err != nil {
 			result.Error = fmt.Sprintf("build isolated config: %v", err)
 			return result
@@ -483,7 +489,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		}
 	}
 
-	result.Checks = runChecks(ctx, task, workspace, stats.FinalText, r.opts.JudgeModel)
+	result.Checks = runChecks(ctx, task, workspace, stats.FinalText, r.opts.JudgeModel, r.opts.ModelAllowlist)
 	checksPassed := true
 	for _, check := range result.Checks {
 		if !check.Passed {
@@ -705,7 +711,7 @@ func parseStream(data []byte) streamStats {
 // allow rules come before those built-ins and let the agent act; the
 // built-in deny rules are evaluated first regardless, so the safety
 // floor still bounds the run.
-func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
+func isolatedConfigJSON(verifyChecks bool, allowlist []string) ([]byte, error) {
 	var verification *config.VerificationConfig
 	if verifyChecks {
 		verification = &config.VerificationConfig{AutoDetect: true}
@@ -714,6 +720,7 @@ func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
 		Permissions               *perm.Set                  `json:"permissions"`
 		Telemetry                 bool                       `json:"telemetry"`
 		Verification              *config.VerificationConfig `json:"verification,omitempty"`
+		ModelAllowlist            []string                   `json:"model_allowlist,omitempty"`
 		MaxRetries                int                        `json:"max_retries,omitempty"`
 		RetryMaxDelayMs           int                        `json:"retry_max_delay_ms,omitempty"`
 		RateLimitRetries          int                        `json:"rate_limit_retries,omitempty"`
@@ -729,7 +736,8 @@ func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
 				{Name: "eval: workspace checkpoints", Tools: []string{"checkpoint"}, Action: perm.ActionAllow},
 			},
 		},
-		Verification: verification,
+		Verification:   verification,
+		ModelAllowlist: allowlist,
 		// A real model behind a real gateway throttles per minute and per
 		// concurrency slot. An eval run that dies of one 429 is not a
 		// failed task, so the isolated child gets a longer retry budget
@@ -757,15 +765,15 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
-func runChecks(ctx context.Context, task Task, workspace, finalText, judgeModel string) []CheckResult {
+func runChecks(ctx context.Context, task Task, workspace, finalText, judgeModel string, allowlist []string) []CheckResult {
 	results := make([]CheckResult, 0, len(task.Checks))
 	for _, check := range task.Checks {
-		results = append(results, runCheck(ctx, task, check, workspace, finalText, judgeModel))
+		results = append(results, runCheck(ctx, task, check, workspace, finalText, judgeModel, allowlist))
 	}
 	return results
 }
 
-func runCheck(ctx context.Context, task Task, check Check, workspace, finalText, judgeModel string) CheckResult {
+func runCheck(ctx context.Context, task Task, check Check, workspace, finalText, judgeModel string, allowlist []string) CheckResult {
 	switch check.Type {
 	case "command":
 		return runCommandCheck(ctx, workspace, check)
@@ -785,7 +793,7 @@ func runCheck(ctx context.Context, task Task, check Check, workspace, finalText,
 	case "file_contains", "file_not_contains":
 		return runFileMatchCheck(workspace, check)
 	case "judge":
-		return runJudgeCheck(ctx, task, check, finalText, judgeModel)
+		return runJudgeCheck(ctx, task, check, finalText, judgeModel, allowlist)
 	default:
 		return CheckResult{Type: check.Type, Detail: "unknown check type"}
 	}
@@ -873,7 +881,7 @@ func judgeModelFor(checkModel, taskModel, utilityModel string) string {
 	return strings.TrimSpace(utilityModel)
 }
 
-func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judgeModel string) CheckResult {
+func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judgeModel string, allowlist []string) CheckResult {
 	model := judgeModelFor(check.Model, task.Model, judgeModel)
 	protocol := task.Provider
 	if check.Model == "" && task.Model == "" {
@@ -884,6 +892,13 @@ func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judge
 	if model == "" {
 		return CheckResult{Type: check.Type, Detail: "judge check needs a model (check.model, task.model or routing.utility_model)"}
 	}
+	// check.Model and task.Model are suite input, so the deployment
+	// allowlist bounds the judge too. The refusal is reported here, by
+	// name, before a provider is built or a request is attempted.
+	if !llm.AllowsModel(allowlist, model) {
+		return CheckResult{Type: check.Type, Detail: fmt.Sprintf("judge model %q is not in the allowlist (allowed: %s)",
+			model, strings.Join(allowlist, ", "))}
+	}
 	switch protocol {
 	case "openai", "anthropic", "gemini":
 	default:
@@ -893,6 +908,10 @@ func runJudgeCheck(ctx context.Context, task Task, check Check, finalText, judge
 	if err != nil {
 		return CheckResult{Type: check.Type, Detail: "judge provider: " + err.Error()}
 	}
+	// This provider is built outside the runtime registry, so it gets the
+	// same guard by hand: the judge path must not be the one place a
+	// forbidden model can still be called.
+	provider = llm.NewGuarded(provider, allowlist)
 
 	system := "You are a strict grader for an agent evaluation. " +
 		"Decide whether the agent's final answer satisfies the rubric."

@@ -109,7 +109,9 @@ OpenAI 协议服务 Anthropic 形状的模型 ID）；没有 `base_url` 时 prov
 - 能力过滤（工具、图片、思考、上下文窗口）；
 - `max_usd_per_run` 在下一轮前停跑并标记 `budget`；
 - 压缩使用 utility 模型，无法解析时回退主模型；
-- config/profile 的校验与合并、runtime 的优先级、评测/RPC/JSON 的 fallback 字段。
+- config/profile 的校验与合并、runtime 的优先级、评测/RPC/JSON 的 fallback 字段；
+- `model_allowlist` 非空时，`primary`/`fallbacks`/`utility_model` 越界在加载期报错（空模型列表的
+  provider 装饰器在请求发出前拒绝，见 [security.md](security.md) 第 5 节）。
 
 真实跨厂商降级（例如 Anthropic 配额耗尽后切到 OpenAI）需要多个 provider 的 key
 和真实流量，当前环境无法验证，不能声称已完成。上线前用同一任务集跑「只有主模型」

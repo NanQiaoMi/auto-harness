@@ -112,6 +112,15 @@ type Config struct {
 	// Routing selects the primary model, ordered fallbacks, the utility
 	// model for background work and a per-run cost limit.
 	Routing *RoutingConfig `json:"routing,omitempty"`
+	// ModelAllowlist restricts the model ids this deployment may call.
+	//
+	// Empty means no restriction: any model the provider serves may be
+	// requested, which is the historical behavior. Non-empty means only
+	// the listed ids may be requested at all; every other model is
+	// refused before a request leaves the process, and a routing target
+	// (primary, fallbacks, utility_model) outside the list is a load
+	// error rather than a surprise at request time.
+	ModelAllowlist []string `json:"model_allowlist,omitempty"`
 	// Planning controls the initial task plan a utility-model call writes
 	// before a session's first run. It is enabled when the block is
 	// absent.
@@ -442,6 +451,13 @@ func Load() (*Config, error) {
 	if cfg.Provider == "" {
 		cfg.Provider = llm.GuessProvider(cfg.Model)
 	}
+	// A routing target outside model_allowlist is a configuration error,
+	// not something to discover at the first background completion. The
+	// effective main model is checked after CLI/profile resolution, since
+	// those can still change it.
+	if err := cfg.ValidateModelAllowlist(); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -582,6 +598,12 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Routing != nil {
 		dst.Routing = src.Routing
+	}
+	// The allowlist is a restriction, so an explicit empty array in the
+	// file is meaningful ("this deployment sets no restriction") and is
+	// copied like any other list. An absent key keeps the base value.
+	if src.ModelAllowlist != nil {
+		dst.ModelAllowlist = append([]string{}, src.ModelAllowlist...)
 	}
 	if src.Planning != nil {
 		dst.Planning = src.Planning

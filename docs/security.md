@@ -121,6 +121,23 @@ harness -plugin-install demo@1.0.0                      # revoked.json 命中时
 吊销列在本地而不是签名的远端 feed：**断网时恰恰是需要吊销的时候**。想用远端源的运维可以
 用 cron 把 feed 落成这个文件。
 
+## 5. 模型白名单（[llm/guard.go](../llm/guard.go)）
+
+「这个部署只准调用某一个模型」是**硬约束**，不是路由偏好：
+
+```json
+{"model": "deepseek-v4.1-flash", "model_allowlist": ["deepseek-v4.1-flash"]}
+```
+
+- **空 = 不限制**（历史行为一字不改）；**非空 = 只允许列出的模型，其它一律在发出请求前拒绝**。
+- 拦截点在 `llm.Provider` 装饰器里（`llm.NewGuarded`），由模型 registry 在构建每个 provider 时套在最外层，
+  所以主 agent、`/model` 切换、fallback resolver、子代理、压缩、初始计划、记忆抽取、eval judge 共用一个检查点。
+- **fail-closed**：未命中返回 `llm: model "gpt-6-luna" is not in the allowlist (allowed: deepseek-v4.1-flash)`，
+  被拒请求既不进 recorder/replay，也不进网络（测试断言假 provider 零调用）；**空模型 id 同样拒绝**，
+  不让 provider 用自己的默认模型兜底。
+- `routing.primary` / `fallbacks` / `utility_model` 越界在**加载时**报错；被 `-model`/profile 选中的最终模型
+  在启动前校验；eval 子进程的隔离配置继承白名单。测试：`go test ./llm/ ./config/ -run 'Guard|Allowlist'`。
+
 ## 还没做（写清楚，不假装有）
 
 - ~~吊销列表与防回滚~~：已实现（见第 4 节）。仍未做：吊销列表的**签名来源**（本地文件由
@@ -143,6 +160,8 @@ go test ./mcp/ -run HTTP              # HTTP 传输：拨号前/重定向/每请
 go test ./cmd/harness/ -run PluginEgress   # doctor 的「插件出网约束」覆盖说明
 go test ./secret/                     # env/file/cmd 解析、redactor、最长优先、字节级脱敏
 go test ./config/ -run ResolveSecrets # 解析与失败不半应用
+go test ./llm/ -run 'Guard|Allowlist'  # 白名单：放行、拒绝（零调用）、空模型、空白名单回归
+go test ./config/ -run Allowlist      # 路由越界在加载时报错；空白名单保持原行为
 go test ./plugins/ -run SBOM          # 清单构建、签名事实、缺锁
 go test ./cmd/harness/ -run TestPlugin
 ```

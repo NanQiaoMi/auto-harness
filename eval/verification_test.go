@@ -39,7 +39,7 @@ func TestParseStreamLastVerificationWins(t *testing.T) {
 
 func TestIsolatedConfigVerification(t *testing.T) {
 	var without map[string]any
-	data, err := isolatedConfigJSON(false)
+	data, err := isolatedConfigJSON(false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestIsolatedConfigVerification(t *testing.T) {
 	}
 
 	var with map[string]any
-	data, err = isolatedConfigJSON(true)
+	data, err = isolatedConfigJSON(true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

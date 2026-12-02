@@ -39,6 +39,12 @@ type Registry struct {
 	// Recording and replay use it so the summarizer and delegated
 	// agents are covered too, not just the first provider.
 	wrapper func(Provider) Provider
+	// allowlist, when non-empty, bounds the models every provider this
+	// registry builds may be asked for. It is the single seam that
+	// covers the agent, the /model switch, the resolver, delegated
+	// agents, compaction, planning and memory extraction: all of them
+	// get their provider from ProviderFor.
+	allowlist []string
 }
 
 // NewRegistry returns a registry seeded with the built-in catalog.
@@ -290,9 +296,16 @@ func (r *Registry) ProviderFor(modelID, preferredProvider string) (Provider, err
 	}
 	r.mu.RLock()
 	wrapper := r.wrapper
+	allowlist := r.allowlist
 	r.mu.RUnlock()
 	if wrapper != nil {
 		p = wrapper(p)
+	}
+	// The model guard is outermost on purpose: a refused request must
+	// not reach the recorder, the replay file or the network. An empty
+	// allowlist leaves the provider (and its wrapper) untouched.
+	if len(allowlist) > 0 {
+		p = NewGuarded(p, allowlist)
 	}
 	return p, nil
 }
@@ -335,6 +348,34 @@ func (r *Registry) SetProviderWrapper(w func(Provider) Provider) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.wrapper = w
+}
+
+// SetModelAllowlist bounds the models every provider this registry
+// builds may be asked for.
+//
+// It is the deployment-level constraint, not a routing preference: an
+// empty list clears it (no restriction, the historical behavior), a
+// non-empty one makes ProviderFor return a guarded provider that refuses
+// any other model before a request is sent. Because every provider in
+// the harness comes from ProviderFor, one call covers the main agent,
+// /model switches, delegated agents, compaction, planning, memory
+// extraction and extension-registered protocols alike.
+func (r *Registry) SetModelAllowlist(models []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.allowlist = normalizeAllowlist(models)
+}
+
+// ModelAllowlist returns the allowlist this registry enforces, or nil
+// when it enforces none. It is a copy, so a caller cannot mutate the
+// constraint in place.
+func (r *Registry) ModelAllowlist() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.allowlist) == 0 {
+		return nil
+	}
+	return append([]string(nil), r.allowlist...)
 }
 
 // EnvKeyFor returns the conventional environment variable for a protocol.
