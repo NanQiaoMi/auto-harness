@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/NanQiaoMi/auto-harness/ext"
+	"github.com/NanQiaoMi/auto-harness/llm"
 	"github.com/NanQiaoMi/auto-harness/session"
 )
 
@@ -108,6 +109,13 @@ func (r *Runtime) RegisterCommands(out io.Writer, quiet *bool) {
 			// Validate the model resolves to a provider before switching.
 			if _, err := llmReg.Resolve(args, ""); err != nil {
 				return fmt.Errorf("%w (use /models to list known models)", err)
+			}
+			// A model outside the deployment allowlist would be refused
+			// on its first request; say so here rather than switching the
+			// session onto a model that cannot run.
+			if allowlist := llmReg.ModelAllowlist(); !llm.AllowsModel(allowlist, args) {
+				return fmt.Errorf("llm: model %q is not in the allowlist (allowed: %s)",
+					args, strings.Join(allowlist, ", "))
 			}
 			ag.SetModel(args)
 			sess.SetModel(args)

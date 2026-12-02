@@ -32,7 +32,17 @@ type routingOptions struct {
 // configured fallbacks.
 func loadRouting(cfg *config.Config) (*routingOptions, error) {
 	options := &routingOptions{Health: llm.NewHealth()}
-	if cfg == nil || cfg.Routing == nil {
+	if cfg == nil {
+		return options, nil
+	}
+	// The allowlist bounds the routing targets, and it is checked even
+	// when there is no routing block: an allowlist with a forbidden
+	// model is a configuration error either way, and loadRouting is the
+	// entry point every assembly uses.
+	if err := cfg.ValidateModelAllowlist(); err != nil {
+		return nil, err
+	}
+	if cfg.Routing == nil {
 		return options, nil
 	}
 	if err := cfg.Routing.Validate(); err != nil {

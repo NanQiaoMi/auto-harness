@@ -72,6 +72,7 @@
     "utility_model": "claude-haiku-5-5", // 压缩、judge 与初始计划的后台模型
     "max_usd_per_run": 2.0          // 单次运行估算费用上限；省略 = 不限
   },
+  "model_allowlist": ["deepseek-v4.1-flash"], // 只允许调用这些模型；省略/空 = 不限制（详见下文）
   "planning": {                     // 初始计划（省略 = 开启；详见 docs/structured-output.md）
     "enabled": true                 // false = 保留 todo 工具，但不预生成计划
   },
@@ -163,6 +164,27 @@
 ```
 
 多 provider 的效果：`/models` 列出全部已知模型及其协议，`/model <id>` 切换时自动路由到能服务该模型的 provider（同一 harness 内可混用 OpenAI 兼容 / Anthropic / Gemini 三种协议）。
+
+### 只准用一个模型：`model_allowlist`
+
+**空 = 不限制；非空 = 只允许列出的模型，其它一律在发出请求前拒绝。**
+
+```jsonc
+{
+  "model": "deepseek-v4.1-flash",
+  "model_allowlist": ["deepseek-v4.1-flash"]   // 通常只写一个；省略则行为与以前完全一致
+}
+```
+
+- 拦截点是 `llm` 的 provider 装饰器（`llm.NewGuarded`），由模型 registry 在**构建每个 provider 时**统一套上，
+  所以主 agent、`/model` 切换、路由 fallback 的 resolver、子代理、压缩、初始计划、记忆抽取、评测 judge
+  走的是同一个检查点。
+- 未命中时返回 `llm: model "gpt-6-luna" is not in the allowlist (allowed: deepseek-v4.1-flash)`，
+  **provider 一次都不会被调用**（不花一分钱、不发一个包）。
+- **空模型 id 也被拒绝**：如果放行，provider 会用自己的默认模型兜底，白名单就形同虚设。
+- `routing.primary` / `routing.fallbacks` / `routing.utility_model` 里出现白名单外的模型，是**加载期错误**
+  （`config: routing.fallbacks[1] model "gpt-6-luna" is not in model_allowlist (allowed: deepseek-v4.1-flash)`）；
+  被 CLI `-model`、profile 或 `routing.primary` 选中的最终模型也在启动前校验。eval 子进程的隔离配置会继承白名单。
 
 环境变量：`HARNESS_PROVIDER` / `HARNESS_MODEL` / `HARNESS_BASE_URL` / `HARNESS_SESSION_DIR` / `HARNESS_CONFIG`（覆盖配置文件路径，评测用它隔离用户配置）/ `OPENAI_API_KEY` / `OPENAI_BASE_URL` / `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`。
 

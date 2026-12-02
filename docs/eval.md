@@ -91,6 +91,9 @@ evals/coding-core/fix-off-by-one/
 
 未知字段会被拒绝：任务文件是数据，拼写错误不应该静默变成「没有检查」。
 
+`model_allowlist` 非空时，子进程的隔离配置会继承白名单：任务不写 `model`、也没设 `HARNESS_MODEL`，子进程会在启动前
+报错，而不是去调默认模型；judge 检查的 `check.model` / `task.model` 同样受白名单约束（越界直接判失败，不发请求）。
+
 ## 检查类型
 
 | 类型 | 字段 | 说明 |

@@ -64,6 +64,49 @@ func TestLoadRoutingRejectsInvalidPolicy(t *testing.T) {
 	}
 }
 
+func TestLoadRoutingRejectsFallbackOutsideAllowlist(t *testing.T) {
+	_, err := loadRouting(&config.Config{
+		Model:          "deepseek-v4.1-flash",
+		ModelAllowlist: []string{"deepseek-v4.1-flash"},
+		Routing: &config.RoutingConfig{
+			Fallbacks: []string{"deepseek-v4.1-flash", "gpt-6-luna"},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "model_allowlist") {
+		t.Fatalf("err = %v, want a model_allowlist refusal", err)
+	}
+}
+
+func TestLoadRoutingAcceptsAllowlistedFallback(t *testing.T) {
+	routing, err := loadRouting(&config.Config{
+		Model:          "deepseek-v4.1-flash",
+		ModelAllowlist: []string{"deepseek-v4.1-flash", "deepseek-v4.1-flash-backup"},
+		Routing: &config.RoutingConfig{
+			Fallbacks:    []string{"deepseek-v4.1-flash-backup"},
+			UtilityModel: "deepseek-v4.1-flash-backup",
+		},
+	})
+	if err != nil {
+		t.Fatalf("listed models must load: %v", err)
+	}
+	if len(routing.Fallbacks) != 1 || routing.UtilityModel != "deepseek-v4.1-flash-backup" {
+		t.Fatalf("routing = %+v", routing)
+	}
+}
+
+func TestLoadRoutingWithoutAllowlistKeepsOldBehavior(t *testing.T) {
+	routing, err := loadRouting(&config.Config{
+		Model:   "primary",
+		Routing: &config.RoutingConfig{Fallbacks: []string{"backup"}},
+	})
+	if err != nil {
+		t.Fatalf("no allowlist must not restrict anything: %v", err)
+	}
+	if len(routing.Fallbacks) != 1 || routing.Fallbacks[0] != "backup" {
+		t.Fatalf("routing = %+v", routing)
+	}
+}
+
 func TestAdoptPrimaryPrecedence(t *testing.T) {
 	cfg := &config.Config{
 		Model:    "config-model",

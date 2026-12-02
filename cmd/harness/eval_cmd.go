@@ -47,6 +47,10 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		UseUserConfig:  flags.UseUserConfig,
 		Verify:         flags.Verify,
 		JudgeModel:     judgeModel,
+		// The deployment's model allowlist travels into the suite: it
+		// bounds the judge and is written into each child's isolated
+		// config, so an eval cannot call a forbidden model.
+		ModelAllowlist: modelAllowlistFor(cfg),
 		Out:            os.Stderr,
 	})
 	if err != nil {
@@ -62,6 +66,16 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// modelAllowlistFor returns the deployment's model allowlist, or nil
+// when the configuration sets none (the historical behavior: no
+// restriction).
+func modelAllowlistFor(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
+	}
+	return cfg.NormalizedModelAllowlist()
 }
 
 // providerEnv carries the configured credential and endpoint to child
