@@ -40,8 +40,10 @@
 
 | 能力 | 状态 / 缺什么 |
 |---|---|
-| 模型相关的一切行为 | **仍未验证**：没有 provider key，pack 套件、`evals/safety`、`evals/*-core` 的成功率与成本数字空缺 |
-| 真实基线数字 | 同上；仓库只提交离线基线，模型套件数字**故意空缺**（写 0% 会污染门） |
+| 模型相关的一切行为 | **部分已验证**（2026-12-02）：`evals/coding-core` 跑通 30 次运行，24/30（80%），tokens 与缓存命中率见 [eval-baseline.md](eval-baseline.md)；其余套件（`docs-core`、`ops-core`、`data-core`、`research-local`、`evals/safety`、5 个 pack 套件）仍未跑 |
+| 真实模型接入 | ✅ 已接通：`provider=openai` + `base_url=https://opencode.ai/inference/go/openai/v1` + `model=deepseek-v4.1-flash`，key 走 `secret://env/OPENCODE_API_KEY`（写法见 [configuration.md](configuration.md)） |
+| 真实基线数字 | 已测一份（coding-core 80%），但**不进 CI 门**：CI 无 key，写进去会让门永远失败；数字记录在 `eval-baseline.md` 的「真实模型基线」一节 |
+| 审计日志多进程并发 | ✅ 已修（PR #34）：并行子进程曾写坏哈希链；现在追加时加文件锁，3 个真实进程 60 条可验 |
 | CI workflow（build / eval-gate / bench / docs-links） | ✅ **已真实运行**（2026-12-02，PR #7/#29）：`build` ubuntu+macos 全绿，`eval gate` 30s 通过，`bench` 1m4s 通过，`docs links` 7s 通过 |
 | e2e（真实模型） | ⚠️ **受 provider 限流**：并行触发多个 CI run 时 `429 Too Many Requests`，单跑（PR #7）通过。不是代码缺陷 |
 | Windows | ⚠️ **已加入 CI 观察 job，首次运行的失败清单见第四节**；本地只有 `GOOS=windows` 交叉编译 |
