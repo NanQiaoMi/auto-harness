@@ -283,7 +283,7 @@ func (p *AnthropicProvider) Chat(ctx context.Context, req ChatRequest) (Stream, 
 	if resp.StatusCode != http.StatusOK {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		resp.Body.Close()
-		return nil, fmt.Errorf("anthropic: %s: %s", resp.Status, bytes.TrimSpace(msg))
+		return nil, newHTTPError(p.Name(), resp, msg)
 	}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)

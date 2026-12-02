@@ -23,12 +23,15 @@ input → before_agent_start → agent_start → turns → agent_end
 再试一次也是同样的结果；其余命中限流（429 / overloaded）、服务端故障（5xx）、传输
 中断（ECONNRESET / 裸 `EOF` / unexpected EOF / 流被打断）的才重试——裸 `EOF` 是网关
 在响应之前把连接掐了，`net/http` 报成 `Post "…": EOF`，和正常结束流不是一回事（正常
-结束在 `streamOnce` 里是 `io.EOF`，算成功，到不了分类器）。退避是
+结束在 `streamOnce` 里是 `io.EOF`，算成功，到不了分类器）。普通故障的退避是
 `base * 2^(attempt-1)` 并封顶（默认 1s 起、60s 封顶），`max_retries` 为负即关闭。
+429/限流是单独一档：优先按响应头 `Retry-After` 等待，没有头时从 5s 起翻倍并加
+jitter，次数默认 6 次（`rate_limit_retries`），一次请求等限流的总时长受
+`rate_limit_retry_budget_ms`（默认 120s）和 ctx 双重约束。
 一个关键约束：**只有一段内容都没流出去时才重试**。一旦 delta 已经开始进转录，第二
 次尝试会把同一句话打印两遍，所以中途断流直接报错而不是重试。每次尝试都会发
-`request_start`，重试前发 `retry` 事件（原因、第几次、退避毫秒数），所以观测者既
-能算出总耗时也能显示「正在重试」。
+`request_start`，重试前发 `retry` 事件（原因、第几次、退避毫秒数、`kind` 标明
+`transient` 还是 `rate_limit`），所以观测者既能算出总耗时也能显示「正在重试」。
 
 **工具级重试**是另一层，解决的是「一次 `bash` 超时、一次网络工具失败，模型得自己
 再发一次调用」。工具用 `Retryable` 声明自己的失败是暂时的，agent 就用同一套退避重跑

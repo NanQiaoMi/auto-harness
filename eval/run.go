@@ -711,9 +711,14 @@ func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
 		verification = &config.VerificationConfig{AutoDetect: true}
 	}
 	cfg := struct {
-		Permissions  *perm.Set                  `json:"permissions"`
-		Telemetry    bool                       `json:"telemetry"`
-		Verification *config.VerificationConfig `json:"verification,omitempty"`
+		Permissions               *perm.Set                  `json:"permissions"`
+		Telemetry                 bool                       `json:"telemetry"`
+		Verification              *config.VerificationConfig `json:"verification,omitempty"`
+		MaxRetries                int                        `json:"max_retries,omitempty"`
+		RetryMaxDelayMs           int                        `json:"retry_max_delay_ms,omitempty"`
+		RateLimitRetries          int                        `json:"rate_limit_retries,omitempty"`
+		RateLimitRetryBaseDelayMs int                        `json:"rate_limit_retry_base_delay_ms,omitempty"`
+		RateLimitRetryBudgetMs    int                        `json:"rate_limit_retry_budget_ms,omitempty"`
 	}{
 		Permissions: &perm.Set{
 			Default: perm.ActionAllow,
@@ -725,6 +730,16 @@ func isolatedConfigJSON(verifyChecks bool) ([]byte, error) {
 			},
 		},
 		Verification: verification,
+		// A real model behind a real gateway throttles per minute and per
+		// concurrency slot. An eval run that dies of one 429 is not a
+		// failed task, so the isolated child gets a longer retry budget
+		// than an interactive session: up to 8 throttled retries starting
+		// at 5s, with a 5-minute ceiling on waiting for one request.
+		MaxRetries:                3,
+		RetryMaxDelayMs:           60000,
+		RateLimitRetries:          8,
+		RateLimitRetryBaseDelayMs: 5000,
+		RateLimitRetryBudgetMs:    300000,
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {

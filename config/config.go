@@ -74,6 +74,20 @@ type Config struct {
 	RetryBaseDelayMs int `json:"retry_base_delay_ms,omitempty"`
 	// RetryMaxDelayMs caps one backoff delay (default 60000).
 	RetryMaxDelayMs int `json:"retry_max_delay_ms,omitempty"`
+	// RateLimitRetries bounds how often a throttled (HTTP 429) model
+	// request is retried (default 6). Zero keeps the default; a
+	// negative value disables these retries. It is separate from
+	// MaxRetries so throttling gets a longer budget without making
+	// ordinary errors retry more.
+	RateLimitRetries int `json:"rate_limit_retries,omitempty"`
+	// RateLimitRetryBaseDelayMs is the first backoff for a throttled
+	// request that carried no Retry-After header (default 5000). Later
+	// attempts double it with jitter, capped by RetryMaxDelayMs.
+	RateLimitRetryBaseDelayMs int `json:"rate_limit_retry_base_delay_ms,omitempty"`
+	// RateLimitRetryBudgetMs caps the total time one request may spend
+	// sleeping between throttled attempts (default 120000). The
+	// request's context is still the final word.
+	RateLimitRetryBudgetMs int `json:"rate_limit_retry_budget_ms,omitempty"`
 	// ToolMaxRetries bounds how often a failed execution of a retryable
 	// tool is tried again (default 1). A negative value disables tool
 	// retries.
@@ -538,6 +552,15 @@ func merge(dst *Config, src Config) {
 	}
 	if src.RetryMaxDelayMs > 0 {
 		dst.RetryMaxDelayMs = src.RetryMaxDelayMs
+	}
+	if src.RateLimitRetries != 0 {
+		dst.RateLimitRetries = src.RateLimitRetries
+	}
+	if src.RateLimitRetryBaseDelayMs > 0 {
+		dst.RateLimitRetryBaseDelayMs = src.RateLimitRetryBaseDelayMs
+	}
+	if src.RateLimitRetryBudgetMs > 0 {
+		dst.RateLimitRetryBudgetMs = src.RateLimitRetryBudgetMs
 	}
 	if src.ToolMaxRetries != 0 {
 		dst.ToolMaxRetries = src.ToolMaxRetries
