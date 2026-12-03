@@ -61,12 +61,23 @@ type Session struct {
 	// Path is the JSONL file backing this session.
 	Path string
 
-	// tree holds the entry tree. It is nil for sessions opened in
-	// legacy (v1) mode, which are migrated on load.
+	// tree holds the entry tree. A v1 file is migrated into a tree while
+	// it is read, so the tree is nil only if the file holds no records
+	// this reader understands.
 	tree *Tree
-	// legacy marks a session that was loaded from the v1 linear format
-	// and migrated in memory.
+	// legacy marks a session that was loaded from the v1 linear format.
+	// Its file still holds kind-keyed records and has no handle yet: the
+	// rewrite to the tree format runs just before the first write (see
+	// ensureWritable), so Load never rewrites a file it is only reading.
 	legacy bool
+	// legacySize is the size of the v1 file when Load read it. The
+	// rewrite refuses to run when the size changed since, so a record
+	// another writer appended is not silently dropped.
+	legacySize int64
+	// migrateErr is set once the v1 rewrite failed. The session stays
+	// readable but read-only: every write returns this error instead of
+	// appending to a file that still holds the old format.
+	migrateErr error
 
 	file *os.File
 }
@@ -138,7 +149,8 @@ func newSession(dir, model, parentSession, name string) (*Session, error) {
 // is read with the rules of that version; a header without the key is
 // the current format, and a file that opens with a kind-keyed record is
 // the legacy linear format (v1). In every case the in-memory session is
-// the current format, and the file itself is never rewritten by Load.
+// the current format, and the file itself is never rewritten by Load: a
+// v1 file is rewritten once, just before the first append.
 func Load(dir, id string) (*Session, error) {
 	if dir == "" {
 		dir = DefaultDir()
@@ -154,6 +166,9 @@ func Load(dir, id string) (*Session, error) {
 	defer f.Close()
 
 	s := &Session{Path: path}
+	if info, statErr := f.Stat(); statErr == nil {
+		s.legacySize = info.Size()
+	}
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 
@@ -261,14 +276,18 @@ func Load(dir, id string) (*Session, error) {
 			return nil, fmt.Errorf("session %s: empty transcript", id)
 		}
 		h := Header{
-			Type:      "session",
-			Version:   VersionTree,
-			ID:        s.Meta.ID,
-			Timestamp: s.Meta.CreatedAt,
+			Type:          "session",
+			Version:       VersionTree,
+			ID:            s.Meta.ID,
+			Timestamp:     s.Meta.CreatedAt,
+			ParentSession: s.Meta.ParentSession,
 		}
 		if legacyHeader.ID != "" {
 			h.ID = legacyHeader.ID
 			h.Timestamp = legacyHeader.Timestamp
+		}
+		if h.ParentSession == "" {
+			h.ParentSession = legacyHeader.ParentSession
 		}
 		s.tree = NewTree(h)
 		for _, m := range legacy {
@@ -281,6 +300,12 @@ func Load(dir, id string) (*Session, error) {
 	s.Messages = s.tree.Messages()
 	if s.Meta.Model == "" {
 		s.Meta.Model = s.currentModel()
+	}
+	if s.legacy {
+		// The file still holds the v1 records; it is rewritten by the
+		// migration on the first write, which is also when the file is
+		// opened for appending.
+		return s, nil
 	}
 	if err := s.open(false); err != nil {
 		return nil, err
@@ -351,9 +376,16 @@ func (s *Session) writeRecord(v any) error {
 }
 
 // Append adds messages to the current branch and persists them.
+//
+// A session loaded from the v1 linear format is rewritten as a tree
+// first: appending a tree entry to a v1 file would produce a transcript
+// that the next Load rejects.
 func (s *Session) Append(msgs ...llm.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.ensureWritable(); err != nil {
+		return err
+	}
 	for _, m := range msgs {
 		var err error
 		m, err = s.persistImages(m)
@@ -388,6 +420,9 @@ func (s *Session) SetModel(model string) {
 	}
 	s.Meta.Model = model
 	e := &Entry{Type: EntryModelChange, Model: model}
+	if err := s.ensureWritable(); err != nil {
+		return
+	}
 	s.tree.Append(e)
 	if err := s.writeRecord(e); err != nil {
 		return
@@ -399,6 +434,9 @@ func (s *Session) SetModel(model string) {
 func (s *Session) SetName(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.ensureWritable(); err != nil {
+		return err
+	}
 	e := &Entry{Type: EntrySessionInfo, Name: name}
 	s.tree.Append(e)
 	if err := s.writeRecord(e); err != nil {
@@ -423,6 +461,9 @@ func (s *Session) SetTodos(items []todo.Item) error {
 	defer s.mu.Unlock()
 	if s.tree == nil {
 		return fmt.Errorf("session: no tree")
+	}
+	if err := s.ensureWritable(); err != nil {
+		return err
 	}
 	e := &Entry{Type: EntryTodo, Todos: append([]todo.Item(nil), normalized...)}
 	s.tree.Append(e)
