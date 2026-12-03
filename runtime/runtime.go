@@ -907,6 +907,13 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			storeDir:           storeDir,
 			sessionDir:         filepath.Dir(r.Session.Path),
 			quiet:              opts.Quiet,
+			// A delegated agent inherits this run's system prompt, so it
+			// inherits the <available_skills> block too. The read-only
+			// roots travel with it: seeing a skill must mean reading it.
+			// skillReadRoots returns nothing for a remote executor, so a
+			// child keeps the workspace-only rule there, exactly like
+			// the parent.
+			skillReadRoots: skillReadRoots(exec, skills.dirs),
 		}
 		subagentRT.parentSessionPath.set(r.Session.Path)
 		r.subagentRT = subagentRT

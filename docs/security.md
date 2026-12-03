@@ -176,13 +176,21 @@ skill 都读不到**。R5-1 的修法是给**只读工具**加一组额外根，
 - **边界（本层不管什么）**：`bash` 仍然能写到工作区外（`echo > /tmp/x`），#38 与 R5-1 都只
   约束**文件工具**。进程级边界由权限层与 OS 沙箱负责（[permissions.md](permissions.md)）；
   需要更强约束时打开沙箱，而不是指望路径解析。
-- **没覆盖（同一张卡里不扩）**：子代理的 `read` 仍只根在它自己的委派工作区
-  （[runtime/subagents.go](../runtime/subagents.go) 用 `tools.NewReadToolAt(workspace)`），
-  而子代理的 system prompt 继承父运行、含 `<available_skills>` —— 子代理读 skill 仍会被
-  工作区规则拒绝，这是已知缺口。`mcp-serve` 的 **resources** 层仍走 `ResolveToolPath` 的
+- **子代理（委派任务）沿用同一组根**：子代理的 system prompt 就是父运行的
+  （`parentCfg.SystemPrompt + subagentPrompt(...)`），`<available_skills>` 与每个
+  `<location>` 一并继承，所以它的 `read` / `document` 拿到的是**同一个** `skillReadRoots(...)`
+  结果：`runtime/runtime.go` 把它交给 `subagentRuntime`，`replaceAgentTools` 用
+  `tools.NewReadToolWithReadRoots` / `tools.NewDocumentToolWithReadRoots` 重建这两个工具
+  （[runtime/subagents.go](../runtime/subagents.go)）。放宽的只有这两个只读工具：
+  `write`、`edit`、`apply_patch`、`bash` 仍然只认子代理自己的委派工作区（共享工作区或独立
+  worktree），约束没有跟着放宽。父运行用远程执行器时 `skillReadRoots` 仍是空列表，子代理
+  因此和主代理一样读不到宿主机上的 skill。R5-1 之后这里曾留下「看得到、读不到」的缺口，
+  R5-5 补上；回归测试见 `runtime/subagents_skill_roots_test.go`。
+- **没覆盖（同一张卡里不扩）**：`mcp-serve` 的 **resources** 层仍走 `ResolveToolPath` 的
   工作区规则（skill 在 MCP 里以 **prompts** 暴露，服务端自己读 SKILL.md，不经 resources）。
 - **实测**：`go test ./tools/ -run 'ReadRoots|WorkspaceOnlyRule|HonoursReadRoots'`、
-  `go test ./runtime/ -run Skill`。修复前 skill 目录读不到、修复后可读，两次输出见 PR 报告。
+  `go test ./runtime/ -run Skill`（含子代理的 `SubagentReadsLoadedSkill|SubagentReadRoots|SubagentSkillRoots`）。
+  修复前 skill 目录读不到、修复后可读，两次输出见 PR 报告。
 
 ## 还没做（写清楚，不假装有）
 
