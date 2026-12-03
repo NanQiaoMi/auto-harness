@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 // Role identifies the author of a message.
@@ -180,9 +182,10 @@ type Hooks struct {
 }
 
 // UserAgent identifies this harness to gateways that ask clients to
-// self-identify (e.g. OpenCode Go). Override per provider via ExtraHeaders
-// when embedding.
-const UserAgent = "auto-harness/0.1.6"
+// self-identify (e.g. OpenCode Go). It follows version.Version, so a release
+// build reports the injected tag here too; override per provider via
+// ExtraHeaders when embedding.
+var UserAgent = "auto-harness/" + version.Version
 
 // Collect drains a stream and returns the final assembled message and
 // usage. Deltas are passed to onDelta when non-nil. It is a convenience

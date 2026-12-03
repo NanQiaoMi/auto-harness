@@ -229,7 +229,7 @@ $ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize",…}' \
     '{"jsonrpc":"2.0","id":3,"method":"prompts/list"}' | harness mcp-serve -workdir /tmp/ah-mcp-smoke
 {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18",
   "capabilities":{"prompts":{"listChanged":true},"resources":{"listChanged":true},"tools":{"listChanged":false}},
-  "serverInfo":{"name":"auto-harness","title":"auto-harness tools","version":"0.1.6"}, …}}
+  "serverInfo":{"name":"auto-harness","title":"auto-harness tools","version":"0.3.0"}, …}}
 {"jsonrpc":"2.0","id":2,"result":{"resources":[
   {"uri":"file:///tmp/ah-mcp-smoke/README.md","name":"README.md","mimeType":"text/markdown","size":34}]}}
 {"jsonrpc":"2.0","id":3,"result":{"prompts":[

@@ -14,6 +14,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/perm"
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/tui"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 // runTUIREPL runs the interactive loop on the differential-rendering
@@ -53,7 +54,7 @@ func runTUIREPL(ctx context.Context, rt *harnessruntime.Runtime, gitOut *command
 		gitOut.Set(promptOut)
 	}
 
-	transcript.Appendf("auto-harness %s — model %s (%s). /help for commands.", version, rt.Config.Model, rt.Config.Provider)
+	transcript.Appendf("auto-harness %s — model %s (%s). /help for commands.", version.Version, rt.Config.Model, rt.Config.Provider)
 	transcript.Append("")
 
 	// The "!" shortcut writes into the transcript: the screen owns the

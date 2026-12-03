@@ -18,6 +18,7 @@ import (
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/skills"
 	"github.com/NanQiaoMi/auto-harness/tools"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 const mcpServeUsage = `usage: harness mcp-serve [options]
@@ -118,7 +119,7 @@ func runMCPServeCommand(args []string) (int, error) {
 	server := mcp.NewServer(mcp.ServerOptions{
 		Name:         "auto-harness",
 		Title:        "auto-harness tools",
-		Version:      version,
+		Version:      version.Version,
 		Instructions: "Tools from an auto-harness workspace. Calls that would need confirmation are denied: this process has no terminal.",
 		Tools:        exposed,
 		Resources:    workspaceResources(rt, logf),

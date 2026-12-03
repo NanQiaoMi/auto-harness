@@ -1,8 +1,10 @@
 # 版本策略（Versioning）
 
 > 本文是 [CHANGELOG.md](../CHANGELOG.md) 顶部摘要的完整版。
-> 状态：首个版本号已定为 `v0.3.0`（2026-12-03，见 §7）；`CHANGELOG.md` 的发版段落随 roadmap-v3 R6-2 落地。
-> 事实依据：`git tag`、`git log --oneline --no-merges`、`scripts/`、`.github/workflows/` 的实际内容（2026-12-02 采样）。
+> 状态：版本号已定为 **`v0.3.0`**（2026-12-03，见 §7）；版本号已收成 `version.Version` 一处，
+> `CHANGELOG.md` 已有 `0.3.0` 段（R6-2 完成）。tag 与发布由所有者执行。
+> 事实依据：`git tag`、`git log --oneline --no-merges`、`scripts/`、`.github/workflows/`、
+> `version/version.go` 的实际内容（2026-12-03 采样）。
 
 ---
 
@@ -14,8 +16,8 @@
 | 0.x 里破坏性变更怎么升 | 升 **minor**：`0.MINOR.0` → `0.MINOR+1.0` |
 | 修复与兼容新增怎么升 | 升 **patch** |
 | 破坏性的判定看什么 | 外部可观察契约：配置、会话、RPC/事件/SDK schema、CLI、审计、插件 manifest/lock、工具输出（§3） |
-| 发版怎么执行 | `scripts/release.sh`；**该脚本本轮尚未入库**，见 R3-3（§5） |
-| 首个正式版本号 | **`v0.3.0`**（2026-12-03 所有者确认；发版准备见 roadmap-v3 R6-2） |
+| 发版怎么执行 | `scripts/release.sh <version>`，产物写 `dist/`；版本经 `-ldflags -X` 注入 `version.Version`（§5） |
+| 首个正式版本号 | **`v0.3.0`**（2026-12-03 所有者确认；R6-2 完成发版准备，tag 由所有者打） |
 
 ---
 
@@ -72,67 +74,72 @@
 
 ---
 
-## 4. 版本号落在哪几处（发版必须同步）
+## 4. 版本号只有一个来源
 
-版本号目前是**五处硬编码**，发版漏一处就会出现「`-version` 说 0.1.6、UserAgent 说 0.2.0」这种事：
+版本号只写在 `version/version.go` 的 `version.Version`。`version` 包零依赖；
+谁要上报版本就 import 它，不再各存一份。
 
-```text
-$ grep -rn '0\.1\.6' --include='*.go' . | grep -v _test
-./cmd/harness/main.go:25:const version = "0.1.6"
-./llm/llm.go:185:const UserAgent = "auto-harness/0.1.6"
-./telemetrybackend/backend.go:161:var Version = "0.1.6"
-./mcp/server.go:74:		opts.Version = "0.1.6"
-./mcp/client.go:122:			Version: "0.1.6",
+它必须是**包级字符串变量**，不能是常量：`-ldflags -X` 只能改写变量，
+常量会被编译器内联，改了也不生效。
+
+发版**不改源码**，只注入：
+
+```bash
+go build -ldflags "-X github.com/NanQiaoMi/auto-harness/version.Version=v0.3.0" ./cmd/harness
 ```
 
-发版时这五处必须同改，模板见下（`0.1.6 → 0.2.0`）：
+读取点（全部直接引用 `version.Version`，没有第二份副本）：
 
-| 文件 | 位置 | 作用 |
-| --- | --- | --- |
-| `cmd/harness/main.go` | `const version` | `-version` 输出 |
-| `llm/llm.go` | `const UserAgent` | 出站请求的 User-Agent |
-| `telemetrybackend/backend.go` | `var Version` | 遥测上报的版本 |
-| `mcp/server.go` | `opts.Version` | 作为 MCP server 报到能力 |
-| `mcp/client.go` | `Version` | 作为 MCP client 报到能力 |
+| 位置 | 作用 |
+| --- | --- |
+| `cmd/harness/main.go`、`tui_repl.go` | `-version` 与启动横幅 |
+| `cmd/harness/eval_cmd.go` | eval 报告里的 `harness_version` |
+| `cmd/harness/mcp_cli.go` | `mcp-serve` 的 server 版本（未显式配置时） |
+| `llm/llm.go` | 出站请求的 `User-Agent` |
+| `telemetrybackend/backend.go` | 遥测 resource / scope（`telemetrybackend.Version` 只是兼容性再导出） |
+| `mcp/server.go` | MCP server 握手的 `serverInfo.version` |
+| `mcp/client.go` | MCP client 握手的 `clientInfo.version` |
 
-> R3-3（发布脚本）会用 `-ldflags -X` 注入版本；在它落地前，这五处仍是手工同步，
-> 且 `go build ./...` 通过不等于版本一致——发版前跑一次上面的 `grep` 校验。
+守卫测试：`go test ./version/` 里的 `TestNoHardcodedVersionLiteral` 遍历仓库，
+除 `version/`、`evals/`、`docs/` 和 `CHANGELOG.md` 外，任何文件再出现当前版本字面量
+都会以 `文件:行: 内容` 报出来。`scripts/release.sh` 的 `-X` 目标也是这个变量。
 
 ---
 
 ## 5. 发版流程
 
-### 5.1 现在的状态
+### 5.1 怎么跑
 
-**`scripts/release.sh` 不存在。** `scripts/` 目录当前只有 `bench.sh`：
+`scripts/release.sh` 已入库（R3-3）；R6-2 把它的 `-ldflags -X` 改指向 `version.Version`。
 
-```text
-$ ls scripts/
-bench.sh
+```bash
+scripts/release.sh v0.3.0              # 显式版本号
+VERSION=v0.3.0 scripts/release.sh      # 或用环境变量
+scripts/release.sh                     # 都不给时用 git describe --tags --always --dirty
 ```
 
-`.github/workflows/` 也只有 `ci.yml` 与 `fuzz.yml`，没有 release workflow。
-因此**发版流程暂以「见 R3-3」为准**，脚本由 R3-3 交付。
+脚本会清空并重建 `dist/`（已在 `.gitignore`），交叉编译 6 个平台，并写
+`dist/harness-<version>.sha256`。
 
-### 5.2 R3-3 落地后的契约（据此对接，不在本文重复实现）
+### 5.2 脚本契约
 
-1. 6 个平台产物 + `sha256` 校验文件；
-2. 版本号经 `-ldflags -X` 注入，避免手工改五处；
-3. 产物命名与校验文件可被 CI 直接消费；
-4. 脚本本身不含任何密钥，签名/发布走环境变量。
+1. 6 个平台产物：`harness-<goos>-<goarch>[.exe]`（darwin/linux/windows × amd64/arm64）；
+2. 版本号经 `-ldflags -X github.com/NanQiaoMi/auto-harness/version.Version=<version>` 注入，
+   源码里不再有版本号；
+3. 产物与 `harness-<safe_version>.sha256` 落在 `dist/`，命名可被 CI 直接消费；
+4. 脚本不含任何密钥；签名、tag 与发布由所有者执行。
 
-脚本落地后，本节改为「执行 `./scripts/release.sh <version>`」+ 其 `--help` 输出，
-不再保留手工清单（避免两份真相）。
+### 5.3 没有 bash / go 时
 
-### 5.3 手工兜底清单（脚本未落地期间）
+脚本只依赖 bash 与 go。构建机缺 bash 时用等价的直接构建：
 
-1. 确认 `[Unreleased]` 已整理完毕，breaking 条目齐全。
-2. 判定版本号：有 breaking → minor；只有 fix/兼容新增 → patch。
-3. 同步 §4 的五处版本号，`grep` 校验无残留旧版本。
-4. 把 `## [Unreleased]` 改名成 `## [x.y.z] - YYYY-MM-DD`，再新开一个空的 `## [Unreleased]`。
-5. `go build ./... && go vet ./... && go test ./...` 全绿（本文件的验收不含跑测试，测试由 CI/发版门负责）。
-6. 打**带正文的 annotated tag**（见 §6），tag 名与 CHANGELOG 标题一致。
-7. 发布产物，正文里贴 CHANGELOG 的对应段落。
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+  -ldflags "-s -w -X github.com/NanQiaoMi/auto-harness/version.Version=v0.3.0" \
+  -o dist/harness-linux-amd64 ./cmd/harness
+```
+
+无论走哪条路，发版前都要 `go test ./version/`——它证明仓库里没有第二份版本字面量。
 
 ---
 
@@ -160,40 +167,38 @@ v0.1.0
 
 ---
 
-## 7. 首个版本号：`v0.3.0`（2026-12-03 已确认）
+## 7. 首个版本号：`v0.3.0`（2026-12-03 已定）
 
-### 7.1 建议
+### 7.1 结论
 
-**`v0.3.0`，状态：2026-12-03 所有者已确认。** `[Unreleased]` 段落在 R6-2 中改写为 `v0.3.0`；
-打 tag 与发布仍由所有者执行或确认。
+**`v0.3.0`，2026-12-03 所有者确认，已定。** R6-2 完成了发版准备：`CHANGELOG.md` 已整理出
+`## [0.3.0] - 2026-12-03`，版本号已收成 `version.Version` 一处。**打 tag 与发布仍由所有者执行**，
+开发 agent 不推送 tag。
 
 ### 7.2 理由（基于真实提交量）
 
 - 已发布到 `v0.1.6`（2026-11-19，区间 `v0.1.5..v0.1.6` 共 32 个提交）。
-- 之后 `v0.1.6..HEAD` 又积了 **51 个非合并提交**，其中包含 P0 / P0-7 评测基线、
+- 之后 `v0.1.6..8997247` 又有 **125 个非合并提交**
+  （`git rev-list --count --no-merges v0.1.6..8997247`），其中包含 P0 / P0-7 评测基线、
   P1-2…P1-8（验证、守卫、工具契约、prompt cache、路由、结构化输出、上下文效率）、
   P2-1…P2-7（执行器与 SSH、后台进程、web、记忆、知识库、编码智能、packs），
   以及 M1–M12（环境探测、声明式工具、serve/MCP/workflow、审计/密钥/出网/供应链、评测矩阵）。
 - 量级远超 `v0.1.x` 任一 patch，且含 §3.1 里的多类破坏性变更（guard 默认开启、
   `read` 输出 shape、插件默认拒绝降级）——按「破坏性走 minor」至少是 `0.2.0`。
-- 选 `0.3.0` 而不是 `0.2.0` 的理由：给「`0.2.0` 作为一次兼容过渡」留出位置。
-  如果所有者希望先发一个不含 breaking 的中间版（把 §3.1 的默认值改动延后一拍），
-  先出 `0.2.0`、breaking 集合出 `0.3.0`，会更容易被外部使用方消化。
+- 取 `0.3.0` 而不是 `0.2.0`：这是 R3-4 记录、所有者 2026-12-03 确认的结论；
+  不再安排 `0.2.0` 兼容过渡版。
 
-### 7.3 备选
+### 7.3 为什么不是 `v1.0.0`
 
-| 备选 | 适用条件 | 代价 |
-| --- | --- | --- |
-| `v0.2.0`（推荐备选） | 只想发一个 minor，把 breaking 一次性摊开 | 外部使用方没有过渡窗口 |
-| `v0.3.0`（建议） | 想要 `0.2.0` 兼容过渡 + `0.3.0` breaking | 多一个版本的记账成本 |
-| `v1.0.0` | 所有者愿意对外承诺 stable 契约 | 需要先冻结 §3.1 全部契约，当前做不到 |
+`v1.0.0` 需要先冻结 §3.1 的全部对外契约，当前不具备条件。`1.0.0` 的时间点由所有者另行决定，
+不随提交量自动到来。
 
-### 7.4 需要所有者回答的问题
+### 7.4 发版待办（所有者）
 
-1. 首个版本号取 `0.2.0` 还是 `0.3.0`？
-2. §3.1 里三条 breaking（guard 默认开启、`read` 的 `unchanged` 输出、插件默认拒绝降级）
-   是否接受在首版一次性落地，还是拆成两个 minor？
-3. 是否承诺 `1.0.0` 的时间点（不承诺也能发版，只是文档要标实验性）。
+1. 合入 R6-2 后按 §6 打 annotated tag：`git tag -a v0.3.0 -m "<发布说明>"`，
+   正文贴 CHANGELOG 的 `0.3.0` 段。
+2. 跑 `scripts/release.sh v0.3.0`，把 `dist/` 里的 6 个产物与 sha256 一起发布。
+3. 不移动、不重打已发布的 tag；内容有误时走新版本号。
 
 ---
 
@@ -203,4 +208,5 @@ v0.1.0
   两者冲突时，先修 CHANGELOG 的事实，再对齐本文的规则。
 - CHANGELOG 里每条 breaking 都必须能在本文 §3.1 找到归类；
   找不到归类的 breaking 说明 §3.1 需要扩表（扩表本身不算 breaking）。
-- 发版 PR 的验收只需三条：`[Unreleased]` 已改名、版本号五处一致、tag 正文非空。
+- 发版 PR 的验收只需三条：`[Unreleased]` 已改名、`go test ./version/` 通过
+  （仓库里没有第二份版本字面量）、tag 正文非空。
