@@ -50,7 +50,9 @@
 | （额外） | ✅ 已合入 | #31 | 插件握手预算可调，修 `go test ./...` 的本地必红 |
 | R5-1 | ✅ 已合入 | #43 | 只读放开「本次实际加载的 skill 目录」，write/edit 仍锁工作区 |
 | R5-2 | ✅ 已合入 | #45 | 删除前先写 prune 记录；无记录的历史缺口默认判失败，`-allow-legacy-prune` 显式放行 |
-| R5-3 | ✅ 已合入 | #44 | v1 会话在首次写入前迁移成树格式，留 `.v1.bak`，失败则原文件不变 |
+| R5-3 | ⚠️ 部分完成 | #44 | v1 会话在首次写入前迁移成树格式，留 `.v1.bak`；第二轮补审发现 `SetLeaf`/`Compaction`/`AddBranchSummary` 漏了迁移 → R5-4 |
+| R5-4 | 🔧 待修 | — | #44 遗漏：v1 会话的三个写入口没有先迁移（§8.5） |
+| R5-5 | 🔧 待修 | — | 历史遗留：子代理看得到 skill 却读不到（§8.5） |
 
 **未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。其余全部落地。
 
@@ -333,6 +335,44 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 - **必须有的测试**：v1 文件 `Load → Append → Load` 成功且消息完整、顺序正确；带 v1 header（`version: 1`）的文件同样适用；迁移中途写失败（如目录只读）→ 原文件保持不变。
 - **验收**：`go test ./session/ -count=1`、`go test ./...`。
 
+### R5 第二轮补审（2026-12-03，审 #43 #44 #45）
+
+> 结论：R5-1、R5-2 的原始复现在修复后均不再出现；R5-3 只修好了一部分。新增两张卡，规则同上（回归测试必须「修复前失败、修复后通过」，PR 贴出两次运行的输出）。两张卡互不依赖。
+
+### R5-4 v1 会话的三个写入口没有先迁移　[B · S · 数据格式]
+
+- **引入**：#44（R5-3 的修复不完整）。#44 只在 `Append`、`SetModel`、`SetName`、`SetTodos` 前调用了 `ensureWritable()`；`session/fork.go` 里的 `SetLeaf`、`Compaction`、`AddBranchSummary` 没调用，直接 `writeRecord`。v1 会话加载后 `s.file` 为 nil，写入返回 `invalid argument`。
+- **现象**：v1 会话加载后，如果第一个写操作是这三个之一：
+  - 调用方拿到 `invalid argument`，看不出原因；
+  - 条目在 `writeRecord` 之前已经 `s.tree.Append` 进内存，**内存里的会话树和磁盘不一致**（`SetLeaf` 还已经改了当前叶子）。
+- **复现**：两条消息的 v1 文件 → `Load` → 依次调用 `Compaction(...)`、`SetLeaf(第一个条目 ID)`、`AddBranchSummary(...)`，三者都返回 `invalid argument`。用户侧场景：`-session` 续上一个旧会话，先用 `/tree` 切换分支。
+- **修法要求**：
+  1. 这三个方法在**任何修改内存状态的操作之前**先调用 `ensureWritable()`，失败就原样返回，内存不动。
+  2. 检查 `session/` 下是否还有其他直接 `writeRecord` 的入口（含 `fork.go:127` 的 `dst.writeRecord`，确认目标会话是新建的、不受影响），在 PR 里列出排查结果。
+  3. 建议把「先 `ensureWritable`，再改内存，最后写盘」收进一个内部辅助函数，让以后新增的写入口不会再漏掉；如果不这么做，在 PR 里说明理由。
+- **必须有的测试**：
+  - v1 文件 `Load` → 分别以 `SetLeaf` / `Compaction` / `AddBranchSummary` 作为第一个写操作 → 成功；再次 `Load` 成功，且该条目存在、当前叶子正确。
+  - 迁移失败（复用 `migrate_atomic_test.go` 的注入方式）时，上述三个方法返回明确的迁移错误，且 `s.tree.Entries()` 的长度与调用前相同。
+- **验收**：`go test ./session/ -count=1`、`go test -race ./session/`、`go test ./...`。
+
+### R5-5 子代理看得到 skill 却读不到　[B · S · 历史遗留]
+
+- **引入**：不是 #43 引入，子代理从一开始就这样；#43 只修了主代理。
+- **现象**：子代理的系统提示是 `parentCfg.SystemPrompt + subagentPrompt(...)`（`runtime/subagents.go:144`），会继承父代理的 `<available_skills>` 块和 skill 的位置；但 `replaceAgentTools` 给它的是 `tools.NewReadToolAt(workspace)` 和 `tools.NewDocumentTool(childExec, workspace)`（`runtime/subagents.go:285`、`:291`），只能读子代理自己的工作区（共享工作区或独立 worktree）。所以工作区外的 skill，子代理读不到。
+- **证据等级**：读代码得出，审阅时**没有**写测试复现。开发 agent 第一步先写一个失败的测试确认；如果实测不成立，在 PR 里贴出证据并关掉本卡。
+- **修法要求**：
+  1. 把主代理的 skill 只读根目录（`runtime` 里 `skillReadRoots(exec, skills.dirs)` 的结果）传给子代理，read 改用 `NewReadToolWithReadRoots`，document 改用 `NewDocumentToolWithReadRoots`。
+  2. 子代理的 write / edit / apply_patch / bash 约束**保持不变**。
+  3. 远程执行器下保持与主代理一致（不放开），并沿用 #43 在 `docs/security.md` 里的说明。
+  4. 如果认为子代理不该用 skill，就改为在子代理的系统提示里去掉 skill 块，并说明理由——二选一，不能维持「看得到、读不到」的状态。
+- **必须有的测试**：子代理（共享工作区与 worktree 两种隔离方式）读工作区外已加载 skill 的 `SKILL.md` → 成功；写同一路径 → 拒绝；读其他工作区外路径 → 拒绝。
+- **验收**：`go test ./runtime/ ./tools/ -count=1`、`go test ./...`；`docs/security.md`、`verification-status.md` 同步。
+
+### 不开卡、仅记录（审阅意见，可后续顺手处理）
+
+- profile 只选部分 skill 时（`selected`），某个目录里的 skill 即使都没选中，这个目录也会进入只读范围（`runtime/skills.go` 的 `setup.dirs` 在过滤前就追加了）。影响小，可以在 R5-5 里顺手改成「至少注册了一个 skill 才加入」，算 A 类。
+- 审计清理时，如果 prune 记录已写入、删文件中途失败，之后 `audit verify` 会判断链（宁可误报不漏报），可以接受；`docs/observability.md` 里补一句说明即可。
+
 ---
 
 ## 9. 推荐执行顺序
@@ -343,6 +383,7 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 4. 所有者提供 key 后：**R1-2** → R4「自我改进闭环」设计文档
 5. 其余 R2 / R3 按审阅意见排
 6. **（2026-12-03 起最优先）R5-1 → R5-2 → R5-3**：补审发现的问题，先于 R4 的任何实现
+7. **（第二轮补审后）R5-4 → R5-5**：R5-4 会让用户直接遇到报错，先做
 
 每完成一张卡，在本文对应行前加 ✅ 和 PR 链接（A 类改动，搭该 PR 一起提交）。
 
