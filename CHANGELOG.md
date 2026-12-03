@@ -24,6 +24,19 @@
 > 尚未发版。下一版按 [docs/versioning.md](docs/versioning.md) 的规则编号：
 > 破坏性变更升 minor，修复与兼容新增升 patch。
 
+### Fixed
+
+- **并发 `Submit` 会同时起两个 run**：`Submit` 原先检查 `running` 后解锁，再由
+  `RunWithImages` 置位，两个并发调用都可能看到「空闲」，在同一份历史上并行跑。现在
+  检查与占用运行权在同一个临界区完成，其余调用一律入队；`Run`/`Enqueue` 行为不变
+  （提交哈希待补）。
+- **`session.Fork` 与写入并发时读树不加锁**：`Fork` 取出树指针就解锁，再遍历树的
+  map，与 `Append` 等写入并发时会触发数据竞争，最坏是 `concurrent map read and map
+  write` 直接崩溃。现在在源会话锁内把分支条目与计划快照复制出来，解锁后只做文件 I/O
+  （提交哈希待补）。
+- **条目 ID 计数器非原子**：所有会话共用的 `entryCounter` 改为原子递增，并发追加
+  不会再丢计数、撞条目 ID（提交哈希待补）。
+
 ## [0.3.0] - 2026-12-03
 
 `v0.1.6`（2026-11-19）之后的首次发布，按 [docs/versioning.md](docs/versioning.md)
