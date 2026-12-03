@@ -98,7 +98,12 @@ type MatrixReport struct {
 	GeneratedAt   string        `json:"generated_at"`
 	Entries       []MatrixEntry `json:"entries"`
 	Summary       MatrixSummary `json:"summary"`
-	Gate          *GateResult   `json:"gate,omitempty"`
+	// Tasks is the per-task roll-up of every suite: the same TaskSummary a
+	// single-suite report carries, with Suite set to the matrix suite (pack)
+	// name. It is optional: reports written before it existed still load,
+	// and `eval compare` degrades to comparing totals for them.
+	Tasks []TaskSummary `json:"tasks,omitempty"`
+	Gate  *GateResult   `json:"gate,omitempty"`
 }
 
 // RunMatrix runs several suites and writes one report.
@@ -151,6 +156,14 @@ func RunMatrix(ctx context.Context, opts MatrixOptions) (*MatrixReport, error) {
 		entry.PassRate = result.Summary.PassRate
 		entry.CostUSD = result.Summary.TotalCostUSD
 		entry.HeldOut = countHeldOut(result.Tasks)
+		// Carry the per-task detail into the aggregate: a total alone cannot
+		// say which task moved, and `eval compare --per-task` reads this
+		// list. The suite name is the matrix entry's name, so a row reads
+		// "coding/fix-parse" however the task file spells its own suite.
+		for _, task := range result.Tasks {
+			task.Suite = entry.Name
+			report.Tasks = append(report.Tasks, task)
+		}
 		suiteReports = append(suiteReports, result)
 		report.Entries = append(report.Entries, entry)
 	}
