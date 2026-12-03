@@ -1,6 +1,6 @@
 # auto-harness 后续开发计划 v3（收口 → 实证 → 补缺 → 演进）
 
-> 版本：v3.0　日期：2026-12-02
+> 版本：v3.1　日期：2026-12-02（2026-12-03 补 R5、R6）
 > 前置：[roadmap-v2.md](roadmap-v2.md)（M1–M12 已在本地落地）、[verification-status.md](verification-status.md)
 > 分工：**开发 agent 按本文逐卡执行；审阅者（Claude 主会话）逐个 PR 审阅**；合并由仓库所有者确认。
 
@@ -38,23 +38,30 @@
 | R2-5 | ✅ 已合入 | #23 | ControlMaster 复用 + 远端进程组清理 |
 | R2-6 | ✅ 已合入 | #30 | `timeout_seconds`，上限受 `-timeout` 约束 |
 | R2-7 | ✅ 已合入 | #25 | 运行元数据持久化，重启只读，未完成标 interrupted |
-| R2-8 | 📄 设计文档 | #17 | `docs/design/plugin-load-parallel.md`，待拍板 |
+| R2-8 | ✅ 已拍板（2026-12-03） | #17 | 先测量再决定，执行见 R6-1 |
 | R3-1 | ✅ 已合入 | #26 | README 2679 → 277 行，内容迁入 docs/，核对脚本证明未丢 |
 | R3-2 | ✅ 已合入 | #20 | `scripts/checklinks.sh` + `docs/README.md` 索引 |
 | R3-3 | ✅ 已合入 | #15 | 六平台发布脚本 + tag artifact job；顺带修好 Windows 构建（tui） |
-| R3-4 | ✅ 已合入 | #22 | `CHANGELOG.md` + `docs/versioning.md`，首版号待定 |
+| R3-4 | ✅ 已合入 | #22 | `CHANGELOG.md` + `docs/versioning.md`；首版号 2026-12-03 定为 `v0.3.0`，发版准备见 R6-2 |
 | R3-5 | ✅ 已合入 | #28 | 配置/会话版本化，只读迁移 + `harness config migrate` |
 | R3-6 | ✅ 已合入 | #21 | `docs/architecture-review.md`（只出报告） |
 | R3-7 | ✅ 已合入 | #27 | 覆盖率基线 71.1%，不设门 |
-| R4 | 📄 设计文档 | #16 | `docs/design/self-improvement-loop.md`，待拍板 |
+| R4 | ✅ 已拍板（2026-12-03） | #16 | 采用方案 C（半自动闭环），执行见 R6-3 ~ R6-5 |
 | （额外） | ✅ 已合入 | #31 | 插件握手预算可调，修 `go test ./...` 的本地必红 |
 | R5-1 | ✅ 已合入 | #43 | 只读放开「本次实际加载的 skill 目录」，write/edit 仍锁工作区 |
 | R5-2 | ✅ 已合入 | #45 | 删除前先写 prune 记录；无记录的历史缺口默认判失败，`-allow-legacy-prune` 显式放行 |
 | R5-3 | ✅ 已合入 | #44 + #49 | v1 会话在**任何**写入前迁移成树格式，留 `.v1.bak`；第一轮只覆盖了 `Append` 等四个入口，`SetLeaf`/`Compaction`/`AddBranchSummary` 由 R5-4 补齐 |
 | R5-4 | ✅ 已合入 | #49 | 所有写入口统一走 `appendEntry`；迁移改用副本构建，失败时内存与磁盘都不变 |
 | R5-5 | ✅ 已合入 | #48 | 子代理沿用父代理的 skill 只读根（remote 仍不放开）；顺带收紧「目录必须有 skill 注册才成为只读根」 |
+| R6-1 | ⏳ 待做 | — | 测量插件加载耗时，按阈值决定 R2-8 做不做 |
+| R6-2 | ⏳ 待做 | — | 版本号收成一处 + `v0.3.0` 发版准备（打 tag 须所有者确认） |
+| R6-3 | ⏳ 待做 | — | R4-PR1：`eval compare --per-task` |
+| R6-4 | ⏳ 待做 | — | R4-PR2：`skill draft --from-report --failed`（依赖 R6-3 的报告字段） |
+| R6-5 | ⏳ 待做 | — | R4-PR3：文档与 `docs/skill-drafts/` 约定（依赖 R6-4） |
+| R6-6 | ⏳ 待做 | — | Windows 两个产品问题：审计轮转并发、会话 ID 撞车 |
+| R6-7 | ⏳ 待做 | — | Windows 失败清单如实记录 + 测试夹具清零（可按包拆 PR） |
 
-**未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。其余全部落地。
+**R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 
 ## 1. 现状基线（2026-12-02 实测）
 
@@ -370,8 +377,89 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 
 ### 不开卡、仅记录（审阅意见，可后续顺手处理）
 
-- profile 只选部分 skill 时（`selected`），某个目录里的 skill 即使都没选中，这个目录也会进入只读范围（`runtime/skills.go` 的 `setup.dirs` 在过滤前就追加了）。影响小，可以在 R5-5 里顺手改成「至少注册了一个 skill 才加入」，算 A 类。
+- ~~profile 只选部分 skill 时，未选中的目录也进入只读范围~~ → 已在 #48（R5-5）中顺手修复。
 - 审计清理时，如果 prune 记录已写入、删文件中途失败，之后 `audit verify` 会判断链（宁可误报不漏报），可以接受；`docs/observability.md` 里补一句说明即可。
+
+---
+
+## 8.6 R6 拍板后的离线工作（2026-12-03）
+
+### 所有者决定（2026-12-03，均按设计文档的建议）
+
+| 事项 | 决定 |
+|---|---|
+| R4 自我改进闭环 | 采用**方案 C 半自动闭环**。四个细节：① 草案写在仓库内 `docs/skill-drafts/<slug>/SKILL.md`；② `target_tasks` 生成时按报告推断（同 pack 内的失败任务），人可改；③ `eval compare` 暂不做跨 profile 对比；④ CLI 不提供「直接安装」开关 |
+| R2-8 插件并行加载 | **先测量再决定**：典型配置（3–5 个插件）< 300ms 不做；≥ 800ms 另开卡做方案 C（只并行进程启动）；方案 B（改 `ext.Extension` 接口）在插件 ≥ 8 个常用之前不做 |
+| 首个正式版本号 | **`v0.3.0`** |
+
+### 补审发现：Windows 失败清单被严重低估
+
+`docs/verification-status.md` §四 只列了 4 行，并下结论「都是测试夹具对 POSIX 语义的依赖，不是产品逻辑错误」。审阅者拉了 main 最新一次 CI（`8f9a132`，job `build (windows-latest)`）的日志：**106 个用例失败，分布在 24 个包**。而且至少两条是产品问题（R6-6）。`continue-on-error` 让这个 job 显示成绿色，所以一直没人发现。
+
+### R6-1 测量插件加载耗时　[B · S]
+
+- 加一个基准或计时（`go test -bench` 或 `harness doctor` 里输出），分别测 1、3、5、8 个插件（用仓库里现成的示例插件或测试插件）从启动到 `Setup` 全部完成的耗时，macOS 本机跑，至少 5 次取中位数。
+- 结果写进 `docs/design/plugin-load-parallel.md` 新增的「§8 测量结果」，并按阈值给结论：< 300ms → R2-8 关闭；300–800ms → 记录、不做；≥ 800ms → 在 PR 里提议方案 C 的卡，**等所有者确认再开工**。
+- **验收**：PR 贴出原始数据与中位数；没有改变任何插件加载行为。
+
+### R6-2 版本号收成一处 + `v0.3.0` 发版准备　[B · S · 构建配置]
+
+- 现在 5 处硬编码 `0.1.6`：`cmd/harness/main.go:30`、`llm/llm.go:185`（`UserAgent`）、`telemetrybackend/backend.go:161`、`mcp/server.go:87`、`mcp/client.go:151`。收成**一个**可被 `-ldflags -X` 覆盖的变量（建议新包 `version`，零依赖），其他四处引用它；`scripts/release.sh` 的 ldflags 改指向新变量。
+- 加一个测试：除新变量外，仓库里不再出现版本号字面量（排除 `evals/` 夹具、CHANGELOG 和文档）。
+- `CHANGELOG.md` 写 `v0.3.0` 一节；`docs/versioning.md` 把「建议 `v0.3.0`，待确认」改为已定，并删掉「五处同改」的模板。
+- **打 tag 和发布属于对外动作：PR 合入后停下，由所有者确认再打 `v0.3.0` tag。** 开发 agent 不推送 tag。
+- **验收**：`go build -ldflags "-X …=v0.3.0-test"` 后 `harness -version`、UserAgent、MCP 握手里的版本三处一致（贴输出）；`scripts/release.sh` 本地产出至少一个平台的二进制。
+
+### R6-3 R4-PR1：`harness eval compare --per-task`　[B · M]
+
+- 先确认 `eval matrix` 报告（`eval/matrix.go` 的 `MatrixReport`）里有没有逐任务的通过/失败和 `run_id`。缺的话先补**可选**字段（数据格式变更，旧报告必须仍能读）。
+- 新命令按设计文档 §4.2 输出 `per_task` 翻转表（fixed / regressed / still_failing / still_passing）和 `summary`；`--gate` 时 `regressed > 0` 退出码 1。
+- 旧报告没有逐任务明细时，退化为只比总分，并**明确提示**「缺逐任务数据」，不能静默给出空表。
+- 纯计算，不调模型，不需要 key。
+- **验收**：两份夹具报告的翻转表与期望一致；旧格式报告能读且有提示；`--gate` 退出码两种情况都有测试。
+
+### R6-4 R4-PR2：`harness skill draft --from-report --failed`　[B · M · 依赖 R6-3]
+
+- 在现有 `skilldraft` 包（`FromTrace`）上加批量入口：读报告，为每个失败任务找到轨迹并生成草案。
+- 草案 frontmatter 按设计文档 §4.1 带 `generated_from`（pack、task、run_id、report、generated_at）和 `target_tasks`（按同 pack 失败任务推断）。
+- 默认输出到 `docs/skill-drafts/<slug>/SKILL.md`；**拒绝**写入任何 skill 安装目录（`~/.harness/skills`、`.agents/skills`、pack 的 `skills/` 等），测试断言这一点。
+- 报告里某任务缺 `run_id` 或轨迹 → 该任务不生成，报错写明缺什么；其余任务照常生成。
+- 草案正文过 redactor（轨迹可能含密钥），测试里放一个假密钥断言被替换。
+- **验收**：3 个失败任务生成 3 份草案；缺 run_id 的拒绝；装目录写入被拒；假密钥被替换。
+
+### R6-5 R4-PR3：文档与目录约定　[A 类可搭 R6-4；单独做也可]
+
+- `docs/skill-drafts/README.md` 说明目录用途和「人工审 → 手动搬到 skills 目录」的流程；`docs/self-authoring.md` 补闭环用法；设计文档状态改为「已实施（R6-3 ~ R6-5）」。
+- `docs/verification-status.md` 写明「需要真实 key 的闭环实验尚未跑（依赖 R1-2）」。
+- **验收**：`bash scripts/checklinks.sh` 通过。
+
+### R6-6 Windows 上的两个产品问题　[B · M · 先写失败测试]
+
+审阅者从 CI 日志读到，未在 Windows 本机复现。两个问题互不依赖，可以拆成两个 PR。
+
+1. **审计日志并发轮转失败**：`TestRotationWithConcurrentLoggersKeepsTheChain`、`TestConcurrentRotationAndPruneKeepsTheChain` 报 `rename …audit.jsonl …audit.000001.jsonl: The process cannot access the file because it is being used by another process.` `audit/audit.go` 轮转时只关了**自己**的句柄（约 553 行）就 `os.Rename`（约 568 行），但另一个进程或另一个 logger 还开着同一文件。POSIX 允许重命名打开中的文件，Windows 不允许。后果：Windows 上多个 harness 进程共享审计日志时，到了轮转点**写审计失败**。R2-3 的跨进程锁在 Windows 上没有兑现。
+   - 方向（开发自选，PR 里说明取舍）：轮转改成「复制 + 截断」；或者每次写都在锁内重新打开文件、写完即关（不长期持有句柄）；或者 Windows 上打开文件时带 `FILE_SHARE_DELETE`（需要 `syscall`，仍零依赖）。
+   - 验收：上面两个测试在 Windows job 里通过；macOS/Linux 不回归；审计链校验仍通过。
+2. **会话 ID 撞车**：`TestForkCreatesIndependentSession` 报 `fork: open …\20261203-115742.124821200.jsonl: The file exists.` 会话 ID 是 `time.Now().UTC().Format("20060102-150405.000000000")`（`session/session.go:104`、`session/fork.go:67`）。Windows 时钟精度低，同一时刻创建两个会话就生成同一个 ID，`O_EXCL` 打开失败。后果：Windows 上新建会话后立刻分叉（或并发创建子代理会话）**直接报错**。macOS/Linux 理论上也可能撞，只是概率低。
+   - 方向：ID 生成收成一个函数，在时间戳后加随机后缀，或者 `O_EXCL` 冲突时递增重试。注意 ID 格式会出现在会话列表与排序里，新格式必须保持按时间排序，旧 ID 仍能加载（数据格式 → B 类）。
+   - 验收：连续快速创建 1000 个会话无冲突的测试；旧 ID 格式的会话能加载；Windows job 中该测试通过。
+
+### R6-7 Windows 失败清单如实记录 + 测试夹具清零　[B · L · 按包拆 PR]
+
+- **第一步（A 类，先做）**：把 `docs/verification-status.md` §四 的 Windows 清单按 CI 日志如实重写：失败总数、按包列出、每条归类为「产品问题 / 测试夹具 / 平台不支持（应 skip）」，并删掉「都不是产品逻辑错误」的结论。
+- 从日志看到的主要类别（供参考，以实际为准）：
+  - POSIX 权限位断言（`mode = 666, want 0600`，例如 `TestFileExporterCreatesAPrivateFile`、`TestLocalFilesAndStat`）。**注意这背后有个产品层面的事实**：Windows 上「私有文件」并不私有，需要在 `docs/security.md` 写明，或者改用 ACL。在 PR 里提出，由所有者决定。
+  - 测试用 `HOME` 隔离家目录，Windows 读的是 `USERPROFILE`（例如 `TestSubagentReadsLoadedSkillOutsideItsWorkspace` 报 `the parent loaded no skill`）。
+  - 假可执行文件是 shell 脚本（`pdftotext`、`ssh`、`decoder`），Windows 找不到。
+  - `/tmp` 与 `C:\…` 路径断言、Docker/SSH 在 Windows runner 上不可用（应 skip 而不是失败）。
+  - `TestLegacyMigrationFailureKeepsTheFile`：失败注入方式在 Windows 上不生效，迁移意外成功。要么换注入方式（例如 `renameFile` 变量），要么确认后 skip。
+- 按包或按类别拆 PR，每个 PR 贴出 Windows job 中相关包的前后对比。
+- **完成标志**：Windows job 的 `go test ./...` 全绿后，在单独的 PR 里去掉 `continue-on-error`（CI 文件 → B 类，须所有者确认）。
+
+### 顺手改（A 类，搭任意相关 PR）
+
+- `TestPluginNewGoBuilds` 在 `-race` 全量并行时会超过 10s 握手预算（单跑 5.5s 能过）。给它放宽预算或标成非并行。
+- `docs/observability.md` 补一句：prune 记录已写入、删文件中途失败时，`audit verify` 会报链断开（宁可误报不漏报）。
 
 ---
 
@@ -384,6 +472,10 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 5. 其余 R2 / R3 按审阅意见排
 6. **（2026-12-03 起最优先）R5-1 → R5-2 → R5-3**：补审发现的问题，先于 R4 的任何实现
 7. **（第二轮补审后）R5-4 → R5-5**：R5-4 会让用户直接遇到报错，先做
+8. **（2026-12-03 拍板后）R6**：两条线可以并行——
+   - 线 A（R4 闭环）：R6-3 → R6-4 → R6-5
+   - 线 B（Windows）：R6-7 第一步（重写清单）→ R6-6 → R6-7 其余
+   - R6-1、R6-2 独立，任何时候都能做；R6-2 合入后由所有者决定何时打 `v0.3.0` tag
 
 每完成一张卡，在本文对应行前加 ✅ 和 PR 链接（A 类改动，搭该 PR 一起提交）。
 
