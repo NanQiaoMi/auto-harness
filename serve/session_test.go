@@ -386,7 +386,12 @@ func TestSessionResumeNotFound(t *testing.T) {
 
 // TestValidSessionID pins the rule the endpoint applies.
 func TestValidSessionID(t *testing.T) {
-	for _, id := range []string{"20261202-021500.123456789", "session-1", "a_b-c.d"} {
+	for _, id := range []string{
+		"20261202-021500.123456789",
+		"20261203-115742.123456789-9f2c0a1d4b6e8f30",
+		"session-1",
+		"a_b-c.d",
+	} {
 		if !validSessionID(id) {
 			t.Fatalf("%q should be valid", id)
 		}

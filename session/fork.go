@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
 )
@@ -64,13 +63,19 @@ func Fork(src *Session, opts ForkOptions) (*Session, error) {
 		opts.Model = model
 	}
 
-	id := time.Now().UTC().Format("20060102-150405.000000000")
+	// One clock read names the fork and stamps its header, so the ID and the
+	// recorded creation time cannot disagree.
+	at := now().UTC()
+	id, err := newSessionID(at)
+	if err != nil {
+		return nil, err
+	}
 	path := filepath.Join(opts.Dir, id+".jsonl")
 	newTree := NewTree(Header{
 		Type:          "session",
 		Version:       VersionTree,
 		ID:            id,
-		Timestamp:     time.Now().UTC(),
+		Timestamp:     at,
 		ParentSession: src.Path,
 	})
 

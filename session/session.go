@@ -5,6 +5,8 @@ package session
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +84,53 @@ type Session struct {
 	file *os.File
 }
 
+// packageClock is the time source for session creation. Production reads
+// time.Now; tests replace it with a fixed function so a session can be created
+// in a clock tick the host would never reproduce on demand.
+//
+// The clock is behind a lock rather than a plain variable because the package
+// has no rule against concurrent session creation: a test that swaps the clock
+// while a concurrent goroutine creates a session must not race.
+var (
+	packageClockMu sync.RWMutex
+	packageClock   = time.Now
+)
+
+// now returns the current time from the package clock.
+func now() time.Time {
+	packageClockMu.RLock()
+	defer packageClockMu.RUnlock()
+	return packageClock()
+}
+
+const (
+	// idTimeLayout is the timestamp prefix of a session ID. Its width is
+	// fixed, so plain string order stays time order.
+	idTimeLayout = "20060102-150405.000000000"
+	// idRandomBytes is the width of the random suffix. Eight bytes give 64
+	// bits: even a directory with a million sessions will not collide in
+	// practice, and the ID stays short enough to paste into -session.
+	idRandomBytes = 8
+)
+
+// newSessionID builds a sortable, collision-resistant session ID.
+//
+// The prefix is the timestamp earlier releases used on its own. Windows' system
+// clock can return the same value for two sessions started within one tick,
+// which made the bare timestamp collide and the exclusive create fail with
+// "file exists"; concurrent child sessions could hit the same race on any
+// platform. The random suffix removes the shared key instead of retrying on
+// it. It is fixed-width lowercase hex, so comparing two IDs still compares
+// timestamps first; old timestamp-only IDs remain valid names and sort
+// alongside the new ones.
+func newSessionID(at time.Time) (string, error) {
+	var suffix [idRandomBytes]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", fmt.Errorf("session: generate session id: %w", err)
+	}
+	return at.UTC().Format(idTimeLayout) + "-" + hex.EncodeToString(suffix[:]), nil
+}
+
 // New creates a session with a fresh ID (timestamp-based, sortable).
 func New(dir, model string) (*Session, error) {
 	return newSession(dir, model, "", "")
@@ -101,11 +150,17 @@ func newSession(dir, model, parentSession, name string) (*Session, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	id := time.Now().UTC().Format("20060102-150405.000000000")
+	// One clock read names the session and stamps its header: two reads could
+	// straddle a tick and record a creation time that does not match the ID.
+	at := now().UTC()
+	id, err := newSessionID(at)
+	if err != nil {
+		return nil, err
+	}
 	s := &Session{
 		Meta: Meta{
 			ID:            id,
-			CreatedAt:     time.Now().UTC(),
+			CreatedAt:     at,
 			Model:         model,
 			ParentSession: parentSession,
 			Name:          name,
