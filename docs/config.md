@@ -111,7 +111,7 @@ unknown keys (ignored): approval
 |---|---|
 | header 带 `version: 2` | 当前树形格式 |
 | header 没有 `version` | 当前树形格式（兼容早期只写 header 的构建） |
-| header 带 `version: 1` | v1 线性格式，`kind` 记录，读入时在内存里迁移成树，首次追加前改写文件 |
+| header 带 `version: 1` | v1 线性格式，`kind` 记录，读入时在内存里迁移成树，首次写入前改写文件 |
 | 首行是 `kind` 记录、没有 header | v1 线性格式文件，同上 |
 | header 的 `version > 2` | 拒绝：`this session is from a newer harness` |
 
@@ -122,7 +122,7 @@ unknown keys (ignored): approval
   结构；写回磁盘发生在第一次追加之前，见下一节。
 - 新会话用 `session.VersionTree` 写 header，`Fork` 出来的会话同理。
 
-### v1 在首次追加前迁移成树格式并留 `.v1.bak` 备份
+### v1 在首次写入前迁移成树格式并留 `.v1.bak` 备份
 
 从前 `Append` 直接把树 entry 追加到 v1 文件末尾，于是同一个文件里前半段是 `kind` 记录、
 后半段是 `type` entry，第二次 `Load` 就报 `line N: entry before header`，整个会话打不开。
@@ -175,7 +175,7 @@ go test ./cmd/harness/ -count=1 -run 'Config(Migrate|Command)'
 
 `config/version_test.go` 覆盖版本识别、只读迁移、迁移备份、幂等、dry-run 和更高版本拒绝；
 `session/version_test.go` 覆盖三种可接受的首行、更高版本拒绝、header 顺序与混用记录；
-`session/migrate_test.go` 覆盖 v1（有无 `version: 1` header 两种）在首次追加时迁移成树、
+`session/migrate_test.go` 覆盖 v1（有无 `version: 1` header 两种）在首次写入时迁移成树、
 消息顺序、`.v1.bak` 内容等于迁移前原文，以及只读目录下迁移失败时原文件不变、追加报错；
 `session/migrate_atomic_test.go` 用注入失败的 `rename` 覆盖替换的最后一步；
 `cmd/harness/config_cli_test.go` 覆盖 `migrate` 的备份、默认路径、dry-run 和拒绝路径。
