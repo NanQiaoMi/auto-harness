@@ -192,6 +192,44 @@ skill 都读不到**。R5-1 的修法是给**只读工具**加一组额外根，
   `go test ./runtime/ -run Skill`（含子代理的 `SubagentReadsLoadedSkill|SubagentReadRoots|SubagentSkillRoots`）。
   修复前 skill 目录读不到、修复后可读，两次输出见 PR 报告。
 
+## 7. Windows：0600 不等于「只有你能读」
+
+这一节写的是**事实**，不是拍板。原因：`go test ./...` 在 GitHub 的 `build (windows-latest)`
+上有 9 条权限位断言失败（`mode = 666, want 0600`、`blobs dir perm = 777, want 0700` 一类，清单见
+[verification-status.md](verification-status.md) 第四节），它们指向同一个产品事实，而不是测试写法。
+
+**机制**：Go 的 `os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)`、`os.MkdirAll(path, 0o700)`、
+`os.Chmod(path, 0o600)` 在 Windows 上都不设置 ACL——权限位参数被忽略，`os.Chmod` 只能翻转
+只读位，`os.Stat().Mode().Perm()` 恒为 `0666`（目录 `0777`）。NTFS 的访问控制走 DACL，
+和 POSIX mode 是两套东西，Go 标准库没有做这层映射。
+
+**后果**：本项目里所有按 0600/0700 写「私有文件」的地方，在 Windows 上都不是私有的——
+同一台机器上的**其他账户**可以读到：
+
+| 位置 | 写的权限 | Windows 上的实际效果 |
+|---|---|---|
+| 审计日志（`audit/`） | 0600 | 0666，同机其他账户可读 |
+| 会话 `.jsonl` 与 blobs（`session/`） | 0600 / 0700 | 0666 / 0777 |
+| `secret` 解析出的临时材料（`secret/`） | 0600 | 0666 |
+| SBOM 与插件私钥（`plugins/sbom.go`、`cmd/plugin-registry-sign`） | 0600 | 0666，且「拒绝覆盖」依赖权限位时同样失效 |
+| 工作流状态、知识库分块缓存、artifact store | 0600 | 0666 |
+
+实际能挡住别人的只有**目录的默认 ACL**：文件继承所在目录的 ACE。也就是说隐私性取决于用户把
+`%USERPROFILE%`、工作区放在哪个卷/目录，而不是取决于代码里那个 `0o600`。
+
+**这一层不管什么**：它不影响第 6 节的路径边界（能不能读是路径问题），也不影响第 2 节的密钥脱敏。
+它只影响「谁能从文件系统层面读到这些文件」。
+
+**还没决定的两条路**（各记一条，谁拍板谁选）：
+
+1. **文档写明 + 测试按平台跳过**：承认 Windows 上 0600 是尽力而为，需要真正的私有请用 NTFS
+   ACL、EFS 或加密卷；`runtime.GOOS == "windows"` 时权限位断言跳过。成本≈0，今天就能做。
+2. **改用 ACL**：Windows 分支用 `golang.org/x/sys/windows` 设置只含当前用户 + SYSTEM 的 DACL
+   （并处理从父目录继承来的 ACE），其余平台维持 POSIX mode。这是真正的修复，但要新增依赖、
+   改所有写入点，且要一套 Windows 专属测试——按包拆成单独的工作项，不塞进文档 PR。
+
+在此之前，**文档里不要出现「Windows 上这些文件是私有的」这种说法**；上表就是当前的真实边界。
+
 ## 还没做（写清楚，不假装有）
 
 - ~~吊销列表与防回滚~~：已实现（见第 4 节）。仍未做：吊销列表的**签名来源**（本地文件由

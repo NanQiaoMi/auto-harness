@@ -4,7 +4,8 @@
 文档；没有证据的一律写「未验证」，不写成「已完成」。
 
 环境：macOS（darwin/amd64）、Go 1.26.7、无模型 API key、无 Docker daemon、无 SSH 远端、
-无 Windows 机器、无 GitHub runner。
+无 Windows 本机机器。Windows 只有 CI 的 `build (windows-latest)` 观察 job —— 它的真实失败清单
+（106 用例 / 24 包）在第四节，别把 job 的绿色当成通过。
 
 ## 一、本机已验证（有命令、有输出）
 
@@ -48,7 +49,7 @@
 | 审计日志多进程并发 | ✅ 已修（PR #34）：并行子进程曾写坏哈希链；现在追加时加文件锁，3 个真实进程 60 条可验 |
 | CI workflow（build / eval-gate / bench / docs-links） | ✅ **已真实运行**（2026-12-02，PR #7/#29）：`build` ubuntu+macos 全绿，`eval gate` 30s 通过，`bench` 1m4s 通过，`docs links` 7s 通过 |
 | e2e（真实模型） | ⚠️ **受 provider 限流**：并行触发多个 CI run 时 `429 Too Many Requests`，单跑（PR #7）通过。不是代码缺陷 |
-| Windows | ⚠️ **已加入 CI 观察 job，首次运行的失败清单见第四节**；本地只有 `GOOS=windows` 交叉编译 |
+| Windows | ⚠️ **观察 job 真实失败：106 个用例 / 24 个包**（2026-12-03，run 47105834806，清单与归类见第四节）；本地只有 `GOOS=windows` 交叉编译。`build`/`vet` 通过，`go test` 不是 |
 | 真实 SSH 执行器 | 一台可 ssh 的主机（`HARNESS_SSH_TEST_HOST` 对照测试未实现） |
 | 真实 Docker 执行器 | Docker daemon + 镜像（单测用假 docker CLI 覆盖参数与路径翻译） |
 | OTel/Prometheus 后端 | 一个 collector（gen_ai 面板与 remote write 的真实落库未验） |
@@ -68,7 +69,7 @@
 
 > 已从本表移出的两项（2026-12-02 完成）：**A2A 协议与角色化多 agent**（M7 落地：`message/send`、`message/stream`、按步切 profile）；**出网策略覆盖 MCP 与插件子进程**（R2-2：MCP 四层校验 + 插件代理环境 + doctor 如实标注平台能力）。
 
-## 四、回归记录（2026-12-02）
+## 四、回归记录（2026-12-02；Windows 清单更新于 2026-12-03）
 
 ```
 go build ./...                                    通过（ubuntu + macos CI）
@@ -82,18 +83,130 @@ CI 门本地复现：eval matrix … -gate                  exit 0（CI 上 30s 
 覆盖率基线                                        71.1%（20758/29174 statements，56 个包）
 ```
 
-### Windows 观察 job 的首次失败清单（R1-1）
+### Windows 观察 job 的真实失败清单（2026-12-03，R6-7 第一步）
 
-`build (windows-latest)` 的 `go test ./...` 在 2026-12-02 首次真实运行，失败项（按包）：
+**日志来源**：`gh run list --branch main --limit 5` → run `47105834806`（Merge PR #51，
+commit `8997247`）→ `build (windows-latest)` job `144251273140`。前一次 run `47100657132`
+（commit `8f9a132`）的失败集合与它**逐条相同**（106 条、24 包、测试名完全一致），说明这不是抖动。
+抓取与分析命令：
 
-| 包 | 失败用例 | 初判根因 |
+```bash
+gh run view 47105834806 --job 144251273140 --log > win.log
+# gh 每行带 "job<TAB>step<TAB>timestampZ " 前缀，不洗掉的话 ^--- FAIL 一条都匹配不到
+perl -pe 's/^\x{FEFF}//; s/^.*?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z ?//' win.log > win.clean.log
+grep -c '^--- FAIL' win.clean.log                                                    # 106
+grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | wc -l  # 24
+```
+
+**这个 job 在 GitHub 上是绿的，但「绿」不是证据**：`build (windows-latest)` 的 `build` / `vet` /
+`test` 三步都带 `continue-on-error: ${{ matrix.os == 'windows-latest' }}`（`.github/workflows/ci.yml`），
+所以完整日志的最后一行是 `##[error]Process completed with exit code 1`，job 结论仍是 success。
+要判断 Windows 的真实状态只能读日志里的 `--- FAIL` 行。
+
+**数字**：**106 个失败用例，分布在 24 个包**；`go build ./...` 与 `go vet ./...` 通过，失败全部在
+`go test ./...`。按根因归类（逐条，106 条无遗漏）：
+
+| 归类 | 条数 | 含义 |
 |---|---|---|
-| `audit` | `TestLogChainsEntries` | 文件被打开时 Windows 不允许 `os.Rename` 覆盖（轮转路径） |
-| `cmd/harness` | `TestCheckDocumentsReports*`、`TestCheckPluginEgress*`、`TestDoctorFailsOnABrokenRevocationList`、`TestPackCommandInitValidateInstallListRemove`、`TestPluginNewGoBuilds`、`TestPluginPublisherTrustCommands` | 假可执行文件（`pdftotext`/`pdftoppm` 形状的脚本）、路径与 `GetFileAttributesEx` 语义、`os.Chmod` 在 Windows 上不设权限位 |
-| `cmd/plugin-registry-sign` | `TestGeneratePublisherKeyRefusesOverwrite` | `O_EXCL` + 权限位的差异 |
-| `tools`/`web` 等 | `TestFileArtifactStoreWritesContentAndDeduplicates` 等 | 同上（文件锁与原子替换） |
+| **产品问题** | **45** | 真实用户在 Windows 上会遇到，改代码才能消掉 |
+| **测试夹具** | **50** | 断言依赖 POSIX 语义：`chmod`、符号链接、shell 脚本当可执行文件、`/tmp`、`HOME`、路径分隔符 |
+| **应改成 `t.Skip`** | **10** | runner 上没有 poppler/mutool、`rg`、`ctags`，用例失败是因为工具缺席 |
+| **未归类** | **1** | 证据不足，保留在清单里等复查 |
 
-结论：这些是**测试夹具对 POSIX 语义的依赖**，不是产品逻辑错误；`go build`/`go vet` 在 Windows 上通过。观察 job 用 `continue-on-error` 保持非阻塞，等清单清空后再转成必过。
+**按包**：
+
+| 包 | 失败数 | 代表用例 | 归类 | 处置 |
+|---|---|---|---|---|
+| `executor` | 26 | `TestDockerExecutorRoundTrip`、`TestLocalProcessOutlivesStartContext`、`TestSSHRunAndFiles` | 产品 12 / 夹具 14 | 12 条改代码（`filepath` 校验容器路径 9、无进程组 2、权限位 1）；14 条换夹具（假 `ssh` 脚本 11、`printf`/`pwd`/POSIX 语法 3） |
+| `tools` | 25 | `TestExecutorFileToolsUseContainerPaths`、`TestDocumentRenderPDFPages`、`TestReadWriteEditRoundtrip` | 产品 6 / 夹具 10 / 应 skip 8 / 未归类 1 | 6 条改代码（容器路径 4、进程组 1、句柄 1）；8 条加 `t.Skip`；10 条换夹具 |
+| `runtime` | 12 | `TestManagedPluginDirectoryIsDiscovered`、`TestToolDirsOrder`、`TestForkCanBeCancelled` | 产品 6 / 夹具 6 | 6 条改代码（可执行位 3、句柄 2、容器路径 1）；6 条换夹具（`/proc`、`/tmp`、`HOME`、POSIX 字面量） |
+| `cmd/harness` | 7 | `TestDoctorFailsOnABrokenRevocationList`、`TestCheckDocumentsReportsAvailableTools`、`TestPackCommandInitValidateInstallListRemove` | 产品 2 / 夹具 3 / 应 skip 2 | 2 条改代码（插件发现、插件启动无 `.exe`）；2 条加 `t.Skip`；3 条换夹具（`HOME`、Unix 出网文案） |
+| `mcp` | 4 | `TestServerResourceListAndRead`、`TestClientReadsWorkspaceResources` | 产品 4 | `file://` URI 往返 3 条 + 路径二次转义 1 条，改代码 |
+| `audit` | 3 | `TestRotationWithConcurrentLoggersKeepsTheChain` | 产品 3 | 轮转 `rename` 2 条 + 权限位 1 条，改代码（关闭句柄后再 rename / 用 ACL） |
+| `session` | 3 | `TestForkCreatesIndependentSession`、`TestSessionImageBlobPersistenceAndReload` | 产品 2 / 夹具 1 | 会话 ID 撞车 1、权限位 1 改代码；`chmod 0500` 那条换夹具 |
+| `plugins` | 3 | `TestManifestExtensionAndDiscovery`、`TestBuildSBOM` | 产品 3 | 可执行位 2 + 权限位 1，改代码 |
+| `verify` | 3 | `TestRunCommandsBoundsOutput`、`TestRunCommandsTimesOut` | 夹具 3 | 用例里 `printf` / `tr` / `sleep` 是 POSIX 命令，`cmd.exe` 没有 |
+| `eval` | 3 | `TestRunSuitePassesAndWritesReports`、`TestExtraArgsReachChildRuns` | 夹具 3 | 套件任务与假模型都是 POSIX 脚本 |
+| `perm` | 2 | `TestNormalizePath`、`TestGuardNormalizesPaths` | 夹具 2 | 断言 `/repo/…`、`/etc/` 字面量；`NormalizePath` 用 `filepath` 会把它们变成 `\repo\…` |
+| `envprobe` | 2 | `TestProbeGitWorktreeFile`、`TestProbeLinuxContainerCI` | 夹具 2 | 假环境铺的是 `/repo`、`/bin/bash` 这类 POSIX 路径 |
+| `telemetrybackend/prompb` | 2 | `TestMarshalMatchesTheReference` | 夹具 2 | 参考实现是 `oracle` 脚本（假可执行文件） |
+| `ext` | 1 | `TestDiscoverFindsExecutables` | 产品 1 | 扩展发现按可执行位判定，Windows 上永远为空 |
+| `knowledge` | 1 | `TestIngestFileIncrementalAndRemove` | 产品 1 | 权限位 0600 |
+| `contextmgr` | 1 | `TestFileArtifactStoreWritesContentAndDeduplicates` | 产品 1 | 权限位 0600 |
+| `telemetry` | 1 | `TestFileExporterCreatesAPrivateFile` | 产品 1 | 权限位 0600 |
+| `rpc` | 1 | `TestNewSessionSwitchesCurrentSession` | 产品 1 | 会话文件句柄未释放，`TempDir` 清理失败 |
+| `workflow` | 1 | `TestRunExecutesInDependencyOrder` | 产品 1 | 状态文件权限位 0600 → 666 |
+| `secret` | 1 | `TestResolveCommand` | 夹具 1 | 假 `/bin/sh` 是脚本，Windows 不能直接执行 |
+| `sandbox` | 1 | `TestResolveExpandsSymlinks` | 夹具 1 | `resolve("/tmp")` 在 Windows 上落到当前盘的 `D:\tmp` |
+| `telemetrybackend` | 1 | `TestPrometheusBodyMatchesTheReferenceDecoder` | 夹具 1 | 假 `decoder` 是可执行脚本 |
+| `telemetrybackend/snappy` | 1 | `TestEncodeMatchesTheReference` | 夹具 1 | 同上 |
+| `cmd/plugin-registry-sign` | 1 | `TestGeneratePublisherKeyRefusesOverwrite` | 产品 1 | 私钥权限位 0600 → 666，且覆盖保护依赖权限位 |
+
+#### 45 条产品问题按根因分组
+
+| 根因 | 条数 | 证据（日志原文） | 为什么是产品问题 |
+|---|---|---|---|
+| **容器路径用 `filepath` 校验 POSIX 路径** | 14 | `executor: workspace "/workspace" must be an absolute container path`；`containerPath("/workspace/a") = "\\workspace\\workspace\\a"` | `filepath.IsAbs("/workspace")` 在 Windows 上是 **false**（Windows 认为绝对路径必须有盘符），于是 `executor/docker.go` 的配置校验直接拒绝所有 Docker 后端；`containerPath` 又用 `filepath.Join` 把容器内的 `/workspace` 拼成 `\workspace\workspace\a`。容器路径按定义就是 POSIX 的，这里该用 `path` 而不是 `filepath`。与 runner 有没有 Docker 无关：`TestConfigNormalizeAndValidate`、`TestDockerContainerPathRejectsEscape` 是纯函数用例，同样失败 |
+| **文件权限位（0600 / 0700）** | 9 | `mode = 666, want 0600`；`blobs dir perm = 777, want 0700` | 见本节末「Windows 权限位」：代码按 0600/0700 写「私有」文件，Windows 上不生效。测试只是把这个事实暴露出来 |
+| **按可执行位判定「是不是插件」** | 7 | `found = [], want [...\one]`；`managed plugins = 0, want 1`；`candidates = 1, want 2` | `ext.isExecutableFile` 判 `mode&0111`，Windows 的文件 mode 恒为 0666，于是**扩展、插件、MCP server 候选永远发现不到**。真实后果：Windows 用户装了插件也加载不出来 |
+| **文件句柄未释放 / 清理失败** | 4 | `TempDir RemoveAll cleanup: unlinkat …: The process cannot access the file` | Windows 不允许删除仍被打开的文件。测试只是在清理阶段炸，但它说明会话/进程表在关闭后仍持有句柄——真实用户看到的是「删不掉旧会话」「换会话时文件被占用」 |
+| **`file://` URI 往返** | 3 | `invalid resource URI "file://C:/Users/...": a file URI must not name a host` | `mcp.ResourceURI` 输出 `file://C:/…`，`ParseResourceURI` 再把 `C:` 当 host 拒绝。**MCP 客户端在 Windows 上列出来的资源读不回来**（自己的输出自己都不接受） |
+| **进程组语义缺失** | 3 | `background process 1556 did not stop`；`exit code = 1, want -1 for a killed process` | `executor/proc_other.go` 里 `setProcessGroup` / `configureProcessGroup` / `signalGroup` 全是空实现或只杀直接子进程（注释里写明了）。后果：Windows 上取消/超时/`process stop` 杀不掉子进程树 |
+| **审计轮转 `rename`** | 2 | `rotate to …audit.000001.jsonl: rename …: The process cannot access the file because it is being used by another process` | Windows 不允许重命名已打开的文件。审计写入器在持有句柄时轮转，**轮转在 Windows 上必然失败**，链会在轮转点断掉 |
+| **会话 ID 撞车** | 1 | `fork: open …20261203-115742.124821200.jsonl: The file exists.` | `session.New` 与 `session.Fork` 都用 `time.Now().UTC().Format("20060102-150405.000000000")` 当 ID，并配 `O_CREATE\|O_EXCL`。时间戳精度不足时同一进程内两次生成同一个 ID，fork 直接失败 |
+| **MCP prompt 路径二次转义** | 1 | `location="C:\\Users\\RUNNER~1\\…\\SKILL.md"` | skill 的 `<location>` 属性在 Windows 上被转了两次，模型读到的是 `C:\\Users\\…` |
+| **插件启动不带 `.exe`** | 1 | `ext: …\demo\demo: start: exe…` | Go 在 Windows 上产出 `demo.exe`，加载器仍按 `demo` 启动。`harness plugin new/test` 在 Windows 上走不通 |
+
+#### Windows 权限位：0600 ≠ 私有（产品事实，不是夹具问题）
+
+9 条权限位断言失败（`mode = 666, want 0600`、`777, want 0700` 一类）指向同一个事实，这里单独写清楚，因为它不是「测试写法不对」：
+
+- Go 的 `os.OpenFile(..., 0o600)` / `os.MkdirAll(..., 0o700)` 在 Windows 上**不设置 ACL**，
+  `os.Chmod` 只能翻转只读位，`Stat().Mode().Perm()` 恒为 `0666` / `0777`。
+- 于是本项目里所有「私有文件」的承诺在 Windows 上都不成立：审计日志、会话 `.jsonl` 与 blobs、
+  `secret` 材料、SBOM、插件私钥（`cmd/plugin-registry-sign`）、工作流状态文件、知识库分块缓存。
+  这些文件在**同一台机器上的其他账户**面前是可读的。
+- 受影响路径靠的是「目录默认 ACL」而不是代码：换句话说，隐私性来自用户把家目录放哪，
+  而不是来自这行权限位。
+
+处置只有两条路，本轮**不拍板**，只把事实写进 [security.md](security.md) 第 7 节：
+
+1. **文档写明**（成本≈0）：承认 Windows 上 0600 只是「尽力」，需要真正的私有请用 NTFS ACL 或
+   加密卷；测试改成 `runtime.GOOS == "windows"` 时跳过权限位断言。
+2. **改用 ACL**（成本高）：Windows 上用 `golang.org/x/sys/windows` 设置仅当前用户 + SYSTEM 的
+   DACL，其余平台维持 POSIX mode；测试按平台分支断言。这需要新增依赖，且要处理继承 ACE 的清理。
+
+建议先走 1、把 2 记成后续卡：1 让「文档说的」和「代码做的」一致；2 是真正的修复，但属于跨平台
+权限抽象，值得单独一个 PR 而不是塞进 R6-7。
+
+#### 10 条应改成 `t.Skip`
+
+都在 `tools`（8）与 `cmd/harness`（2）。它们失败的原因是**外部工具缺席**，不是代码或夹具错：
+
+- poppler / mupdf-tools：`TestDocumentExtractPDFWithPdftotext`、`TestDocumentExtractPDFWithMutoolFallback`、
+  `TestDocumentEmptyPDFTextMentionsOCR`、`TestDocumentRenderPDFPages`、`TestDocumentRenderWithMutool`、
+  `TestCheckDocumentsReportsAvailableTools`、`TestCheckDocumentsReportsPartialTools`；
+- `rg`：`TestGrepRipgrepJSON`、`TestRepoMapRipgrepBackend`；
+- `ctags`：`TestRepoMapCtagsBackend`。
+
+这些用例应当先用 `exec.LookPath` 探测，缺席时 `t.Skip("poppler/mutool 未安装")`。现在它们把
+「runner 没装工具」记成了失败，污染了这张表。
+
+#### 1 条未归类
+
+- `tools/TestGrepTextBackend` — `grep_test.go:143: context line was not parsed`，日志里
+  `./a.go-2-` / `./a.go:3-` 这段输出看起来符合上下文行的格式，但断言仍判失败。到底是
+  CRLF、`-` 分隔符还是路径前缀的问题，本轮证据不足，**保留为未归类**，不猜。
+
+#### 下一步（按包拆 PR，不在本轮做）
+
+1. 先做「低成本、高确定性」的一批：10 条 `t.Skip`、11 条假 `ssh` 脚本（testdata 换成 `.exe` 或改
+   `RunArgv`）、3 条 `pwd`/`printf` 断言。
+2. 再做产品问题的代码改动，按包拆：`executor`（容器路径 + 进程组）、`mcp`（URI）、`ext`/`plugins`/`runtime`
+   （可执行位）、`audit`（轮转句柄）、`session`（ID + 句柄）。
+3. 清单清空后再把 `continue-on-error` 从 Windows 那三步上摘掉，让它重新成为门禁。
+
+> 本节只记录事实与归类，**不含任何代码改动**；修复按包单独提交。
 
 ## 五、怎么用这份表
 
