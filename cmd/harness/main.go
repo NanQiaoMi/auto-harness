@@ -20,14 +20,8 @@ import (
 	"github.com/NanQiaoMi/auto-harness/perm"
 	harnessruntime "github.com/NanQiaoMi/auto-harness/runtime"
 	"github.com/NanQiaoMi/auto-harness/session"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
-
-// version is a variable, not a constant: release builds overwrite it with
-//
-//	-ldflags "-X main.version=v0.3.0"
-//
-// so the tagged value reaches the binary without touching the source.
-var version = "0.1.6"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "env" {
@@ -217,7 +211,7 @@ func main() {
 	}
 
 	if *showVersion {
-		fmt.Println("harness", version)
+		fmt.Println("harness", version.Version)
 		return
 	}
 
@@ -483,7 +477,7 @@ func runREPL(ctx context.Context, rt *harnessruntime.Runtime, lines perm.LineRea
 		return
 	}
 
-	fmt.Printf("auto-harness %s — model %s (%s). /help for commands.\n", version, rt.Config.Model, rt.Config.Provider)
+	fmt.Printf("auto-harness %s — model %s (%s). /help for commands.\n", version.Version, rt.Config.Model, rt.Config.Provider)
 	// The REPL, the permission prompt and the trust prompt share one
 	// reader over stdin, so none of them steals another's input. The
 	// reader is created before the project loads, because the trust

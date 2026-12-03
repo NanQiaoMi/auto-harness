@@ -3,14 +3,15 @@
 # sha256 checksums next to the binaries.
 #
 #   scripts/release.sh                 # version from git describe --tags --always --dirty
-#   scripts/release.sh v0.3.0          # explicit version
-#   VERSION=v0.3.0 scripts/release.sh  # explicit version via the environment
+#   scripts/release.sh <version>       # explicit version
+#   VERSION=<version> scripts/release.sh  # explicit version via the environment
 #
 # The version is injected with
 #
-#   -ldflags "-X main.version=<version>"
+#   -ldflags "-X github.com/NanQiaoMi/auto-harness/version.Version=<version>"
 #
-# so `harness -version` reports exactly the version passed in here.
+# so `harness -version`, the LLM User-Agent, telemetry and both MCP sides
+# report exactly the version passed in here.
 #
 # Only bash and go are required; no external tool beyond the checksum helper
 # that every host already has (sha256sum, or shasum on macOS).
@@ -60,7 +61,7 @@ for target in "${targets[@]}"; do
 	# target toolchain; -trimpath keeps build paths out of the binary.
 	CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
 		go build -trimpath \
-		-ldflags "-s -w -X main.version=${version}" \
+		-ldflags "-s -w -X github.com/NanQiaoMi/auto-harness/version.Version=${version}" \
 		-o "${dist}/${name}" ./cmd/harness
 done
 

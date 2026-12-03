@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"sync"
+
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 // Server exposes harness tools to another MCP host.
@@ -84,7 +86,7 @@ func NewServer(opts ServerOptions) *Server {
 		opts.Name = "auto-harness"
 	}
 	if opts.Version == "" {
-		opts.Version = "0.1.6"
+		opts.Version = version.Version
 	}
 	return &Server{opts: opts}
 }
@@ -269,17 +271,17 @@ func unknownMethod(message incoming) outgoing {
 
 // initializeResult answers the handshake.
 func (s *Server) initializeResult(params json.RawMessage) InitializeResult {
-	version := ProtocolVersion
+	negotiated := ProtocolVersion
 	var request InitializeParams
 	if err := json.Unmarshal(params, &request); err == nil && request.ProtocolVersion != "" {
 		// Echo the client's version when we speak it; otherwise answer
 		// with ours and let the client decide.
 		if request.ProtocolVersion == ProtocolVersion {
-			version = request.ProtocolVersion
+			negotiated = request.ProtocolVersion
 		}
 	}
 	return InitializeResult{
-		ProtocolVersion: version,
+		ProtocolVersion: negotiated,
 		Capabilities:    s.capabilities(),
 		ServerInfo: Implementation{
 			Name:    s.opts.Name,

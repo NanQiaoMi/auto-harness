@@ -14,15 +14,22 @@
 >   修复与兼容新增走 **patch**（`0.MINOR.PATCH`）。
 > - 算 breaking 的东西：配置格式与键语义、会话与历史格式、RPC 方法/事件与 SDK schema、
 >   CLI 参数与默认值、审计日志格式与哈希链、插件 manifest 与 lock、工具输出契约。
-> - 发版流程由 `scripts/release.sh` 负责。**该脚本本轮尚未入库**（见 R3-3），
->   落地前按 `docs/versioning.md` 的手工清单执行。
-> - **首个正式版本号建议 `v0.3.0` —— 待所有者确认。** 本文件不擅自定版；
->   在所有者拍板前，下面内容一律留在 `[Unreleased]`。
+> - 发版流程由 `scripts/release.sh <version>` 负责（R3-3 入库，R6-2 起用 `-ldflags -X`
+>   注入 `version.Version`）；产物写 `dist/`，tag 与发布由所有者执行。
+> - **版本号已定为 `v0.3.0`（2026-12-03 所有者确认）。** 版本号只写一处：
+>   `version/version.go` 的 `version.Version`（见 R6-2）。
 
 ## [Unreleased]
 
-> **未发版。** 以下 51 个提交已在 `main` 上（区间 `v0.1.6..HEAD`，HEAD = `94c2919`），
-> 但还没有对应的 tag。版本常量仍是 `0.1.6`（`cmd/harness/main.go`）。
+> 尚未发版。下一版按 [docs/versioning.md](docs/versioning.md) 的规则编号：
+> 破坏性变更升 minor，修复与兼容新增升 patch。
+
+## [0.3.0] - 2026-12-03
+
+`v0.1.6`（2026-11-19）之后的首次发布，按 [docs/versioning.md](docs/versioning.md)
+的规则取 minor。区间 `v0.1.6..8997247` 共 125 个非合并提交
+（`git rev-list --count --no-merges v0.1.6..8997247`）。R6-2 完成发版准备；
+tag 与发布由仓库所有者执行，本节记录内容，不代表 tag 已创建。
 
 ### Added
 
@@ -86,19 +93,24 @@
 
 ### Changed
 
-- **破坏性（待所有者确认）**：运行守卫默认开启，一次 run 现在可能因为重复调用/无产出而被提前停止，
+- **破坏性**：运行守卫默认开启，一次 run 现在可能因为重复调用/无产出而被提前停止，
   并带出 `StopReason=loop|stalled` 与 `guard_triggered` 事件（`5d12785`）。
-- **破坏性（待所有者确认）**：`read` 对未变区间的重复读取返回 `unchanged` 短标记、相同工具结果以引用形式
+- **破坏性**：`read` 对未变区间的重复读取返回 `unchanged` 短标记、相同工具结果以引用形式
   发出——直接解析工具输出做下游处理的客户端需要适配（`0879ad0`）。
-- **破坏性（待所有者确认）**：插件安装默认拒绝装回旧版本，要降级必须显式 `-plugin-allow-downgrade`（`39dd835`）。
+- **破坏性**：插件安装默认拒绝装回旧版本，要降级必须显式 `-plugin-allow-downgrade`（`39dd835`）。
 - RPC 事件现在透传原因字段，重试记录能自己解释清楚（`6d95bf5`）。
 - 并行只读路径保留 hook 改写过的参数——以前并行路径会用回改前的原始参数（`3ec977f`）。
 - Linux 上的插件子进程可以用 Landlock / seccomp 原生沙箱收住，并按插件给最小权限（`a39e8cb`，#3）；
   插件子进程的 OS 沙箱收束（`9c17698`）。
-- **数据格式（待所有者确认）**：审计日志新增 `kind:"audit"` / `action:"prune"` 记录
+- **数据格式**：审计日志新增 `kind:"audit"` / `action:"prune"` 记录
   （删旧代之前写下被删的序号范围与锚点哈希），`verify` 报告新增 `prune_seq` 与
   `legacy_prune`。按未知 `kind` 忽略即可的读取方不受影响；把 `kind`/`action` 当固定枚举、
-  或按「条目数 = 事件数」计数的消费方需要适配（R5-2，提交哈希待补）。
+  或按「条目数 = 事件数」计数的消费方需要适配（R5-2，`d3253c0`）。
+- 版本号收成一处（R6-2）：`version.Version`（零依赖的 `version` 包）是唯一来源，
+  `harness -version`、`llm.UserAgent`、遥测 resource/scope 与 MCP client/server 握手都读它；
+  `scripts/release.sh` 用 `-ldflags -X github.com/NanQiaoMi/auto-harness/version.Version=<tag>`
+  注入。同包内 `TestNoHardcodedVersionLiteral` 守住「仓库里没有第二份版本字面量」
+  （`evals/`、`docs/`、`CHANGELOG.md` 除外）。
 - 平台差异与可移植性说明、规模基准写进文档（`4c77821`）。
 
 ### Fixed
@@ -117,7 +129,7 @@
   于是一份被删掉任意代的历史与正常清理无法区分。旧版清理过的日志没有这条记录，默认判失败，
   用 `harness audit verify -allow-legacy-prune` 显式放行（库层 `audit.VerifyOptions.AllowLegacyPrune`）。
   `Open` 对这类旧缺口继续追加，升级后第一次清理写下的记录会覆盖整段缺失前缀
-  （R5-2，提交哈希待补）。
+  （R5-2，`d3253c0`）。
 
 ### Removed
 

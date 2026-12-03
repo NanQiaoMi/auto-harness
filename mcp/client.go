@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/egress"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 // ServerConfig describes an MCP server to connect to.
@@ -148,7 +149,7 @@ func (c *Client) handshake(ctx context.Context) error {
 		ClientInfo: Implementation{
 			Name:    "auto-harness",
 			Title:   "auto-harness coding agent",
-			Version: "0.1.6",
+			Version: version.Version,
 		},
 	}, &result)
 	if err != nil {

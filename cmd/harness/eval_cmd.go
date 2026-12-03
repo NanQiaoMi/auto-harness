@@ -8,6 +8,7 @@ import (
 	"github.com/NanQiaoMi/auto-harness/config"
 	"github.com/NanQiaoMi/auto-harness/eval"
 	"github.com/NanQiaoMi/auto-harness/llm"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 type evalSuiteFlags struct {
@@ -41,7 +42,7 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 		Repeats:        flags.Repeats,
 		Filter:         flags.Filter,
 		KeepWorkspace:  flags.Keep,
-		HarnessVersion: version,
+		HarnessVersion: version.Version,
 		ExtraArgs:      flags.ExtraArgs,
 		Env:            providerEnv(cfg),
 		UseUserConfig:  flags.UseUserConfig,

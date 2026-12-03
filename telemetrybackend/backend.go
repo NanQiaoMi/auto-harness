@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/telemetry"
+	"github.com/NanQiaoMi/auto-harness/version"
 )
 
 // Backend ships telemetry somewhere.
@@ -157,5 +158,6 @@ func defaultScope() Scope {
 }
 
 // Version is the harness's version, reported in the OTLP resource and
-// scope.
-var Version = "0.1.6"
+// scope. It re-exports version.Version for callers that already read it;
+// the injectable value lives in the version package.
+var Version = version.Version
