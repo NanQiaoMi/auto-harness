@@ -121,6 +121,8 @@ unknown keys (ignored): approval
 - `Load` 只读：**读取时不改写任何现有会话文件**。v1 文件被读进来后，内存里就是当前树形
   结构；写回磁盘发生在第一次追加之前，见下一节。
 - 新会话用 `session.VersionTree` 写 header，`Fork` 出来的会话同理。
+- 会话 ID 本身是「定长时间戳 + 定长随机后缀」，与文件格式版本无关；格式、排序保证与
+  旧 ID 兼容性见 [sessions.md](sessions.md#会话-id-格式)。
 
 ### v1 在首次写入前迁移成树格式并留 `.v1.bak` 备份
 
