@@ -58,6 +58,7 @@ func testDocumentPNG(t *testing.T) []byte {
 const minimalPDF = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
 
 func TestDocumentExtractPDFWithPdftotext(t *testing.T) {
+	requirePOSIXShell(t, "pdftotext")
 	t.Setenv("PATH", t.TempDir())
 	installFakeBinary(t, "pdftotext", "#!/bin/sh\nprintf 'Revenue 48000 USD\\nRegion North\\n'\n")
 	dir := t.TempDir()
@@ -76,6 +77,7 @@ func TestDocumentExtractPDFWithPdftotext(t *testing.T) {
 }
 
 func TestDocumentExtractPDFWithMutoolFallback(t *testing.T) {
+	requirePOSIXShell(t, "mutool")
 	installFakeBinaryOnly(t, "mutool", `#!/bin/sh
 if [ "$1" = "draw" ] && [ "$3" = "-F" ] && [ "$4" = "txt" ]; then
   printf 'Mutool extracted text\n'
@@ -110,6 +112,7 @@ func TestDocumentReportsMissingPDFTools(t *testing.T) {
 }
 
 func TestDocumentEmptyPDFTextMentionsOCR(t *testing.T) {
+	requirePOSIXShell(t, "pdftotext")
 	t.Setenv("PATH", t.TempDir())
 	installFakeBinary(t, "pdftotext", "#!/bin/sh\nprintf ''\n")
 	dir := t.TempDir()
@@ -123,6 +126,7 @@ func TestDocumentEmptyPDFTextMentionsOCR(t *testing.T) {
 }
 
 func TestDocumentRenderPDFPages(t *testing.T) {
+	requirePOSIXShell(t, "pdftoppm")
 	dir := t.TempDir()
 	pngPath := filepath.Join(dir, "page.png")
 	if err := os.WriteFile(pngPath, testDocumentPNG(t), 0o644); err != nil {
@@ -162,6 +166,7 @@ for arg in "$@"; do out="$arg"; done
 }
 
 func TestDocumentRenderWithMutool(t *testing.T) {
+	requirePOSIXShell(t, "mutool")
 	dir := t.TempDir()
 	pngPath := filepath.Join(dir, "page.png")
 	if err := os.WriteFile(pngPath, testDocumentPNG(t), 0o644); err != nil {

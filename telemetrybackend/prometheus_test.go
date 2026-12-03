@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -496,6 +497,17 @@ type referenceWriteRequest struct {
 	} `json:"series"`
 }
 
+// executableName is the file name a built binary must have to be startable
+// here. Windows starts a program only through a name carrying an extension
+// it knows, so `go build -o decoder` leaves a file that cannot be executed:
+// the decoder has to be built as decoder.exe there.
+func executableName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 // buildReferenceDecoder builds a program that decodes a remote write
 // request with the reference implementation.
 //
@@ -590,7 +602,7 @@ func main() {
 		t.Fatalf("write the decoder: %v", err)
 	}
 
-	binary := filepath.Join(dir, "decoder")
+	binary := filepath.Join(dir, executableName("decoder"))
 	build := exec.Command("go", "build", "-o", binary, ".")
 	build.Dir = dir
 	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY="+oracleProxy(), "GOSUMDB=off")

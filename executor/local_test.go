@@ -12,6 +12,7 @@ import (
 )
 
 func TestLocalRunReportsOutputAndExitCode(t *testing.T) {
+	requirePOSIXShell(t, "the fixture runs `printf` and `echo …; exit 7`")
 	ex := NewLocal(t.TempDir())
 	defer ex.Close()
 
@@ -62,6 +63,7 @@ func TestLocalFilesAndStat(t *testing.T) {
 }
 
 func TestLocalRunHonorsWorkdir(t *testing.T) {
+	requirePOSIXShell(t, "the fixture runs `pwd`")
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
 	if err := os.MkdirAll(sub, 0o755); err != nil {

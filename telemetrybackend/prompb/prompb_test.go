@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -18,6 +19,17 @@ import (
 // bytes must match it exactly, because that is what a Prometheus
 // server decodes.
 var oraclePath string
+
+// executableName is the file name a built binary must have to be startable
+// here. Windows starts a program only through a name carrying an extension
+// it knows, so `go build -o oracle` leaves a file that cannot be executed:
+// the oracle has to be built as oracle.exe there.
+func executableName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
 
 // TestMain builds the oracle once for the whole package.
 //
@@ -119,7 +131,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	oraclePath = filepath.Join(dir, "oracle")
+	oraclePath = filepath.Join(dir, executableName("oracle"))
 	build := exec.Command("go", "build", "-o", oraclePath, ".")
 	build.Dir = dir
 	build.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY="+oracleProxy(), "GOSUMDB=off")

@@ -12,6 +12,7 @@ import (
 // TestLocalStartProcessStreamsOutputAndExit verifies a background
 // command reports its merged output and exit code.
 func TestLocalStartProcessStreamsOutputAndExit(t *testing.T) {
+	requirePOSIXShell(t, "the fixture runs `echo …; exit 3` through the shell")
 	ex := NewLocal(t.TempDir())
 	defer ex.Close()
 

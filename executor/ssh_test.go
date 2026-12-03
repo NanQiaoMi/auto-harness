@@ -190,6 +190,7 @@ func logCall(args []string) {
 // sshShims writes the fake ssh and rsync executables.
 func sshShims(t *testing.T, remoteRoot, fakeRoot string) (string, string, string) {
 	t.Helper()
+	requirePOSIXShell(t, "the fake ssh and rsync are #!/bin/sh shims that re-execute the test binary")
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
