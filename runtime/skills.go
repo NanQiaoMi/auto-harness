@@ -79,15 +79,28 @@ func loadSkills(cfg *config.Config, workdir string, trusted bool, customDirs []s
 		if len(found) == 0 {
 			continue
 		}
-		setup.dirs = append(setup.dirs, dir.Path)
+		// The directory becomes a read-only root only when it
+		// contributed a skill this run actually registered. A profile
+		// that selects a subset would otherwise open every directory it
+		// scanned: the skills in it would be filtered out of the
+		// registry while their files stayed readable.
+		registered := 0
 		for _, skill := range found {
 			if selected != nil && !selectedSet[skill.Name] {
 				continue
 			}
 			delete(selectedSet, skill.Name)
 			if err := setup.registry.Add(skill); err != nil {
+				// A collision means another directory already owns the
+				// name, so this file is not the one the prompt points at
+				// and its directory has no reason to be opened.
 				setup.diagnostics = append(setup.diagnostics, skills.Collision(skill.Path, err.Error()))
+				continue
 			}
+			registered++
+		}
+		if registered > 0 {
+			setup.dirs = append(setup.dirs, dir.Path)
 		}
 	}
 	if selected != nil {

@@ -42,6 +42,14 @@ type subagentRuntime struct {
 	sessionDir         string
 	quiet              bool
 	parentSessionPath  pathRef
+	// skillReadRoots are the directories this run loaded skills from.
+	// A child inherits the parent's system prompt, which advertises
+	// every skill by <location>, so the child's read-only tools have to
+	// reach the same directories; otherwise the child can see a skill
+	// and cannot open it. The value comes from the parent's executor
+	// (see skillReadRoots), so a remote parent contributes nothing and
+	// a child keeps the workspace-only rule there.
+	skillReadRoots []string
 }
 
 type pathRef struct {
@@ -125,7 +133,7 @@ func (r *subagentRuntime) factory(ctx context.Context, task orchestrator.Task) (
 	// result in its own registry. A child must not write the shared
 	// directory while another child (or the parent) is reading it.
 	_ = childRegistry.Unregister("tool_forge")
-	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork); err != nil {
+	if err := replaceAgentTools(childRegistry, workspace, checkpointMgr, gitDirs, allowNetwork, r.skillReadRoots); err != nil {
 		return orchestrator.Prepared{}, err
 	}
 	if task.Depth >= r.maxDepth {
@@ -271,8 +279,14 @@ func (r *subagentRuntime) workspaceFor(ctx context.Context, task orchestrator.Ta
 	return worktree, orchestrator.IsolationWorktree, nil
 }
 
+// replaceAgentTools re-roots the cloned registry at the child's
+// workspace. skillRoots is the read-only list the parent's read and
+// document tools already carry (see skillReadRoots): the child's system
+// prompt is the parent's, so the skills it advertises must stay
+// readable one level down. Only the two read-only tools receive them —
+// write, edit, apply_patch and bash keep the workspace-only rule.
 func replaceAgentTools(registry *tools.Registry, workspace string, checkpointMgr *gitkit.Manager,
-	gitDirs []string, allowNetwork bool) error {
+	gitDirs []string, allowNetwork bool, skillRoots []string) error {
 	var bash *tools.Tool
 	if runner := scopedSandboxRunner(workspace, gitDirs, allowNetwork); runner != nil {
 		bash = tools.NewSandboxedBashToolAt(workspace, runner)
@@ -282,13 +296,13 @@ func replaceAgentTools(registry *tools.Registry, workspace string, checkpointMgr
 	childExec := executor.NewLocal(workspace)
 	for _, tool := range []*tools.Tool{
 		bash,
-		tools.NewReadToolAt(workspace),
+		tools.NewReadToolWithReadRoots(childExec, workspace, skillRoots),
 		tools.NewWriteToolAt(workspace),
 		tools.NewEditToolAt(workspace),
 		tools.NewGrepTool(childExec, workspace),
 		tools.NewRepoMapTool(childExec, workspace),
 		tools.NewApplyPatchTool(childExec, workspace),
-		tools.NewDocumentTool(childExec, workspace),
+		tools.NewDocumentToolWithReadRoots(childExec, workspace, skillRoots),
 		gitkit.NewGitTool(workspace),
 		gitkit.NewCheckpointTool(checkpointMgr),
 	} {
