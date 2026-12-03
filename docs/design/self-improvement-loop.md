@@ -1,6 +1,6 @@
 # 设计文档：自我改进闭环（评测失败 → skill 草案 → 人工审 → 回归对比）
 
-> 状态：**待所有者拍板**（roadmap-v3 §8 第 1 项，⭐ 高优先级）
+> 状态：**已拍板（2026-12-03）：采用方案 C**，§8 四个问题均按建议定；执行见 [roadmap-v3 R6-3 ~ R6-5](../roadmap-v3.md)（roadmap-v3 §8 第 1 项）
 > 日期：2026-12-02　作者：lead
 > 前置：[eval-matrix.md](../eval-matrix.md)、[self-authoring.md](../self-authoring.md)、[eval-baseline.md](../eval-baseline.md)
 
@@ -114,7 +114,7 @@ target_tasks:
 - 需要 key：一次真实"基线 → 改 → 复测"的对比，结果写进 `docs/eval-baseline.json` 与 `verification-status.md`；
 - 人工环节不可省：任何路径都不得让草案自动进入 skill 安装目录（用测试锁死）。
 
-## 8. 需要所有者拍板的点
+## 8. 需要所有者拍板的点（2026-12-03 已决定：四项均按建议）
 
 1. 是否采用方案 C（半自动闭环）？
 2. 草案落地位置：`docs/skill-drafts/`（仓库内）还是 `~/.harness/skill-drafts/`（用户目录）？建议前者，可 diff 可审。
