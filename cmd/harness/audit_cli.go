@@ -14,8 +14,8 @@ import (
 const auditUsage = `usage: harness audit <command> [options]
 
 commands:
-  verify [path]     check the hash chain and report the first break
-  tail [-n N] [path]  print the most recent entries (JSON per line)
+  verify [options] [path]  check the hash chain and report the first break
+  tail [-n N] [path]       print the most recent entries (JSON per line)
 
 path defaults to ~/.harness/audit/audit.jsonl.
 
@@ -25,6 +25,18 @@ breaks the chain, and reads every rotated generation next to path
 (audit.000001.jsonl, audit.000002.jsonl, ...) as one chain. The report lists the
 files that make up the log and the file that holds the first break. It is
 tamper evidence, not tamper proof.
+
+Removing old generations is recorded in the chain: before deleting anything,
+keep_files writes an audit/prune entry that names the removed sequence range
+and the hash it ended at. verify treats a chain that starts above entry 1 as a
+prune only when such an entry covers exactly that range, and reports missing
+history otherwise.
+
+Logs pruned by a release that predates that record have no entry to find. They
+fail verification by default; -allow-legacy-prune accepts a log with no prune
+entry at all (never one whose entries disagree with where the chain starts):
+
+  verify -allow-legacy-prune [path]
 `
 
 // runAuditCommand handles "harness audit ...".
@@ -59,11 +71,23 @@ func auditPath(args []string) (string, error) {
 }
 
 func runAuditVerify(args []string) (int, error) {
-	path, err := auditPath(args)
+	allowLegacyPrune := false
+	var positional []string
+	for _, arg := range args {
+		switch {
+		case arg == "-allow-legacy-prune" || arg == "--allow-legacy-prune":
+			allowLegacyPrune = true
+		case len(arg) > 1 && strings.HasPrefix(arg, "-"):
+			return 1, fmt.Errorf("unknown option %q", arg)
+		default:
+			positional = append(positional, arg)
+		}
+	}
+	path, err := auditPath(positional)
 	if err != nil {
 		return 1, err
 	}
-	report, verifyErr := audit.Verify(path)
+	report, verifyErr := audit.VerifyWithOptions(path, audit.VerifyOptions{AllowLegacyPrune: allowLegacyPrune})
 	if verifyErr != nil {
 		return 1, verifyErr
 	}
@@ -72,6 +96,11 @@ func runAuditVerify(args []string) (int, error) {
 		return 1, marshalErr
 	}
 	fmt.Println(string(encoded))
+	if report.LegacyPrune {
+		// Accepted, but on the operator's word rather than on a record:
+		// say so, because the report alone reads like a recorded prune.
+		fmt.Fprintf(os.Stderr, "audit verify: -allow-legacy-prune accepted missing history before entry %d: no prune record explains it\n", report.FirstSeq)
+	}
 	if !report.Valid {
 		where := report.BrokenFile
 		if where == "" {
