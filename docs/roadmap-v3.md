@@ -48,6 +48,9 @@
 | R3-7 | ✅ 已合入 | #27 | 覆盖率基线 71.1%，不设门 |
 | R4 | 📄 设计文档 | #16 | `docs/design/self-improvement-loop.md`，待拍板 |
 | （额外） | ✅ 已合入 | #31 | 插件握手预算可调，修 `go test ./...` 的本地必红 |
+| R5-1 | 🔧 待修 | — | #38 引入：本地运行时工作区外的 skill 文件读不到（§8.5） |
+| R5-2 | 🔧 待修 | — | #14 引入：删掉最早的审计文件后校验仍判有效（§8.5） |
+| R5-3 | 🔧 待修 | — | 历史遗留：v1 会话续写后无法加载（§8.5） |
 
 **未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。其余全部落地。
 
@@ -273,6 +276,65 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 
 ---
 
+## 8.5 R5 补审修复（2026-12-03 审阅发现，优先级高于 R4）
+
+> 来源：对已合入 PR #14 #19 #28 #34 #37 #38 #40 的补审。三个问题都已在审阅时用临时测试复现（测试未提交）。
+> 每张卡一个分支、一个 PR；**PR 必须包含「修复前失败、修复后通过」的回归测试**，并在描述里贴出修复前后两次运行的输出。
+> 三张卡互不依赖，可以并行；建议顺序 R5-1 → R5-2 → R5-3。
+
+### R5-1 本地运行时，工作区外的 skill 文件读不到　[B · M · 安全相关]
+
+- **引入**：#38（`runtime/runtime.go` 的 `toolRoot := toolRootFor(exec, workdir)`）。
+- **现象**：skill 采用渐进披露：系统提示只放 skill 的 `<location>`，模型用 `read` 工具去读 `SKILL.md`（`skills/prompt.go:34`）。#38 之后本地运行的 read/write/edit 都锁在工作区内，而 skill 目录大多在工作区外（`skills/dirs.go`：`~/.harness/skills`、`~/.agents/skills`、工作区上级目录的 `.agents/skills`、profile/pack 指定的目录）。读取被拒绝，报错 `path … is outside the delegated workspace …`。
+- **复现**：在 `tools` 包里以本地执行器的 `Workspace()` 为根，对另一个临时目录下的 `.harness/skills/demo/SKILL.md` 调 `ResolveToolPath`，返回上述错误。
+- **影响**：本地运行时全局 skill 和 pack skill 实际全部失效，模型能看到 skill 的名字却读不到内容。
+- **修法要求**：
+  1. 给 **read 工具**（只有 read；必要时加上 `document` 这类只读工具）增加一组「额外只读根目录」，取值为本次运行**实际加载的 skill 目录**（含 pack 的 skill 目录），由 `runtime` 在 `loadSkills` 之后传入。不要放开整个 `$HOME`。
+  2. write / edit / process 的约束**保持不变**：写这些目录必须仍被拒绝。
+  3. 额外根目录同样走 `resolveWorkspacePath` 的符号链接安全规则（解析真实路径后再判断包含关系），防止 skill 目录里的符号链接指向别处。
+  4. 远程执行器（docker/ssh）上 skill 文件在宿主机、不在远端：说清楚现在怎么处理（宿主机读，还是维持现状并写进文档），不能悄悄改行为。
+- **必须有的测试**：
+  - 本地运行：read 工作区外已加载 skill 目录里的 `SKILL.md` → 成功；读同一目录下引用的相对文件（如 `references/x.md`）→ 成功。
+  - write/edit 同一路径 → 拒绝。
+  - read 未加载的、工作区外的其他路径 → 仍然拒绝（#38 的保护不能退化）。
+  - skill 目录里指向工作区和 skill 目录之外的符号链接 → 拒绝。
+- **文档**：`docs/security.md`（或描述工具路径约束的那篇）写明「工作区可读写 + 已加载的 skill 目录只读」；同步 `verification-status.md`。
+- **顺带说明（不在本卡修）**：bash 工具依然能写到工作区外（如 `echo > /tmp/x`），#38 只约束了文件工具。在 PR 的「风险」一节如实写明；真正的边界靠 OS 沙箱，不在本卡扩大范围。
+- **验收**：`go test ./tools/ ./runtime/ ./skills/ -count=1`；`go test ./...`；手工：在 `~/.harness/skills` 放一个 demo skill，跑 `harness -print` 并让模型「按 demo skill 做」，`--mode json` 轨迹里 read 成功（没有 key 就用回放/假 provider 断言 read 工具结果，并注明）。
+
+### R5-2 删掉最早的审计日志文件，`audit verify` 仍报「有效」　[B · M · 安全 + 数据格式]
+
+- **引入**：#14（`audit/audit.go` 的 `inspectLog`：只要第一个保留文件的序号不是 1 号，就认定是正常清理，`Pruned=true` 且 `Valid=true`）。
+- **现象**：`Verify` 不知道配置的 `KeepFiles`，也没有任何清理留痕，所以「按保留数量清理」和「攻击者删掉历史」无法区分。
+- **复现**：`OpenWithOptions(path, Options{MaxFileBytes: 400})`（KeepFiles=0，即全部保留），写 12 条产生 11 个轮转文件；删掉 `audit.000001.jsonl` 后 `Verify` 返回 `valid=true pruned=true first_seq=2`。
+- **影响**：轮转之前，删掉开头的记录会因为序号不从 1 开始而被发现；现在删掉任意数量的最旧历史都不会被发现，哈希链防篡改被削弱。
+- **修法要求**（推荐方案；如有更好方案，先在 PR 里说明理由）：
+  1. `pruneFiles` 删除文件**之前**，在同一把跨进程锁内向链里追加一条 `kind: "audit"`、`action: "prune"` 的记录，`detail` 写明被删文件的序号范围、被删部分最后一条的 `seq` 和 `hash`（即保留部分第一条的 `prev`）。
+  2. `inspectLog`：保留部分的第一条 `seq > 1` 时，必须能在链中找到一条 prune 记录，其声明的「最后 seq/hash」与第一条的 `seq-1`/`prev` 一致，才判 `Pruned=true, Valid=true`；找不到就判断链，`Problem` 写「历史缺失且没有清理记录」。
+  3. 旧日志兼容：本 PR 之前已经轮转并清理过的日志没有 prune 记录。给出明确处理（例如 `audit verify -allow-legacy-prune` 显式放行，默认判失败），并写进文档；不能为了兼容让默认校验放松。
+  4. 链格式变化（新增 action）属于数据格式改动：`docs/observability.md`（或审计文档）里写明，`CHANGELOG.md` 记一笔。
+- **必须有的测试**：
+  - KeepFiles=0 时删最旧文件 → `Valid=false`。
+  - KeepFiles=N 正常清理 → `Valid=true, Pruned=true`，链里有 prune 记录。
+  - 正常清理后再多删一个文件 → `Valid=false`。
+  - 伪造 prune 记录（改 detail 而不重算 hash）→ 被哈希校验识破。
+  - 多进程并发写 + 轮转 + 清理（复用 `concurrent_test.go` 的方式）→ 链仍然有效，`-race` 通过。
+- **验收**：`go test ./audit/ -count=1`、`go test -race ./audit/`、`go test ./...`；手工：`HOME=<tmp>` 下配小的 `max_file_bytes` 跑几次生成轮转，删文件后 `harness audit verify` 返回非 0 并指出位置。
+
+### R5-3 旧格式（v1）会话续写一次后无法再加载　[B · S · 数据格式 · 历史遗留]
+
+- **引入**：不是 #28 引入，从初始提交 `0c24d99` 起就存在；#28 删掉了「v1 会在下次追加时重写」这句注释，但实际上从来没实现过（`session/session.go` 里设置了 `s.legacy = true`，但没有任何地方读取它）。
+- **现象**：v1 会话（`{"kind":"meta"…}` / `{"kind":"message"…}`）加载时会在内存里转成树，但 `Append` 直接把新格式的条目追加到旧文件末尾；再次加载时报 `line N: entry before header`，整个会话打不开。
+- **复现**：写一个两行的 v1 文件 → `Load` → `Append` 一条 assistant 消息 → 再次 `Load` 返回上述错误。
+- **修法要求**：
+  1. 在 `Load` 完成 v1→树的迁移后（或在第一次追加前，二选一，在 PR 里说明理由），把整份会话按树格式写到同目录临时文件，`fsync` 后 `rename` 覆盖原文件，再以追加模式打开。
+  2. 覆盖前保留原文件备份（如 `<id>.jsonl.v1.bak`），与 `config migrate` 的做法保持一致。
+  3. 迁移失败时不能留下半写的文件；这时会话以只读方式加载，追加时报明确的错误。
+- **必须有的测试**：v1 文件 `Load → Append → Load` 成功且消息完整、顺序正确；带 v1 header（`version: 1`）的文件同样适用；迁移中途写失败（如目录只读）→ 原文件保持不变。
+- **验收**：`go test ./session/ -count=1`、`go test ./...`。
+
+---
+
 ## 9. 推荐执行顺序
 
 1. **R0-1 → R0-2（6 个 PR 串行）→ R0-3/R0-4 搭车**　← 现在就做
@@ -280,6 +342,7 @@ R0 收口入库（阻塞一切） ──> R1 真实环境实证 ──┐
 3. **R3-1、R3-2、R3-3**（发布前的门面）
 4. 所有者提供 key 后：**R1-2** → R4「自我改进闭环」设计文档
 5. 其余 R2 / R3 按审阅意见排
+6. **（2026-12-03 起最优先）R5-1 → R5-2 → R5-3**：补审发现的问题，先于 R4 的任何实现
 
 每完成一张卡，在本文对应行前加 ✅ 和 PR 链接（A 类改动，搭该 PR 一起提交）。
 
