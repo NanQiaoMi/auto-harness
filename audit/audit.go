@@ -17,9 +17,18 @@
 // previous file's last hash in Prev. Reading a log means reading every
 // generation in order; the chain is still one sequence from the oldest file
 // to the newest.
+//
+// Old generations are deleted only with a record of the deletion: before
+// removing files, the logger appends an entry with kind "audit" and action
+// "prune" that names the removed sequence range and the hash of its last
+// entry. A chain that starts above entry 1 is a normal prune only when such a
+// record accounts for exactly that range; otherwise the history is missing and
+// Verify reports it. Logs pruned before these records existed are accepted
+// only by explicit opt-in (VerifyOptions.AllowLegacyPrune).
 package audit
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -46,7 +55,14 @@ const (
 	KindTrust = "trust"
 	// KindSession is a session start or end.
 	KindSession = "session"
+	// KindAudit is the log talking about itself: the removal of old
+	// generations. It carries no user, tool or model activity.
+	KindAudit = "audit"
 )
+
+// ActionPrune is the action of a KindAudit entry that removed the oldest
+// generations. Its detail names the removed range; see pruneDetail.
+const ActionPrune = "prune"
 
 // Entry is one audit record.
 type Entry struct {
@@ -180,12 +196,19 @@ func lockPath(path string) string { return path + ".lock" }
 
 // resumeLocked reads every generation in order and returns the tail the chain
 // continues from. The caller holds the append lock.
+//
+// A log pruned by a release that predates prune entries is accepted here: the
+// gap is already there, and refusing to append would turn "history before the
+// upgrade is gone" into "no audit logging from now on", which is the worse
+// failure. Verify still reports such a log unless the operator passes
+// VerifyOptions.AllowLegacyPrune, and the first prune of the new release
+// writes an entry that accounts for the whole missing prefix.
 func resumeLocked(path string) (int64, string, error) {
 	files, err := logFiles(path)
 	if err != nil {
 		return 0, "", err
 	}
-	report, entries, err := inspectLog(path, files)
+	report, entries, err := inspectLog(path, files, VerifyOptions{AllowLegacyPrune: true})
 	if err != nil {
 		return 0, "", err
 	}
@@ -375,6 +398,37 @@ func lastEntry(path string) (int64, string, bool, error) {
 	return entry.Seq, entry.Hash, true, nil
 }
 
+// firstEntry reads only the beginning of one file and decodes the first
+// complete line, so recording what a prune removed costs a line rather than a
+// generation. A missing or empty file reports ok = false.
+func firstEntry(path string) (Entry, bool, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Entry{}, false, nil
+		}
+		return Entry{}, false, fmt.Errorf("audit: %w", err)
+	}
+	defer file.Close()
+	reader := bufio.NewReader(file)
+	for {
+		line, readErr := reader.ReadString('\n')
+		if text := strings.TrimSpace(line); text != "" {
+			var entry Entry
+			if err := json.Unmarshal([]byte(text), &entry); err != nil {
+				return Entry{}, false, fmt.Errorf("audit: %s: %w", path, err)
+			}
+			return entry, true, nil
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				return Entry{}, false, nil
+			}
+			return Entry{}, false, fmt.Errorf("audit: %w", readErr)
+		}
+	}
+}
+
 // SetClock is for tests.
 func (l *Logger) SetClock(now func() time.Time) { l.now = now }
 
@@ -408,6 +462,28 @@ func (l *Logger) Log(kind, subject, action, detail string) (Entry, error) {
 	if err := l.refreshLocked(); err != nil {
 		return Entry{}, err
 	}
+	entry := l.newEntryLocked(kind, subject, action, detail)
+	// Rotate before writing, inside the same lock that computed the entry
+	// and the sequence number. One entry can therefore trigger at most one
+	// rotation, and the entry that starts the new file still carries the
+	// previous file's last hash.
+	if l.maxBytes > 0 && l.size > 0 && l.wouldOverflow(entry) {
+		if err := l.rotateLocked(); err != nil {
+			return Entry{}, err
+		}
+		// Rotation may have recorded a prune, which advances the chain, so
+		// the entry is built again from the tail that is current now.
+		entry = l.newEntryLocked(kind, subject, action, detail)
+	}
+	if err := l.writeLocked(entry); err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+
+// newEntryLocked builds the next entry of the chain without writing it. The
+// caller holds l.mu and the append lock.
+func (l *Logger) newEntryLocked(kind, subject, action, detail string) Entry {
 	entry := Entry{
 		Seq:     l.seq + 1,
 		At:      l.now().UTC().Format(time.RFC3339Nano),
@@ -418,32 +494,49 @@ func (l *Logger) Log(kind, subject, action, detail string) (Entry, error) {
 		Prev:    l.prev,
 	}
 	entry.Hash = hashEntry(entry)
+	return entry
+}
+
+// encodeEntry renders one entry as the line written to the log.
+func encodeEntry(entry Entry) ([]byte, error) {
 	encoded, err := json.Marshal(entry)
 	if err != nil {
-		return Entry{}, fmt.Errorf("audit: %w", err)
+		return nil, fmt.Errorf("audit: %w", err)
 	}
-	line := append(encoded, '\n')
-	// Rotate before writing, inside the same lock that computed the entry
-	// and the sequence number. One entry can therefore trigger at most one
-	// rotation, and the entry that starts the new file still carries the
-	// previous file's last hash.
-	if l.maxBytes > 0 && l.size > 0 && l.size+int64(len(line)) > l.maxBytes {
-		if err := l.rotateLocked(); err != nil {
-			return Entry{}, err
-		}
+	return append(encoded, '\n'), nil
+}
+
+// wouldOverflow reports whether writing entry would push the active file past
+// its limit. The caller holds l.mu and the append lock.
+func (l *Logger) wouldOverflow(entry Entry) bool {
+	line, err := encodeEntry(entry)
+	if err != nil {
+		// The caller's write reports the same error; rotating for an entry
+		// that cannot be encoded would only lose the rotation.
+		return false
+	}
+	return l.size+int64(len(line)) > l.maxBytes
+}
+
+// writeLocked appends entry to the active file, syncs it, and moves the
+// cached tail. The caller holds l.mu and the append lock.
+func (l *Logger) writeLocked(entry Entry) error {
+	line, err := encodeEntry(entry)
+	if err != nil {
+		return err
 	}
 	if _, err := l.file.Write(line); err != nil {
-		return Entry{}, fmt.Errorf("audit: %w", err)
+		return fmt.Errorf("audit: %w", err)
 	}
 	// The entry counts as written only after it is durable enough to
 	// survive the process; a sync failure is reported, not hidden.
 	if err := l.file.Sync(); err != nil {
-		return Entry{}, fmt.Errorf("audit: %w", err)
+		return fmt.Errorf("audit: %w", err)
 	}
 	l.size += int64(len(line))
 	l.seq = entry.Seq
 	l.prev = entry.Hash
-	return entry, nil
+	return nil
 }
 
 // rotateLocked moves the active file to the next generation and opens a
@@ -478,7 +571,7 @@ func (l *Logger) rotateLocked() error {
 	if err := l.adoptLocked(); err != nil {
 		return l.rotationError(err)
 	}
-	if err := pruneFiles(l.path, l.keepFiles); err != nil {
+	if err := l.pruneLocked(); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
 	return nil
@@ -530,19 +623,43 @@ type Report struct {
 	// FirstSeq is the sequence number of the oldest retained entry. It is
 	// above 1 only when older generations were pruned.
 	FirstSeq int64 `json:"first_seq,omitempty"`
-	// Pruned says the retained chain starts after entry 1 because
-	// KeepFiles removed older generations.
+	// Pruned says the retained chain starts after entry 1 and that the gap
+	// is accounted for: a prune entry in the chain names exactly the
+	// missing range, or AllowLegacyPrune accepted a log with no entry.
 	Pruned bool `json:"pruned,omitempty"`
+	// PruneSeq is the sequence number of the prune entry that explains the
+	// gap. It is zero when no entry exists (the legacy case).
+	PruneSeq int64 `json:"prune_seq,omitempty"`
+	// LegacyPrune says the gap was accepted by VerifyOptions.AllowLegacyPrune
+	// instead of by a prune entry, so the removal is asserted, not recorded.
+	LegacyPrune bool `json:"legacy_prune,omitempty"`
+}
+
+// VerifyOptions tune how a log is checked.
+type VerifyOptions struct {
+	// AllowLegacyPrune accepts a retained chain that starts above entry 1
+	// with no prune entry at all. A log pruned by a release that predates
+	// prune entries looks exactly like a log with deleted history, so
+	// accepting it is an explicit opt-in. The switch is narrow on purpose:
+	// it never accepts a log whose prune entries disagree with where the
+	// chain starts, because that log carries a record and was removed from
+	// somewhere else.
+	AllowLegacyPrune bool
 }
 
 // Verify checks a log's chain across its active file and every rotated
 // generation next to it.
 func Verify(path string) (Report, error) {
+	return VerifyWithOptions(path, VerifyOptions{})
+}
+
+// VerifyWithOptions checks a log's chain with explicit policy choices.
+func VerifyWithOptions(path string, opts VerifyOptions) (Report, error) {
 	files, err := logFiles(path)
 	if err != nil {
 		return Report{Path: path, Problem: err.Error()}, err
 	}
-	report, _, err := inspectLog(path, files)
+	report, _, err := inspectLog(path, files, opts)
 	if err != nil {
 		return Report{Path: path, Problem: err.Error()}, err
 	}
@@ -551,7 +668,13 @@ func Verify(path string) (Report, error) {
 
 // inspectLog reads every generation in order and verifies the combined
 // chain. It returns the entries so Open does not read the log twice.
-func inspectLog(base string, files []logFile) (Report, []Entry, error) {
+//
+// A chain that starts above entry 1 is a prune only when a prune entry names
+// exactly the missing range: LastSeq == FirstSeq-1 and LastHash == the first
+// entry's Prev. That check runs after the whole chain is read, because the
+// entry is written to the file rotation created, i.e. further along the chain
+// than the gap it describes.
+func inspectLog(base string, files []logFile, opts VerifyOptions) (Report, []Entry, error) {
 	report := Report{Path: base, Valid: true, Files: make([]string, 0, len(files))}
 	// List every generation that makes up the log, even when verification
 	// stops at the first break: the report should describe the whole log,
@@ -563,6 +686,8 @@ func inspectLog(base string, files []logFile) (Report, []Entry, error) {
 	var prev string
 	want := int64(1)
 	first := true
+	var headFile logFile
+	var head Entry
 	for _, file := range files {
 		entries, err := readEntries(file.path)
 		if err != nil {
@@ -573,21 +698,24 @@ func inspectLog(base string, files []logFile) (Report, []Entry, error) {
 			report.Entries++
 			if first {
 				first = false
+				headFile, head = file, entry
 				report.FirstSeq = entry.Seq
-				if entry.Seq == 1 {
+				switch {
+				case entry.Seq == 1:
 					if entry.Prev != "" {
 						return brokenReport(report, file, entry, "the first entry carries a previous hash"), all, nil
 					}
-				} else if file.index <= 1 {
+				case file.index <= 1:
 					// The active file is never pruned, and generation 1
 					// is the start of the log. A sequence above 1 there
 					// means entries disappeared rather than aged out.
 					return brokenReport(report, file, entry, fmt.Sprintf("sequence jumps to %d, want 1", entry.Seq)), all, nil
-				} else {
-					// Older generations were pruned: the first retained
-					// entry is the anchor and its Prev points at history
-					// that no longer exists.
-					report.Pruned = true
+				case entry.Prev == "":
+					// A rotated generation always starts from the hash of
+					// the entry before it; an empty Prev at sequence > 1
+					// is a rewritten file, not a prune, because a pruned
+					// file still carries the hash of what it replaced.
+					return brokenReport(report, file, entry, "the first retained entry carries no previous hash"), all, nil
 				}
 				want = entry.Seq
 			}
@@ -604,7 +732,49 @@ func inspectLog(base string, files []logFile) (Report, []Entry, error) {
 			want = entry.Seq + 1
 		}
 	}
-	return report, all, nil
+	if report.FirstSeq <= 1 {
+		return report, all, nil
+	}
+	record, matched, claimed := pruneRecordFor(all, report.FirstSeq-1, head.Prev)
+	switch {
+	case matched:
+		report.Pruned = true
+		report.PruneSeq = record.Seq
+		return report, all, nil
+	case claimed:
+		// The log carries prune entries, but not for this range: a
+		// generation was removed on top of a recorded prune. Accepting it
+		// would be exactly the confusion prune entries exist to prevent.
+		return brokenReport(report, headFile, head, fmt.Sprintf("the prune records do not cover the missing history: the log starts at entry %d", report.FirstSeq)), all, nil
+	case opts.AllowLegacyPrune:
+		report.Pruned = true
+		report.LegacyPrune = true
+		return report, all, nil
+	default:
+		return brokenReport(report, headFile, head, fmt.Sprintf("history is missing and no prune record explains it: the log starts at entry %d", report.FirstSeq)), all, nil
+	}
+}
+
+// pruneRecordFor looks for the prune entry that explains a chain starting at
+// wantSeq with prev hash headPrev. matched reports that the entry was found;
+// claimed reports that the chain carries a prune entry at all, parseable or
+// not, which is what separates an old prune (no entry) from a removed
+// generation (an entry that does not fit).
+func pruneRecordFor(entries []Entry, wantSeq int64, headPrev string) (record Entry, matched, claimed bool) {
+	for _, entry := range entries {
+		if entry.Kind != KindAudit || entry.Action != ActionPrune {
+			continue
+		}
+		claimed = true
+		detail, ok := parsePruneDetail(entry.Detail)
+		if !ok {
+			continue
+		}
+		if detail.LastSeq == wantSeq && detail.LastHash == headPrev {
+			return entry, true, true
+		}
+	}
+	return Entry{}, false, claimed
 }
 
 // brokenReport marks the report invalid at one entry.
@@ -733,13 +903,51 @@ func parseRotatedIndex(name, prefix, ext string) (int, bool) {
 	return index, true
 }
 
-// pruneFiles deletes the oldest rotated generations beyond keep. keep <= 0
-// keeps everything.
-func pruneFiles(base string, keep int) error {
+// pruneDetail is the detail of a prune entry, as JSON.
+//
+// It exists so a later verify can tell a deliberate prune from deleted
+// history: LastSeq/LastHash must be the sequence number and hash of the last
+// entry that was removed, which is exactly the Seq-1/Prev pair the first
+// retained entry carries. The file names are for the operator; they are not
+// what verification checks.
+type pruneDetail struct {
+	Files     int    `json:"files"`
+	FirstFile string `json:"first_file"`
+	LastFile  string `json:"last_file"`
+	FirstSeq  int64  `json:"first_seq"`
+	LastSeq   int64  `json:"last_seq"`
+	LastHash  string `json:"last_hash"`
+}
+
+// parsePruneDetail decodes a prune entry's detail. A detail that does not
+// parse cannot explain a gap, but the entry still counts as a prune claim: a
+// damaged claim must not look like "no claim at all".
+func parsePruneDetail(text string) (pruneDetail, bool) {
+	var detail pruneDetail
+	if err := json.Unmarshal([]byte(text), &detail); err != nil {
+		return pruneDetail{}, false
+	}
+	if detail.LastSeq < 1 || detail.LastHash == "" {
+		return pruneDetail{}, false
+	}
+	return detail, true
+}
+
+// pruneLocked deletes the oldest rotated generations beyond keepFiles and
+// records the deletion in the chain before removing anything.
+//
+// The record is appended to the active file the caller just created, so it
+// lives inside the retained chain and the next rotation carries it along. It
+// is written first on purpose: deleting without a record would make the
+// removal indistinguishable from an attacker dropping a generation, and a
+// failed write must not delete. The caller holds l.mu and the cross-process
+// lock, so no other process can rotate, append or prune in between.
+func (l *Logger) pruneLocked() error {
+	keep := l.keepFiles
 	if keep <= 0 {
 		return nil
 	}
-	files, err := logFiles(base)
+	files, err := logFiles(l.path)
 	if err != nil {
 		return err
 	}
@@ -747,7 +955,38 @@ func pruneFiles(base string, keep int) error {
 	if len(rotated) <= keep {
 		return nil
 	}
-	for _, file := range rotated[:len(rotated)-keep] {
+	doomed := rotated[:len(rotated)-keep]
+	first, ok, err := firstEntry(doomed[0].path)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("prune: %s has no entries to account for", doomed[0].path)
+	}
+	// lastEntry is the tail of the entry the retained chain links back to.
+	lastSeq, lastHash, ok, err := lastEntry(doomed[len(doomed)-1].path)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("prune: %s has no entries to account for", doomed[len(doomed)-1].path)
+	}
+	detail, err := json.Marshal(pruneDetail{
+		Files:     len(doomed),
+		FirstFile: filepath.Base(doomed[0].path),
+		LastFile:  filepath.Base(doomed[len(doomed)-1].path),
+		FirstSeq:  first.Seq,
+		LastSeq:   lastSeq,
+		LastHash:  lastHash,
+	})
+	if err != nil {
+		return fmt.Errorf("prune: %w", err)
+	}
+	record := l.newEntryLocked(KindAudit, filepath.Base(l.path), ActionPrune, string(detail))
+	if err := l.writeLocked(record); err != nil {
+		return fmt.Errorf("prune: recording the removal: %w", err)
+	}
+	for _, file := range doomed {
 		if err := os.Remove(file.path); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("%s: %w", file.path, err)
 		}

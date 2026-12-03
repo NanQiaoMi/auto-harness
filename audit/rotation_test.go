@@ -322,17 +322,26 @@ func TestKeepFilesPrunesWithoutBreakingVerification(t *testing.T) {
 	}
 	defer reopened.Close()
 	reopened.SetClock(rotationClock)
-	writeEntries(t, reopened, 1)
+	entry, err := reopened.Log(KindTool, "after-reopen", "ok", "rotation test detail")
+	if err != nil {
+		t.Fatalf("log after reopen: %v", err)
+	}
 	after, err := Verify(path)
 	if err != nil || !after.Valid {
 		t.Fatalf("report after reopen = %+v err = %v", after, err)
+	}
+	// Rotation can record a prune before this entry, so its sequence number
+	// is not simply the previous tail plus one; what must hold is that the
+	// tail is exactly the entry just written.
+	if entry.Seq <= beforeTail[0].Seq {
+		t.Fatalf("seq = %d, want more than the previous tail %d", entry.Seq, beforeTail[0].Seq)
 	}
 	afterTail, err := Tail(path, 1)
 	if err != nil || len(afterTail) != 1 {
 		t.Fatalf("tail = %+v err = %v", afterTail, err)
 	}
-	if afterTail[0].Seq != beforeTail[0].Seq+1 {
-		t.Fatalf("last seq = %d, want %d", afterTail[0].Seq, beforeTail[0].Seq+1)
+	if afterTail[0].Seq != entry.Seq || afterTail[0].Hash != entry.Hash {
+		t.Fatalf("tail = %+v, want the entry just written %+v", afterTail[0], entry)
 	}
 	if !after.Pruned || len(after.Files) != 3 {
 		t.Fatalf("report after reopen = %+v", after)

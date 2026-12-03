@@ -53,10 +53,10 @@
 | 字段 | 含义 |
 |---|---|
 | `seq` | 从 1 开始的序号，必须连续 |
-| `kind` | `permission` / `tool` / `plugin` / `trust` / `session` |
-| `subject` | 工具名 / 插件名 / 项目路径 / 会话 id |
-| `action` | `allow`/`deny`/`approved`/`declined`、`ok`/`error`/`blocked`、`load`、`trusted`/`untrusted`、`start` |
-| `detail` | 规则原因、退出码、加载来源；不含参数、提示词、文件内容 |
+| `kind` | `permission` / `tool` / `plugin` / `trust` / `session` / `audit` |
+| `subject` | 工具名 / 插件名 / 项目路径 / 会话 id / 日志文件名（`audit`） |
+| `action` | `allow`/`deny`/`approved`/`declined`、`ok`/`error`/`blocked`、`load`、`trusted`/`untrusted`、`start`、`prune` |
+| `detail` | 规则原因、退出码、加载来源；`audit`/`prune` 是删掉的序号范围与锚点哈希；不含参数、提示词、文件内容 |
 | `prev` / `hash` | 哈希链 |
 
 **哈希链覆盖**：`seq|at|kind|subject|action|detail|prev` 用 `\x1f` 连接后 SHA-256。
@@ -76,16 +76,51 @@
 （标准库没有 `syscall.Flock`），这些平台上不提供跨进程串行化——不是「假装有」。
 
 **打开即校验**：`Open` 先按顺序读全量（所有代 + 活动文件）并验证链，链断了就拒绝继续
-写——往一条已经断掉的链上追加，等于把断裂藏起来。`Verify` 报告 `broken_at`（全局
-`seq`）、`broken_file`（哪个文件）与原因（序号跳跃 / prev 不匹配 / 内容与哈希不符），
-`files` 列出该日志的全部代文件。
+写——往一条已经断掉的链上追加，等于把断裂藏起来。唯一的例外是旧版清理留下的缺口（没有
+prune 记录的 `seq > 1`）：那一段已经不在，拒绝打开等于让升级后的机器彻底不再记审计，比
+缺口本身更糟，所以写入侧继续追加，判定留给 `verify`（默认判失败）。`Verify` 报告
+`broken_at`（全局 `seq`）、`broken_file`（哪个文件）与原因（序号跳跃 / prev 不匹配 /
+内容与哈希不符 / 历史缺失且无清理记录），`files` 列出该日志的全部代文件。
 
-`keep_files` 剪掉最老的一代后，保留段仍可验证：最老保留记录成为锚点，结果里
-`pruned: true`、`first_seq > 1`，它指向的已删历史无法再核对（就像整份日志被删掉一样，
-属于证据缺失，不是链断）。
+`keep_files` 剪掉最老的一代时，**先记账，再删文件**：在同一次轮转的写锁内、删除之前，向
+链里追加一条 `kind: "audit"`、`action: "prune"` 的记录，`detail` 是这段 JSON：
 
-这是**篡改证据**，不是**篡改免疫**：有写权限的人可以重写整个文件。它能做的是让安静的
-改动在 `harness audit verify` 面前显形。
+```json
+{"files":2,"first_file":"audit.000001.jsonl","last_file":"audit.000002.jsonl",
+ "first_seq":1,"last_seq":37,"last_hash":"d0c4…"}
+```
+
+`last_seq`/`last_hash` 就是被删部分最后一条的 `seq` 与 `hash`——也就是保留段第一条
+`prev` 指向的那个值。`first_seq`..`last_seq` 是被删的序号范围，两个文件名是范围的两端。
+记录写在轮转新建的活动文件里，所以它自己也在保留链内，下次轮转时跟着一起搬。写失败就
+**不删**：没有记录的删除和攻击者删文件无法区分，宁可这轮轮转报错也不能留下无法解释的缺口。
+
+`verify` 因此能分清两件事：
+
+| 保留段第一条 | 链里的 prune 记录 | 结果 |
+|---|---|---|
+| `seq == 1` | 无所谓 | 完整链，`valid: true` |
+| `seq > 1` | 有一条 `last_seq == seq-1` 且 `last_hash == prev` | 正常清理：`valid: true`、`pruned: true`、`prune_seq` 指向那条记录 |
+| `seq > 1` | 没有任何 prune 记录 | **链异常**：`valid: false`，`problem` 写「history is missing and no prune record explains it」，`broken_at`/`broken_file` 指向保留段第一条 |
+| `seq > 1` | 有 prune 记录，但没有一条对得上 | **链异常**：`valid: false`，`problem` 写「the prune records do not cover the missing history」——记录只证明它自己那一段，多删一代就对不上 |
+
+**旧日志兼容**：本记录落地之前用 `keep_files` 清过的日志里没有 prune 记录，默认同样判
+失败。确认这段缺口是历史清理而不是删证据时，显式放行：
+
+```bash
+harness audit verify -allow-legacy-prune
+```
+
+放行只覆盖「链里一条 prune 记录都没有」这一种情况（报告里 `legacy_prune: true`、
+`prune_seq` 为 0，CLI 会在 stderr 说明这是人工放行）；链里有记录但对不上的，开关一律不放。
+升级后不需要做任何迁移：下一次轮转清理写下的记录会把当时整段缺失前缀都记进去
+（`last_seq` 是保留段第一条的 `seq-1`），之后默认校验自然通过。
+
+删除的范围只能证明到「记录里写的那个哈希」为止：记录之前的条目内容本来就不在了，
+就像整份日志被删掉一样，属于证据缺失，不是链断。
+
+这是**篡改证据**，不是**篡改免疫**：有写权限的人可以重写整个文件（包括补一条自洽的
+prune 记录）。它能做的是让安静的改动在 `harness audit verify` 面前显形。
 
 ### 谁在写
 
@@ -96,6 +131,7 @@
 | 扩展装载 | Build 时 | `plugin`：user / project 两组，按名字 |
 | 项目信任 | 信任判定后 | `trust`：trusted / untrusted + 判定来源 |
 | 会话 | Build 成功 / 结束时 | `session`：start（`provider/model`） |
+| 日志自身 | `keep_files` 清理旧代 | `audit`：prune，带被删的序号范围与锚点哈希 |
 
 权限钩子是 `perm.Guard.OnDecision`（**数据**，不是日志文本）：解析 `Logf` 字符串来学
 「守卫决定了什么」是一种脆弱的做法。
@@ -116,7 +152,8 @@
 - `max_file_bytes`：活动文件轮转阈值，缺省 8 MiB；显式 `0` 关闭轮转，行为与旧版单文件
   完全一致。单条记录本身超过阈值时仍会写入空文件，下一次写入再轮转，避免死循环。
 - `keep_files`：保留多少代旧文件；缺省或 `0` 全留，`N > 0` 时每次轮转后删掉最老的，
-  只留最近 N 代。上限 10000。
+  只留最近 N 代。上限 10000。删之前先在链里写一条 `audit`/`prune` 记录（见上），所以
+  「正常清理」和「历史被删」不会混为一谈。
 - 两个字段都用指针语义区分「没写」（用默认值）与「显式 0」（关闭/全留），profile
   覆盖同样按字段合并。
 
@@ -126,6 +163,7 @@
 
 ```bash
 harness audit verify            # 默认路径；自动读取同目录所有代
+harness audit verify -allow-legacy-prune   # 只放行「一条 prune 记录都没有」的旧日志
 harness audit tail -n 20        # 最近 20 条（跨文件）
 ```
 
@@ -157,8 +195,12 @@ harness trace - -o out.html        # 从 stdin
   vet，没有在真实 windows 上跑过测试**），Solaris / AIX / js / plan9 没有实现，这些平台
   上并行进程仍可能写出重复 `seq`。锁也只约束走 `audit` 包的写入者：绕过它直接写文件的
   程序照样能破链。
-- `keep_files` 剪掉的最老前缀无法再核对（`pruned: true` 会说明这一点）；哈希链不防有
-  写权限的攻击者，需要更强保证时把 `hash` 定期抄送到外部系统。
+- `keep_files` 剪掉的最老前缀无法再核对内容：`pruned: true` 只说明「有一段记录说这段前缀
+  是被清理掉的」，不说明被删的内容是什么；记录本身也能被有写权限的人重写（哈希链不防
+  这种攻击），需要更强保证时把 `hash` 定期抄送到外部系统。
+- `-allow-legacy-prune` 是人工判断，不是证据：它放行「链里没有任何 prune 记录」的日志，
+  而攻击者删掉历史、再删掉那条记录，形状与旧版清理一致。放行前先看 `prune_seq`
+  是否为 0，并在报告里保留这次放行的结论。
 - traceview 只读 JSONL，不读会话树（`~/.harness/sessions` 的树结构另有一套格式）。
 
 ## 测试
@@ -167,7 +209,9 @@ harness trace - -o out.html        # 从 stdin
 go test ./telemetry/ ./telemetryext/     # 两套词汇、schema 覆盖、脱敏
 go test ./audit/                         # 链、续写、篡改/删除检测、断链拒绝打开、越权写入拒绝
                                          # 轮转：跨文件链、锚点、篡改定位、并发写、0 关闭、keep 裁剪
-                                         # 多进程：两个 Logger 同文件、锁内刷新、轮转 + 并发不破链
+                                         # 清理：prune 记录形状、删一代即判链异常、伪造 detail 被哈希识破
+                                         # 兼容：老日志默认失败、-allow-legacy-prune 放行、升级后自愈
+                                         # 多进程：两个 Logger 同文件、锁内刷新、轮转/清理 + 并发不破链
 go test ./runtime/ -run Audit            # 权限/工具/扩展接线与隐私边界
 go test ./traceview/                     # 解析、摘要、注入安全、空轨迹
 ```
