@@ -151,6 +151,7 @@ judge 使用结构化输出：provider 原生 JSON schema（Anthropic 为强制�
 - 每次运行：任务、重复序号、成功与否、退出码、是否 settle、`stop_reason`、轮数、工具调用/错误、清单更新数（`todo_updates`）、守卫提醒数（`guard_reminders`）、守卫终止数（`guard_stops`）、重试（`retries`）、模型降级次数与目标（`fallbacks` / `fallback_models`）、压缩次数、token 用量（含缓存读/写）、缓存命中率（`cache_hit_rate`）、缓存估算节省（`cache_savings_usd` / `cache_savings_known`）、估算费用、耗时、失败检查详情、子进程 stderr 摘要；
 - 每次运行（`-eval-verify` 时）：验证轮数（`verification_runs`）、失败轮数（`verification_failures`）、结束时是否处于验证通过状态（`verified`）；
 - 每个任务：运行数、通过数、通过率、平均轮数/耗时/费用、输入/输出与缓存读/写 token、缓存命中率/节省、使用过清单的运行数（`planned_runs`）、守卫提醒/终止数与 `stopped_runs`、验证轮数/失败数与结束已验证的运行数（`verified_runs`）；
+- 可追溯（R6-3 起）：每次重复的行带 `run_id`（形如 `eval-<task>-<n>`，工作流任务直接把它传给 `harness workflow run -run-id`），每个任务把失败那几次的 id 收进 `failed_run_ids`。这两个字段可选：旧报告没有，读的一方必须按「缺字段」处理。两份报告的逐任务回归对比见 [eval-matrix.md](eval-matrix.md#eval-compare逐任务翻转表) 的 `harness eval compare`；
 - 总结：总通过率、总估算费用、输入/输出与缓存读/写 token、缓存命中率/节省（`cache_savings_known_runs` 标记有价格可算的运行数）、超时数、未知价格运行数、清单使用情况、守卫统计、验证闭环统计。
 
 `stop_reason` 是 `completed` / `max_turns` / `budget` / `loop` / `stalled` / `aborted` / `error` 之一。守卫默认开启（可用临时配置或 profile 的 `"guard":{"enabled":false}` 关闭），它的提醒和终止会计入 `guard_reminders` / `guard_stops`，`loop` 与 `stalled` 计入 `stopped_runs`；`loop` 也可能来自 settle 续跑达到上限，需结合 `guard_stops` 判断是不是守卫终止。守卫终止不直接判任务失败：任务是否成功仍由检查决定，这样可以区分「检查通过但过程失控」和「检查失败」。要衡量守卫节省了多少浪费，用同一模型和任务集分别跑默认配置与关闭守卫的配置，比较轮数、token 与费用。行为细节见 [guard.md](guard.md)。

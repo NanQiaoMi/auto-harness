@@ -15,6 +15,7 @@ const evalUsage = `usage: harness eval <command> [options]
 commands:
   matrix    run every suite under the given roots and write one report
   board     rank several matrix reports against each other
+  compare   compare two reports task by task
 
 matrix options:
   -root <dir>        directory to scan; repeatable with commas. A packs
@@ -38,6 +39,21 @@ board options:
   -json <path>       JSON board (default: stdout)
   -markdown <path>   Markdown board
 
+compare usage:
+  harness eval compare <before.json> <after.json> [--per-task] [--gate] [--json]
+
+compare options:
+  --per-task         print the per-task flip table (fixed / regressed /
+                     still_failing / still_passing)
+  --gate             exit 1 when a task regressed; without it the command
+                     always exits 0 unless a report cannot be read
+  --json             print the JSON comparison instead of the table
+
+Both reports may be a single-suite report (harness -eval) or a matrix report
+(harness eval matrix). A report written before per-task detail existed still
+loads: the comparison then degrades to totals and says so. --gate needs the
+per-task detail and fails closed without it.
+
 The gate compares the public pass rate and the cost per run. Held-out tasks are
 reported beside the public rate but never gated: a gate on a small held-out set
 is noise, and gating it invites tuning to it.
@@ -47,6 +63,9 @@ is noise, and gating it invites tuning to it.
 func runEvalCommand(args []string) (int, error) {
 	if len(args) > 0 && args[0] == "board" {
 		return runBoardCommand(args[1:])
+	}
+	if len(args) > 0 && args[0] == "compare" {
+		return runCompareCommand(args[1:])
 	}
 	if len(args) == 0 || args[0] != "matrix" {
 		fmt.Fprint(os.Stderr, evalUsage)

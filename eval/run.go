@@ -84,6 +84,10 @@ type CheckResult struct {
 }
 
 // RunResult is one repetition of one task.
+//
+// RunID names the repetition: a workflow run writes its state under it, and a
+// later pass (a skill draft) uses it to point back at the run that failed. It
+// is optional because reports written before the field existed have none.
 type RunResult struct {
 	TaskID     string        `json:"task_id"`
 	TaskName   string        `json:"task_name,omitempty"`
@@ -91,6 +95,7 @@ type RunResult struct {
 	Domain     string        `json:"domain,omitempty"`
 	Model      string        `json:"model,omitempty"`
 	Repeat     int           `json:"repeat"`
+	RunID      string        `json:"run_id,omitempty"`
 	Success    bool          `json:"success"`
 	ExitCode   int           `json:"exit_code"`
 	TimedOut   bool          `json:"timed_out,omitempty"`
@@ -144,6 +149,12 @@ type TaskSummary struct {
 	Passed   int     `json:"passed"`
 	Failed   int     `json:"failed"`
 	PassRate float64 `json:"pass_rate"`
+	// FailedRunIDs lists the run ids of the failed repetitions, in repeat
+	// order. It is what makes a failing task traceable: a downstream tool
+	// can name the exact runs to look at instead of the whole task. Optional
+	// and empty when every repetition passed, or in reports written before
+	// the field existed.
+	FailedRunIDs []string `json:"failed_run_ids,omitempty"`
 	// HeldOut marks a task that is reported separately from the gate.
 	HeldOut          bool    `json:"held_out,omitempty"`
 	AvgTurns         float64 `json:"avg_turns"`
@@ -330,6 +341,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		Suite:    task.Suite,
 		Domain:   task.Domain,
 		Repeat:   repeat,
+		RunID:    evalRunID(task.ID, repeat),
 	}
 	defer func() {
 		result.DurationMS = time.Since(started).Milliseconds()
@@ -382,7 +394,7 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 		}
 		args = []string{"workflow", "run", definition,
 			"-dir", filepath.Join(base, "workflow-state"),
-			"-run-id", "eval-" + nodeID(task.ID, repeat),
+			"-run-id", result.RunID,
 			"-workdir", workspace,
 			"-yes", "-quiet", "-json"}
 		if task.Limits.TimeoutSeconds > 0 {
@@ -1067,6 +1079,11 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 		} else {
 			summary.Failed++
 			report.Summary.Failed++
+			// Keep the run ids of the failed repetitions so a report reader
+			// can name the exact runs, not just the task.
+			if result.RunID != "" {
+				summary.FailedRunIDs = append(summary.FailedRunIDs, result.RunID)
+			}
 		}
 		if result.TimedOut {
 			report.Summary.TimedOut++
@@ -1286,4 +1303,11 @@ func nodeID(taskID string, repeat int) string {
 		return '-'
 	}, taskID)
 	return fmt.Sprintf("%s-%d", clean, repeat+1)
+}
+
+// evalRunID is the run id of one task repetition: the same id a workflow
+// task hands to `harness workflow run -run-id`, so a report, a workflow state
+// directory and a trace all name the run the same way.
+func evalRunID(taskID string, repeat int) string {
+	return "eval-" + nodeID(taskID, repeat)
 }

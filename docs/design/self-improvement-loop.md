@@ -1,6 +1,6 @@
 # 设计文档：自我改进闭环（评测失败 → skill 草案 → 人工审 → 回归对比）
 
-> 状态：**已拍板（2026-12-03）：采用方案 C**，§8 四个问题均按建议定；执行见 [roadmap-v3 R6-3 ~ R6-5](../roadmap-v3.md)（roadmap-v3 §8 第 1 项）
+> 状态：**已拍板（2026-12-03）：采用方案 C**，§8 四个问题均按建议定；执行见 [roadmap-v3 R6-3 ~ R6-5](../roadmap-v3.md)（roadmap-v3 §8 第 1 项）；**PR1（R6-3，`eval compare`）已实施**，见 §6
 > 日期：2026-12-02　作者：lead
 > 前置：[eval-matrix.md](../eval-matrix.md)、[self-authoring.md](../self-authoring.md)、[eval-baseline.md](../eval-baseline.md)
 
@@ -21,7 +21,7 @@
 | 积木 | 位置 | 能力 | 缺什么 |
 |---|---|---|---|
 | 评测套件 | `eval/run.go`、`evals/`、`packs/*/evals/` | 单任务 JSON 报告，含轨迹 | — |
-| 评测矩阵 | `eval/matrix.go` | task × profile × repeat，聚合报告 + 基线对比 + `-gate` | 只有总分与逐任务通过率 |
+| 评测矩阵 | `eval/matrix.go` | task × profile × repeat，聚合报告 + 基线对比 + `-gate` | 逐任务明细与 `run_id`：R6-3 已补（可选字段），`eval compare` 可用 |
 | 榜单 | `eval/board.go` | 多份报告横向排名 | 只排总分 |
 | skill 草案 | `skilldraft/` | 从一条轨迹生成保守的 SKILL.md 草案，**不自动安装** | 输入要手工给，输出没有回评测 |
 | 打包 | `pack/index.go` | pack 索引 | — |
@@ -45,6 +45,7 @@
 三件事，每件都可独立验收：
 
 1. **失败 → 草案，批量且可追溯**：`harness eval matrix` 的报告里，每个失败任务带 `run_id` / 轨迹文件路径 / 失败原因分类；`harness skill draft --from-report <report.json> --failed` 一次性为每个失败任务生成草案，草案 frontmatter 带来源三元组 `(pack, task, run_id)` 与 `generated_at`。
+   已落地（R6-3）：`run_id` 与 `failed_run_ids`；仍未落地（PR2）：轨迹文件路径、失败原因分类。
 2. **草案必须人工审**：草案写到 `docs/skill-drafts/<slug>/SKILL.md`（仓库内、可 diff 的位置），**不写** skill 安装目录。review 通过后由人手工移到 pack 的 `skills/` 或 `~/.harness/skills`。
 3. **回归对比**：`harness eval compare <before.json> <after.json> --per-task`，输出**逐任务**的通过/失败翻转表（新增通过 / 新增失败 / 仍失败 / 仍通过），并把这些 skill 变更关联到它应该改善的任务集合上（草案 frontmatter 里记录了 `target_tasks`）。
 
@@ -86,7 +87,9 @@ target_tasks:
 }
 ```
 
-退出码：`--gate` 时 `regressed > 0` 返回 1，`fixed > 0 && regressed == 0` 返回 0。
+退出码：`--gate` 时 `regressed > 0` 返回 1，`fixed > 0 && regressed == 0` 返回 0；旧报告缺逐任务明细时 `per_task` 为 `null` 并给 `notice`，此时 `--gate` 也返回 1（fail-closed，不拿没有的证据放行）。
+
+实现与上文契约的对照（R6-3）：每行另带 `suite` / `held_out` / `before_runs` / `after_runs` / `before_pass_rate` / `after_pass_rate` / `before_failed_run_ids` / `after_failed_run_ids`；文档级另有 `before_totals` / `after_totals`、`per_task_available`、`summary.tasks`、`summary.added` / `removed` / `not_comparable` / `repeat_mismatch`，全部为附加字段，契约示例里的字段名与含义未改。
 
 ## 5. 对既有约束的影响
 
@@ -95,16 +98,30 @@ target_tasks:
 | 零外部依赖 | 无新增依赖：报告是 JSON，草案是文本，对比是纯计算 |
 | 安全默认值 | 草案只写到仓库内的 `docs/skill-drafts/`，不触碰安装目录；CLI 不提供"直接安装"开关（要装就人手 copy）。生成内容进 redactor（草案正文来自轨迹，轨迹可能含密钥） |
 | fail-closed | 报告缺 `run_id` 时不生成草案，报错并说明缺什么，而不是生成一份来源不明的草案 |
-| 数据格式兼容 | 报告新增字段为可选；旧报告 `compare` 仍可用（缺 per-task 明细时退化为只比总分并明确提示） |
+| 数据格式兼容 | 报告新增字段为可选；旧报告 `compare` 仍可用（缺 per-task 明细时退化为只比总分并明确提示）。R6-3 已实现：`per_task` 为 `null` + `notice`，不打印空表 |
 | 可复现 | 草案 frontmatter 记录 report 路径与 run_id，任何人可回到原始轨迹 |
 
 ## 6. 分步实施（三个 PR，各自可验收）
 
 | PR | 内容 | 验收 |
 |---|---|---|
-| 1 | `eval compare --per-task`（纯计算 + 退出码） | 两份夹具报告的翻转表正确；`regressed>0` 时退出码 1 |
+| 1 ✅ 已实施（R6-3，2026-12-03） | `eval compare --per-task`（纯计算 + 退出码）；报告补可选 `run_id` / `failed_run_ids` / 矩阵 `tasks` 明细 | 两份夹具报告的翻转表正确；`regressed>0` 时退出码 1 |
 | 2 | `skill draft --from-report --failed`（批量、带 provenance） | 3 个失败任务生成 3 份草案；缺 run_id 时拒绝生成；草案不落安装目录（测试断言） |
 | 3 | 文档 + `docs/skill-drafts/` 目录约定 + README/roadmap 勾选 | `docs/` 链接可达；`docs/verification-status.md` 记录"需要真实 key 的对比尚未跑" |
+
+PR1 的落地细节（证据见 `eval/compare_test.go`、`cmd/harness/eval_compare_test.go`、
+`docs/eval-matrix.md` 的 `eval compare` 一节）：
+
+- 报告里原本**只有逐任务通过率**，没有任何运行级 id。补的是三个**可选**字段（全部
+  `omitempty`，旧报告照旧能读）：`runs[].run_id`（形如 `eval-<task>-<n>`，工作流任务
+  直接把它传给 `workflow run -run-id`）、`tasks[].failed_run_ids`（失败那几次的 id）、
+  矩阵报告的 `tasks`（逐任务明细，`suite` 是 pack 名）。
+- `harness eval compare` 读单套件报告或矩阵报告；判定用二元口径（**所有重复都通过**才算
+  `pass`），所以 repeat 数不同的任务不需要特殊处理，`summary.repeat_mismatch` 只作提示。
+- 旧报告没有逐任务明细时：`per_task` 为 `null` + `notice` 明说「缺逐任务数据」，只比总分；
+  `--gate` 在该情形下 fail-closed（退出码 1），不给「没数据就算通过」的口子。
+- **未验证**：一次真实「基线 → 改 → 复测」的对比仍需要 provider key（R1-2），本 PR 只证明
+  离线可验的部分。
 
 第 2、3 步之后才能做真正的闭环实验：跑一次基线 → 按草案人工改 → 再跑 → `compare`。这一步需要 provider key（R1-2），**未就绪前保持"未验证"**。
 
