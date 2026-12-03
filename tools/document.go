@@ -47,9 +47,23 @@ func NewDocumentTool(ex executor.Executor, root string) *Tool {
 	return newDocumentTool(ex, root, "", "")
 }
 
+// NewDocumentToolWithReadRoots returns the document tool with extra
+// read-only roots.
+//
+// The tool only reads, so it takes the same roots as the read tool: a
+// skill that ships a PDF reference is as reachable as one with a
+// markdown file beside its SKILL.md.
+func NewDocumentToolWithReadRoots(ex executor.Executor, root string, readRoots []string) *Tool {
+	return newDocumentToolWithRoots(ex, root, "", "", readRoots)
+}
+
 // newDocumentTool builds the tool. Empty backend names mean automatic
 // selection; tests force a backend to exercise the fallbacks.
 func newDocumentTool(ex executor.Executor, root, textBackend, renderBackend string) *Tool {
+	return newDocumentToolWithRoots(ex, root, textBackend, renderBackend, nil)
+}
+
+func newDocumentToolWithRoots(ex executor.Executor, root, textBackend, renderBackend string, readRoots []string) *Tool {
 	if ex == nil {
 		ex = executor.NewLocal(root)
 	}
@@ -108,7 +122,7 @@ func newDocumentTool(ex executor.Executor, root, textBackend, renderBackend stri
 			if action != "extract" && action != "render" {
 				return Result{Content: fmt.Sprintf("document: unknown action %q (use extract or render)", action), IsError: true}, nil
 			}
-			path, err := resolveToolPath(root, params.Path, ex)
+			path, err := resolveToolPathWithReadRoots(root, params.Path, ex, readRoots)
 			if err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}

@@ -35,6 +35,7 @@
 | 平台可移植 M12 | `ShellFor` 三种平台；envprobe Windows 假环境；沙箱缺失时三处如实标注 |
 | 性能基线 M12 | `scripts/bench.sh` 12 项实测记录；3000 文件 `repo_map`/`grep` 守卫（0.74s） |
 | 并发 M12 | MCP 连接并发（barrier 证明）；serve 5 并发运行 + 审批隔离（`-race`） |
+| 文件工具路径边界 R5-1 | 本地运行 `read` 能读工作区外**已加载**的 skill 目录（`SKILL.md` 与相对引用），`write`/`edit` 仍拒绝，未加载目录与 skill 目录内的软链逃逸仍拒绝；远程执行器维持「skill 在宿主机、读不到」不变。`go test ./tools/ ./runtime/ -run 'ReadRoots\|SkillDir\|WorkspaceOnlyRule\|HonoursReadRoots\|Skill'`，明细见 [security.md](security.md) 第 6 节 |
 
 ## 二、代码完成但**需要外部环境**才能验证
 

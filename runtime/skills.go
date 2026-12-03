@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/NanQiaoMi/auto-harness/agent"
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/executor"
 	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/skills"
 )
@@ -125,6 +127,47 @@ func uniqueSkillDirs(dirs []skills.Dir) []skills.Dir {
 			continue
 		}
 		seen[dir.Path] = true
+		out = append(out, dir)
+	}
+	return out
+}
+
+// skillReadRoots returns the directories the read-only file tools may
+// read outside the workspace: the skill directories this run actually
+// loaded.
+//
+// Skill discovery is progressive: the system prompt names a skill's
+// SKILL.md by location and the model reads the file when the task
+// matches, so the read tool has to reach those directories. They are
+// mostly outside the workspace — the user's `~/.harness/skills` and
+// `~/.agents/skills`, the `.agents/skills` directories above the
+// project, and whatever a profile or a pack names — which is why the
+// workspace-only rule of PR #38 made every skill unreadable on a local
+// run.
+//
+// The list is exactly the directories that contributed a skill. It is
+// not the home directory, not the config directory and not the skill
+// directories that were skipped (an untrusted project's own skills are
+// never loaded, so they are never added here).
+//
+// A remote executor gets nothing: the files live on the host, the read
+// tool's bytes come from the executor, and a host path is not a path
+// the container or the ssh host can open. A remote run keeps the
+// workspace-only rule and documents that its skills are advertised but
+// unreadable; pretending otherwise would mean reading a second
+// filesystem behind the executor's back.
+func skillReadRoots(ex executor.Executor, dirs []string) []string {
+	if executor.IsRemote(ex) {
+		return nil
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
 		out = append(out, dir)
 	}
 	return out
