@@ -361,3 +361,35 @@ func TestDocumentRejectsNonOfficeZipAndRendersPDFOnly(t *testing.T) {
 		t.Fatalf("docx render = %#v", res)
 	}
 }
+
+// TestDocumentToolHonoursReadRoots keeps the two readers on one rule: a
+// read-only root is readable by every read-only tool, and a document
+// outside the roots is refused with the same message as the read tool.
+func TestDocumentToolHonoursReadRoots(t *testing.T) {
+	workspace := t.TempDir()
+	skillRoot := t.TempDir()
+	skillDir := filepath.Join(skillRoot, "quarterly")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	document := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+		`<w:p><w:r><w:t>Quarterly result</w:t></w:r></w:p>` +
+		`</w:body></w:document>`
+	docPath := writeDocFile(t, skillDir, "memo.docx",
+		zipBytes(t, map[string]string{"word/document.xml": document}))
+
+	confined := NewDocumentTool(executor.NewLocal(workspace), workspace)
+	res := runDocument(t, confined, pathArgs(docPath))
+	if !res.IsError || !strings.Contains(res.Content, "outside") {
+		t.Fatalf("document without roots = %+v", res)
+	}
+
+	allowed := NewDocumentToolWithReadRoots(executor.NewLocal(workspace), workspace, []string{skillRoot})
+	res = runDocument(t, allowed, pathArgs(docPath))
+	if res.IsError {
+		t.Fatalf("document with roots = %s", res.Content)
+	}
+	if !strings.Contains(res.Content, "Quarterly result") {
+		t.Fatalf("document content = %q", res.Content)
+	}
+}

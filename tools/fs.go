@@ -59,6 +59,19 @@ func NewReadToolWithExecutor(ex executor.Executor, root string) *Tool {
 	return newReadToolWith(root, ex)
 }
 
+// NewReadToolWithReadRoots returns a read tool rooted at a workspace
+// that may also read a set of extra roots outside it.
+//
+// The roots are the directories the run itself loaded — the skill
+// directories, whose SKILL.md files a model is asked to read — not an
+// arbitrary list a caller can extend from a path it was handed. They
+// are read-only: write and edit keep the workspace-only rule, and a
+// path is accepted only when it resolves (symlinks included) inside one
+// of them.
+func NewReadToolWithReadRoots(ex executor.Executor, root string, readRoots []string) *Tool {
+	return newReadToolWithRoots(root, ex, readRoots)
+}
+
 // readCacheEntry records the content identity of one read range.
 //
 // The hash is authoritative: mtime and size are kept for diagnostics
@@ -106,6 +119,10 @@ func newReadTool(root string) *Tool {
 }
 
 func newReadToolWith(root string, ex executor.Executor) *Tool {
+	return newReadToolWithRoots(root, ex, nil)
+}
+
+func newReadToolWithRoots(root string, ex executor.Executor, readRoots []string) *Tool {
 	if ex == nil {
 		ex = executor.NewLocal(root)
 	}
@@ -148,7 +165,7 @@ func newReadToolWith(root string, ex executor.Executor) *Tool {
 			if err := decodeArgs(args, &params); err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
-			path, err := resolveToolPath(root, params.Path, ex)
+			path, err := resolveToolPathWithReadRoots(root, params.Path, ex, readRoots)
 			if err != nil {
 				return Result{Content: err.Error(), IsError: true}, nil
 			}
@@ -436,6 +453,90 @@ func resolveToolPath(root, path string, ex executor.Executor) (string, error) {
 		return resolveContainerPath(root, path)
 	}
 	return resolveWorkspacePath(root, path)
+}
+
+// resolveToolPathWithReadRoots applies the containment rule with extra
+// read-only roots.
+//
+// The workspace rule answers first, so every path the plain tool accepts
+// is accepted here too. A path it refuses is accepted only when the
+// resolved path lands inside one of readRoots: the same symlink-safe
+// containment check the workspace gets, run against a second root list.
+// A remote executor ignores the extra roots — its paths live in the
+// container or on the other host, where a host directory is not a path
+// it can open — so a remote run keeps the workspace-only rule.
+func resolveToolPathWithReadRoots(root, path string, ex executor.Executor, readRoots []string) (string, error) {
+	if root == "" || len(readRoots) == 0 || executor.IsRemote(ex) {
+		return resolveToolPath(root, path, ex)
+	}
+	resolved, err := resolveToolPath(root, path, ex)
+	if err == nil {
+		return resolved, nil
+	}
+	if strings.TrimSpace(path) == "" {
+		// An empty path is not a root: never let it fall through to the
+		// read-only list.
+		return "", err
+	}
+	// The workspace message is what the caller sees when nothing matches:
+	// a read root must never turn a refusal into a different one, or a
+	// probe could tell "outside everything" from "outside the workspace".
+	if inside, ok := resolveUnderReadRoots(root, path, readRoots); ok {
+		return inside, nil
+	}
+	return "", err
+}
+
+// resolveUnderReadRoots reports whether path resolves inside one of the
+// extra read-only roots, and returns the path to hand the executor.
+//
+// The answer uses the real path on both sides, so a symlink inside a
+// skill directory that points at /etc, at the user's home or at some
+// other directory outside the roots is refused exactly like a symlink
+// leaving the workspace. A root that cannot be resolved (it is gone, or
+// it is a dangling symlink) contains nothing.
+func resolveUnderReadRoots(root, path string, readRoots []string) (string, bool) {
+	candidate := path
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(root, filepath.FromSlash(candidate))
+	}
+	absPath, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", false
+	}
+	realPath, err := resolveSymlinkPath(absPath)
+	if err != nil {
+		// A dangling symlink is refused by the workspace rule already;
+		// it is not inside a read-only root either.
+		return "", false
+	}
+	for _, extra := range readRoots {
+		if strings.TrimSpace(extra) == "" {
+			continue
+		}
+		absExtra, err := filepath.Abs(extra)
+		if err != nil {
+			continue
+		}
+		realRoot, err := filepath.EvalSymlinks(absExtra)
+		if err != nil {
+			continue
+		}
+		if withinRoot(realRoot, realPath) {
+			return absPath, true
+		}
+	}
+	return "", false
+}
+
+// withinRoot reports whether path is root or below it. Both are real
+// paths: the caller resolved the symlinks first.
+func withinRoot(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || filepath.IsAbs(rel) {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // resolveContainerPath resolves a path inside a container workspace

@@ -487,6 +487,19 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 		return nil, err
 	}
 
+	// --- skills ----------------------------------------------------
+	// Skills load before the tools are built, because the read tool is
+	// allowed to read the directories this run loaded (see
+	// skillReadRoots): a skill's instructions are advertised by location
+	// and fetched on demand, and those directories are mostly outside
+	// the workspace. The prompt templates stay below, with the rest of
+	// the prompt assembly, so a session that only lists MCP servers is
+	// not affected by them.
+	activeProfile := profile.profile()
+	skillDirs, skillNames := profileSkills(activeProfile)
+	skills := loadSkills(cfg, workdir, trust.decision.Trusted, skillDirs, skillNames)
+	r.skills = skills
+
 	// --- permissions and sandbox ----------------------------------
 	var packRules []perm.Rule
 	if packs != nil {
@@ -545,15 +558,23 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	if codeRoot == "" {
 		codeRoot = toolRoot
 	}
+	// The read tool may read the skill directories this run loaded:
+	// skill instructions are advertised by location and fetched on
+	// demand, and those directories are mostly outside the workspace.
+	// The roots are the directories the loader actually read — not the
+	// home directory, and empty for a remote executor, whose filesystem
+	// does not hold them. Write, edit and process keep the
+	// workspace-only rule.
+	skillRoots := skillReadRoots(exec, skills.dirs)
 	builtins := []*tools.Tool{
 		bashTool,
-		tools.NewReadToolWithExecutor(exec, toolRoot),
+		tools.NewReadToolWithReadRoots(exec, toolRoot, skillRoots),
 		tools.NewWriteToolWithExecutor(exec, toolRoot),
 		tools.NewEditToolWithExecutor(exec, toolRoot),
 		tools.NewGrepTool(exec, codeRoot),
 		tools.NewRepoMapTool(exec, codeRoot),
 		tools.NewApplyPatchTool(exec, codeRoot),
-		tools.NewDocumentTool(exec, toolRoot),
+		tools.NewDocumentToolWithReadRoots(exec, toolRoot, skillRoots),
 		gitkit.NewGitTool(workdir),
 		gitkit.NewCheckpointTool(checkpoints),
 	}
@@ -644,7 +665,6 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 	// --- MCP servers ---------------------------------------------
 	// The servers' tools are registered like any other tool, so the
 	// model can call them without knowing about MCP.
-	activeProfile := profile.profile()
 	var mcpSelection []string
 	var childEnv map[string]string
 	if activeProfile != nil {
@@ -674,17 +694,14 @@ func Build(ctx context.Context, opts Options) (rt *Runtime, err error) {
 			strings.Join(failed, ", "))
 	}
 
-	// --- prompt templates, project context and skills ---------------
+	// --- prompt templates and project context ----------------------
 	// The templates are markdown files that become slash commands; the
-	// context files are the project's instructions; the skills are the
-	// instructions the model loads when a task matches. All three are
-	// optional and all three are data, not code.
+	// context files are the project's instructions; the skills were
+	// loaded above, before the tools. All of them are optional and all
+	// of them are data, not code.
 	promptDirs, promptNames := profilePrompts(activeProfile)
 	prompts := loadPrompts(cfg, workdir, trust.decision.Trusted, promptDirs, promptNames)
 	r.prompts = prompts
-	skillDirs, skillNames := profileSkills(activeProfile)
-	skills := loadSkills(cfg, workdir, trust.decision.Trusted, skillDirs, skillNames)
-	r.skills = skills
 	var missingContent []string
 	for _, name := range skills.missing {
 		missingContent = append(missingContent, "skill:"+name)

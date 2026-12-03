@@ -138,6 +138,52 @@ harness -plugin-install demo@1.0.0                      # revoked.json 命中时
 - `routing.primary` / `fallbacks` / `utility_model` 越界在**加载时**报错；被 `-model`/profile 选中的最终模型
   在启动前校验；eval 子进程的隔离配置继承白名单。测试：`go test ./llm/ ./config/ -run 'Guard|Allowlist'`。
 
+## 6. 文件工具的路径边界：工作区可读写 + 已加载的 skill 目录只读（[tools/fs.go](../tools/fs.go)）
+
+文件工具不是「模型想读哪就读哪」。本地运行（以及容器/SSH 运行）的 `read` / `write` /
+`edit` / `process` 都锁在本次运行的**工作区**里：`runtime/runtime.go` 先算
+`toolRoot := toolRootFor(exec, workdir)`，越界路径得到
+`path … is outside the delegated workspace …`（PR #38）。这是对的，但它和「skill 渐进披露」
+撞在一起：系统提示只给出 skill 的 `<location>`，模型必须用 `read` 去打开 `SKILL.md`
+（[docs/prompts-and-skills.md](prompts-and-skills.md)），而 skill 目录大多在工作区外——
+`~/.harness/skills`、`~/.agents/skills`、工作区上级的 `.agents/skills`、profile/pack 指定的
+目录（[skills/dirs.go](../skills/dirs.go)）。结果 #38 之后本地运行**所有全局 skill 和 pack
+skill 都读不到**。R5-1 的修法是给**只读工具**加一组额外根，而不是把规则放松：
+
+| 工具 | 可读 | 可写 |
+|---|---|---|
+| `read` | 工作区 + 本次**实际加载成功**的 skill 目录 | — |
+| `document`（只读，共用同一解析函数） | 同上 | — |
+| `write` / `edit` | 工作区 | 工作区 |
+| `grep` / `repo_map` / `apply_patch` | 工作区（代码根） | 工作区 |
+| `process` | — | 工作区 |
+
+- **额外根是什么**：`runtime/skills.go` 里 `skillSetup.dirs`——**真正产出了 skill 的那些目录**。
+  没加载到 skill 的目录不进去；一个 skill 都没加载的 profile 目录也不进去；`$HOME` 本身、
+  `~/.harness` 配置目录、被信任决策挡掉的**项目** skill 目录同样不进去。所以它不等于
+  「把整个家目录放开」，也不等于「把 skill 搜索路径全放开」。
+- **怎么传**：`loadSkills` 在工具构建**之前**执行（`runtime/runtime.go` 的 skills 小节），
+  `skillReadRoots(exec, skills.dirs)` 把它交给 `tools.NewReadToolWithReadRoots` 与
+  `tools.NewDocumentToolWithReadRoots`。空列表时这两个构造器与旧行为完全一致。
+- **符号链接**：额外根走的是工作区**同一套** `resolveWorkspacePath` / `resolveSymlinkPath`
+  规则——先 `EvalSymlinks` 解析真实路径，再 `filepath.Rel` 判断包含。skill 目录里放一个指向
+  `/etc`、`$HOME` 或任何其他位置的软链，照样被拒；软链指回根内则和普通文件一样可读。
+  容器/SSH 执行器仍用词法包含（宿主的软链说明不了远端文件系统）。
+- **远程执行器（docker/ssh）维持现状**：skill 文件在**宿主机**上，而 `read` 的字节来自
+  执行器（容器里或远端主机）。R5-1 **不**给远程运行加额外根——那等于让工具绕过执行器去读
+  第二个文件系统；也没有把 skill 拷进容器。因此远程运行的 skill 依然「系统提示里有位置、
+  `read` 打不开」，与本条修复前一致，只是现在写进了文档而不是静默失败。
+- **边界（本层不管什么）**：`bash` 仍然能写到工作区外（`echo > /tmp/x`），#38 与 R5-1 都只
+  约束**文件工具**。进程级边界由权限层与 OS 沙箱负责（[permissions.md](permissions.md)）；
+  需要更强约束时打开沙箱，而不是指望路径解析。
+- **没覆盖（同一张卡里不扩）**：子代理的 `read` 仍只根在它自己的委派工作区
+  （[runtime/subagents.go](../runtime/subagents.go) 用 `tools.NewReadToolAt(workspace)`），
+  而子代理的 system prompt 继承父运行、含 `<available_skills>` —— 子代理读 skill 仍会被
+  工作区规则拒绝，这是已知缺口。`mcp-serve` 的 **resources** 层仍走 `ResolveToolPath` 的
+  工作区规则（skill 在 MCP 里以 **prompts** 暴露，服务端自己读 SKILL.md，不经 resources）。
+- **实测**：`go test ./tools/ -run 'ReadRoots|WorkspaceOnlyRule|HonoursReadRoots'`、
+  `go test ./runtime/ -run Skill`。修复前 skill 目录读不到、修复后可读，两次输出见 PR 报告。
+
 ## 还没做（写清楚，不假装有）
 
 - ~~吊销列表与防回滚~~：已实现（见第 4 节）。仍未做：吊销列表的**签名来源**（本地文件由
