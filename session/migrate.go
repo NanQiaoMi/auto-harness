@@ -71,11 +71,15 @@ func (s *Session) migrateLegacy() error {
 	if info, statErr := os.Stat(s.Path); statErr == nil {
 		perm = info.Mode().Perm()
 	}
-	// The model and the display name live in the v1 meta record only, so
-	// they have to be recorded as entries or a reloaded session loses
-	// them (and the session list stops showing them).
-	s.preserveMeta()
-	data, err := s.treeBytes()
+	// The rewrite is built on a copy of the tree. The model and the display
+	// name live in the v1 meta record only, so they have to be added as
+	// entries; building on a copy keeps a rewrite that fails from leaving
+	// those entries (or anything else) in the live tree, which has to match
+	// the file the caller can still read. The copy joins the session only
+	// after the rename.
+	tree := s.tree.clone()
+	tree.preserveMeta(s.Meta)
+	data, err := tree.fileBytes()
 	if err != nil {
 		return notMigrated(id, "", err)
 	}
@@ -86,6 +90,7 @@ func (s *Session) migrateLegacy() error {
 	if err := replaceFileAtomic(s.Path, data, perm); err != nil {
 		return notMigrated(id, ", the v1 copy is at "+filepath.Base(backup), err)
 	}
+	s.tree = tree
 	s.legacy = false
 	return nil
 }
@@ -98,13 +103,15 @@ func notMigrated(id, detail string, cause error) error {
 		id, detail, cause)
 }
 
-// preserveMeta records the metadata that only the v1 meta record holds
-// as tree entries, so a migrated session keeps its model and its name.
-// The v1 meta record is gone after the rewrite; without these entries a
-// reload would report no model and the session list would show no name.
-func (s *Session) preserveMeta() {
+// preserveMeta records the metadata that only the v1 meta record holds as
+// tree entries, so a migrated session keeps its model and its name. The v1
+// meta record is gone after the rewrite; without these entries a reload
+// would report no model and the session list would show no name.
+//
+// It runs on the migration's copy of the tree, never on the live one.
+func (t *Tree) preserveMeta(meta Meta) {
 	hasModel, hasName := false, false
-	for _, e := range s.tree.Entries() {
+	for _, e := range t.Entries() {
 		switch e.Type {
 		case EntryModelChange:
 			hasModel = hasModel || e.Model != ""
@@ -112,18 +119,39 @@ func (s *Session) preserveMeta() {
 			hasName = hasName || e.Name != ""
 		}
 	}
-	if s.Meta.Model != "" && !hasModel {
-		s.tree.Append(&Entry{Type: EntryModelChange, Model: s.Meta.Model})
+	if meta.Model != "" && !hasModel {
+		t.Append(&Entry{Type: EntryModelChange, Model: meta.Model})
 	}
-	if s.Meta.Name != "" && !hasName {
-		s.tree.Append(&Entry{Type: EntrySessionInfo, Name: s.Meta.Name})
+	if meta.Name != "" && !hasName {
+		t.Append(&Entry{Type: EntrySessionInfo, Name: meta.Name})
 	}
 }
 
-// treeBytes encodes the in-memory tree in the file format: the header
-// line followed by every entry in append order.
-func (s *Session) treeBytes() ([]byte, error) {
-	h := s.tree.Header()
+// clone returns a copy of the tree that shares its entries but can be
+// extended without touching the original. The migration builds the new file
+// content from a clone, so a rewrite that fails leaves the live tree exactly
+// as the unchanged file describes it.
+func (t *Tree) clone() *Tree {
+	c := &Tree{
+		header:   t.header,
+		entries:  make(map[string]*Entry, len(t.entries)),
+		order:    append([]string(nil), t.order...),
+		leafID:   t.leafID,
+		children: make(map[string][]string, len(t.children)),
+	}
+	for id, e := range t.entries {
+		c.entries[id] = e
+	}
+	for id, kids := range t.children {
+		c.children[id] = append([]string(nil), kids...)
+	}
+	return c
+}
+
+// fileBytes encodes the tree in the file format: the header line followed
+// by every entry in append order.
+func (t *Tree) fileBytes() ([]byte, error) {
+	h := t.header
 	h.Version = VersionTree
 	var buf bytes.Buffer
 	header, err := json.Marshal(h)
@@ -132,7 +160,7 @@ func (s *Session) treeBytes() ([]byte, error) {
 	}
 	buf.Write(header)
 	buf.WriteByte('\n')
-	for _, e := range s.tree.Entries() {
+	for _, e := range t.Entries() {
 		data, err := marshalEntry(e)
 		if err != nil {
 			return nil, err

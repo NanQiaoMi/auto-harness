@@ -208,15 +208,14 @@ func (t *Tree) BranchMessages(fromID string) []llm.Message {
 // AddBranchSummary appends a summary of the abandoned branch to the
 // current branch, so the context of the left-behind path reaches the
 // model (pi's BranchSummaryEntry).
+//
+// The summary is recorded through appendEntry like every other entry, so
+// a v1 session is migrated before the entry exists in memory.
 func (s *Session) AddBranchSummary(fromID, summary string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := &Entry{Type: EntryBranchSummary, FromID: fromID, Summary: summary}
-	s.tree.Append(e)
-	if err := s.writeRecord(e); err != nil {
-		return err
-	}
-	return nil
+	return s.appendEntry(e)
 }
 
 // SetLeaf moves the session's current position to an entry, starting a
@@ -228,12 +227,26 @@ func (s *Session) AddBranchSummary(fromID, summary string) error {
 func (s *Session) SetLeaf(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Resolve the target before anything else: an unknown entry is a caller
+	// mistake, and it must not rewrite a v1 file on its way to that error.
+	if id != "" {
+		if _, ok := s.tree.Entry(id); !ok {
+			return fmt.Errorf("session: no such entry %q", id)
+		}
+	}
+	// Then make the file writable. Both the leaf move and the pointer entry
+	// change memory, and a failed migration has to leave neither behind.
+	if err := s.ensureWritable(); err != nil {
+		return err
+	}
+	// The lookup above proved the entry exists, so this cannot fail; it is
+	// kept because moving the leaf is the tree operation this method is
+	// about.
 	if err := s.tree.SetLeaf(id); err != nil {
 		return err
 	}
 	e := &Entry{Type: EntryLeafPointer, LeafID: id, ParentID: id}
-	s.tree.Append(e)
-	if err := s.writeRecord(e); err != nil {
+	if err := s.appendWritableEntry(e); err != nil {
 		return err
 	}
 	s.Messages = s.tree.Messages()
@@ -318,6 +331,9 @@ func (s *Session) Branch() []*Entry {
 // The compaction entry joins the branch, so the model context after a
 // reload is the summary plus the retained messages — the original
 // messages stay in the file.
+//
+// A v1 session is migrated first, like every other write: the entry must
+// not reach the in-memory tree before the file can hold it.
 func (s *Session) Compaction(summary, firstKeptEntryID string, tokensBefore int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -327,9 +343,5 @@ func (s *Session) Compaction(summary, firstKeptEntryID string, tokensBefore int)
 		FirstKeptEntryID: firstKeptEntryID,
 		TokensBefore:     tokensBefore,
 	}
-	s.tree.Append(e)
-	if err := s.writeRecord(e); err != nil {
-		return err
-	}
-	return nil
+	return s.appendEntry(e)
 }

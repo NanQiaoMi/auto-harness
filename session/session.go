@@ -125,17 +125,13 @@ func newSession(dir, model, parentSession, name string) (*Session, error) {
 	// Record the starting model as an entry so a resumed session
 	// knows which model it was using.
 	if model != "" {
-		e := &Entry{Type: EntryModelChange, Model: model}
-		s.tree.Append(e)
-		if err := s.writeRecord(e); err != nil {
+		if err := s.appendEntry(&Entry{Type: EntryModelChange, Model: model}); err != nil {
 			s.Close()
 			return nil, err
 		}
 	}
 	if name != "" {
-		e := &Entry{Type: EntrySessionInfo, Name: name}
-		s.tree.Append(e)
-		if err := s.writeRecord(e); err != nil {
+		if err := s.appendEntry(&Entry{Type: EntrySessionInfo, Name: name}); err != nil {
 			s.Close()
 			return nil, err
 		}
@@ -366,6 +362,11 @@ func (s *Session) open(create bool) error {
 }
 
 // writeRecord writes one JSONL line.
+//
+// The file has to be open already: a session loaded from v1 has no handle
+// until ensureWritable migrates it. Every ordinary writer goes through
+// appendEntry, which runs ensureWritable first; the one bare call is Fork's
+// copy loop, which writes entries into the file it has just created.
 func (s *Session) writeRecord(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -373,6 +374,39 @@ func (s *Session) writeRecord(v any) error {
 	}
 	_, err = s.file.Write(append(data, '\n'))
 	return err
+}
+
+// appendEntry is the one write path of the session file.
+//
+// The order it fixes is the invariant every writer relies on: make the file
+// writable (a v1 transcript is migrated here), change the in-memory tree,
+// and only then append the record. A migration that fails therefore leaves
+// the tree and the leaf exactly as they were, rather than an in-memory entry
+// the file does not have — which is what a writer that reached for
+// writeRecord directly produced.
+//
+// Callers hold s.mu.
+func (s *Session) appendEntry(e *Entry) error {
+	if s.tree == nil {
+		return fmt.Errorf("session: no tree")
+	}
+	if err := s.ensureWritable(); err != nil {
+		return err
+	}
+	return s.appendWritableEntry(e)
+}
+
+// appendWritableEntry adds an entry to the tree and writes it.
+//
+// It exists for the one writer that has to change the tree between the two
+// steps — SetLeaf moves the leaf before the pointer entry is written — so
+// that writer calls ensureWritable itself and then this. Every other writer
+// uses appendEntry.
+//
+// Callers hold s.mu and have already run ensureWritable.
+func (s *Session) appendWritableEntry(e *Entry) error {
+	s.tree.Append(e)
+	return s.writeRecord(e)
 }
 
 // Append adds messages to the current branch and persists them.
@@ -383,6 +417,10 @@ func (s *Session) writeRecord(v any) error {
 func (s *Session) Append(msgs ...llm.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Fail before the first side effect: persistImages writes blobs into the
+	// session directory, which a session that cannot be written should not
+	// start doing. Every entry is still written through appendEntry, which
+	// repeats the check for the entries after the first.
 	if err := s.ensureWritable(); err != nil {
 		return err
 	}
@@ -393,8 +431,7 @@ func (s *Session) Append(msgs ...llm.Message) error {
 			return err
 		}
 		e := &Entry{Type: EntryMessage, Message: &m}
-		s.tree.Append(e)
-		if err := s.writeRecord(e); err != nil {
+		if err := s.appendEntry(e); err != nil {
 			return err
 		}
 		s.Messages = append(s.Messages, m)
@@ -418,15 +455,15 @@ func (s *Session) SetModel(model string) {
 	if s.Meta.Model == model {
 		return
 	}
-	s.Meta.Model = model
 	e := &Entry{Type: EntryModelChange, Model: model}
-	if err := s.ensureWritable(); err != nil {
+	// The write comes first so a session whose file cannot be written keeps
+	// reporting the model the file actually holds. SetModel has no error to
+	// return, so a failure stays silent here; the next successful write
+	// records the change.
+	if err := s.appendEntry(e); err != nil {
 		return
 	}
-	s.tree.Append(e)
-	if err := s.writeRecord(e); err != nil {
-		return
-	}
+	s.Meta.Model = model
 }
 
 // SetName assigns a display name to the session, recorded as an entry
@@ -434,12 +471,8 @@ func (s *Session) SetModel(model string) {
 func (s *Session) SetName(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.ensureWritable(); err != nil {
-		return err
-	}
 	e := &Entry{Type: EntrySessionInfo, Name: name}
-	s.tree.Append(e)
-	if err := s.writeRecord(e); err != nil {
+	if err := s.appendEntry(e); err != nil {
 		return err
 	}
 	s.Meta.Name = name
@@ -459,15 +492,8 @@ func (s *Session) SetTodos(items []todo.Item) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tree == nil {
-		return fmt.Errorf("session: no tree")
-	}
-	if err := s.ensureWritable(); err != nil {
-		return err
-	}
 	e := &Entry{Type: EntryTodo, Todos: append([]todo.Item(nil), normalized...)}
-	s.tree.Append(e)
-	return s.writeRecord(e)
+	return s.appendEntry(e)
 }
 
 // Todos returns the task plan snapshot for the current branch.
