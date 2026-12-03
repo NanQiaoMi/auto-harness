@@ -111,16 +111,48 @@ unknown keys (ignored): approval
 |---|---|
 | header 带 `version: 2` | 当前树形格式 |
 | header 没有 `version` | 当前树形格式（兼容早期只写 header 的构建） |
-| header 带 `version: 1` | v1 线性格式，`kind` 记录，在内存里迁移成树 |
-| 首行是 `kind` 记录、没有 header | v1 线性格式文件 |
+| header 带 `version: 1` | v1 线性格式，`kind` 记录，读入时在内存里迁移成树，首次追加前改写文件 |
+| 首行是 `kind` 记录、没有 header | v1 线性格式文件，同上 |
 | header 的 `version > 2` | 拒绝：`this session is from a newer harness` |
 
 - header 必须是第一条记录：中途再出现一个 header 会静默重置已经读到的树，所以现在直接
   报错。
 - 树形会话里混进 `kind` 记录同样报错，而不是丢掉其中一种读法能读到的内容。
-- `Load` 只读：**不改写任何现有会话文件**。老文件被读进来后，内存里是当前树形结构；
-  后续追加仍然走 `Append`，行为与以前一致。
+- `Load` 只读：**读取时不改写任何现有会话文件**。v1 文件被读进来后，内存里就是当前树形
+  结构；写回磁盘发生在第一次追加之前，见下一节。
 - 新会话用 `session.VersionTree` 写 header，`Fork` 出来的会话同理。
+
+### v1 在首次追加前迁移成树格式并留 `.v1.bak` 备份
+
+从前 `Append` 直接把树 entry 追加到 v1 文件末尾，于是同一个文件里前半段是 `kind` 记录、
+后半段是 `type` entry，第二次 `Load` 就报 `line N: entry before header`，整个会话打不开。
+现在迁移发生在**第一次写之前**（`Append` / `SetModel` / `SetName` / `SetTodos` 都会先走
+`session.ensureWritable`），`Load` 依旧只读：只是打开看一眼、或者 `-list-sessions` 的
+会话，文件保持原样。
+
+重写顺序与 `harness config migrate` 一致：
+
+1. 先把迁移前的原文备份成 `<id>.jsonl.v1.bak`：`O_EXCL` 创建并 `fsync`，已有备份不会被
+   覆盖，重复迁移退到带时间戳的名字（`.v1.bak.<stamp>-<n>`）；
+2. 把整棵树（header + 按追加顺序的全部 entry，header 的 `version` 写 2）写入**同目录**的
+   临时文件 `.<id>.jsonl.migrate-*`，`fsync` 后 `chmod` 回原文件权限；
+3. `rename` 覆盖原文件——只有这一步会动会话文件，`rename` 是原子的，之后顺手 `fsync`
+   目录项；
+4. 以追加模式打开原文件，`Append` 再照常写新 entry。
+
+v1 meta 记录里的 `model`、`name`、`parent_session` 会被补成 `model_change` /
+`session_info` entry 和 header 字段，所以迁移后重新加载仍然能拿到模型和名字（否则会话
+列表里这两项会消失）。
+
+失败路径：备份、临时文件、`fsync`、`rename` 任一步出错，或者在 `Load` 之后文件大小变了
+（说明别的进程写过它，重写会丢掉那条记录），迁移**不做任何替换**——原文件逐字节不变、
+临时文件删除、会话仍然可读，但此后每次写都返回带原因的错误：
+
+```
+session <id>: not writable: the v1 transcript was not migrated, the file is unchanged: <cause>
+```
+
+不会留下「一半 v1 一半树」的半写文件；要重来，重新 `Load` 即可。
 
 ## 兼容与回滚
 
@@ -130,6 +162,8 @@ unknown keys (ignored): approval
 - 只有「版本比当前构建更高」的文件会被拒绝，这正是想要的：拒绝发生在用户升级了 harness、
   后来又降级的时候，而不是误伤存量配置。
 - 会话文件同理：v2 的 header 形状没有变。
+- 回滚一份被迁移过的 v1 会话：`<id>.jsonl.v1.bak` 就是迁移前的原文，把它覆盖回
+  `<id>.jsonl` 即可（每次迁移在备份名没被占用时只生成一份，不会被后一次迁移覆盖）。
 
 ## 测试
 
@@ -141,4 +175,7 @@ go test ./cmd/harness/ -count=1 -run 'Config(Migrate|Command)'
 
 `config/version_test.go` 覆盖版本识别、只读迁移、迁移备份、幂等、dry-run 和更高版本拒绝；
 `session/version_test.go` 覆盖三种可接受的首行、更高版本拒绝、header 顺序与混用记录；
+`session/migrate_test.go` 覆盖 v1（有无 `version: 1` header 两种）在首次追加时迁移成树、
+消息顺序、`.v1.bak` 内容等于迁移前原文，以及只读目录下迁移失败时原文件不变、追加报错；
+`session/migrate_atomic_test.go` 用注入失败的 `rename` 覆盖替换的最后一步；
 `cmd/harness/config_cli_test.go` 覆盖 `migrate` 的备份、默认路径、dry-run 和拒绝路径。

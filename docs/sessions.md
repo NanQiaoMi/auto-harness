@@ -37,4 +37,6 @@ use /tree <index> to switch to a branch
 
 会话文件格式（v2）在 pi 的格式基础上做了简化：entry 类型有 `message` / `model_change` /
 `compaction` / `branch_summary` / `session_info`，外加一个 `leaf_pointer` 记录当前所在
-分支的位置（重载会话时能回到你正在走的那条分支）。旧的 v1 线性格式在加载时自动迁移。
+分支的位置（重载会话时能回到你正在走的那条分支）。旧的 v1 线性格式在加载时迁移成树
+（内存里），并在**首次追加前**写回文件、留下 `<id>.jsonl.v1.bak` 备份（细节见
+[config.md](config.md)）。
