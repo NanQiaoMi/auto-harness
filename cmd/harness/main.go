@@ -193,6 +193,7 @@ func main() {
 		evalKeep         = flag.Bool("eval-keep", false, "keep temporary eval workspaces for inspection")
 		evalUserConfig   = flag.Bool("eval-user-config", false, "use the user's harness config in eval child runs")
 		evalVerify       = flag.Bool("eval-verify", false, "enable auto-detected verification in eval child runs")
+		evalTraces       = flag.String("eval-traces", "failed", "which runs keep their event stream beside the report: failed, all or none")
 	)
 	var imageFlags stringSliceFlag
 	flag.Var(&imageFlags, "image", "attach an image file (repeatable; PNG, JPEG, WebP, GIF)")
@@ -274,6 +275,7 @@ func main() {
 			Keep:          *evalKeep,
 			UseUserConfig: *evalUserConfig,
 			Verify:        *evalVerify,
+			Traces:        *evalTraces,
 		})
 		if err != nil {
 			fatal(err)

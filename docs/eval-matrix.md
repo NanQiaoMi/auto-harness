@@ -58,7 +58,8 @@ JSON（`eval-matrix.json`）：
  "summary":{"suites":5,"tasks":50,"passed":35,"pass_rate":0.7,
             "held_out_tasks":5,"held_out_pass_rate":0.6,"cost_usd":1.8},
  "tasks":[{"task_id":"fix-parse","suite":"coding","runs":3,"passed":2,"failed":1,
-           "pass_rate":0.667,"failed_run_ids":["eval-fix-parse-2"]}],
+           "pass_rate":0.667,"failed_run_ids":["eval-fix-parse-2"],
+           "failed_traces":{"eval-fix-parse-2":"traces/coding/eval-fix-parse-2.jsonl"}}],
  "gate":{"passed":true,"baseline_pass_rate":0.68,"current_pass_rate":0.7,"problems":[]}}
 ```
 
@@ -69,6 +70,13 @@ JSON（`eval-matrix.json`）：
 `run_id` 也是可选字段：单次重复的 id 形如 `eval-<task>-<n>`，工作流任务直接把它传给
 `harness workflow run -run-id`，于是报告、工作流状态目录和轨迹用同一个名字；每个任务把
 **失败那次**的 id 收进 `failed_run_ids`，这就是「报告 → 具体轨迹」的那一跳。
+
+轨迹本身（R6-9 起）：矩阵把每个套件失败运行的事件流存到
+`<报告目录>/traces/<套件>/<run_id>.jsonl`——按套件分目录，因为不同 pack 里同 id 的任务
+`run_id` 相同，放一起会互相覆盖。路径记在 `tasks[].failed_traces`（`run_id → 路径`，相对
+矩阵报告所在目录），写盘前已脱敏。`-traces failed|all|none` 控制存哪些，默认 `failed`；
+`harness skill draft --from-report eval-matrix.json --failed` 直接读这些路径，不用再给
+`--trace-dir`。闭环全流程见 [skill-drafts/README.md](skill-drafts/README.md)。
 
 Markdown（`-markdown`）是一张表 + 门结论，适合贴进 PR。
 

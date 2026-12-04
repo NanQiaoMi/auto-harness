@@ -130,6 +130,8 @@ func RunMatrix(ctx context.Context, opts MatrixOptions) (*MatrixReport, error) {
 		GeneratedAt:   opts.Now().UTC().Format(time.RFC3339),
 	}
 	var suiteReports []*Report
+	traceRoot, traceBase := matrixTraceRoot(opts)
+	traceDirs := map[string]bool{}
 	for _, suite := range suites {
 		entry := MatrixEntry{Name: suite.Name, Dir: suite.Dir}
 		suiteOpts := opts.SuiteOptions
@@ -138,6 +140,12 @@ func RunMatrix(ctx context.Context, opts MatrixOptions) (*MatrixReport, error) {
 		// output, and a per-suite file would only be a copy.
 		suiteOpts.ReportPath = ""
 		suiteOpts.MarkdownPath = ""
+		// Kept traces go under one directory per suite: two suites may
+		// hold a task with the same id, and their run ids would collide.
+		if traceRoot != "" {
+			suiteOpts.TraceDir = filepath.Join(traceRoot, uniqueTraceSegment(suite.Name, traceDirs))
+			suiteOpts.TraceBase = traceBase
+		}
 		// A pack suite needs the pack active, or the child run has none of
 		// its profile, skills or permission rules. The layout says which.
 		packDir := filepath.Dir(suite.Dir)
@@ -494,4 +502,47 @@ func matrixMarkdown(report *MatrixReport) string {
 		}
 	}
 	return b.String()
+}
+
+// matrixTraceRoot returns where a matrix keeps its suites' traces and the
+// directory their recorded paths are relative to. Both are empty when no
+// trace is kept.
+func matrixTraceRoot(opts MatrixOptions) (root, base string) {
+	mode, err := ParseTraceMode(string(opts.SuiteOptions.TraceMode))
+	if err != nil || mode == TraceNone {
+		// An invalid mode is reported by the first suite's RunSuite.
+		return "", ""
+	}
+	root, base = opts.SuiteOptions.TraceDir, opts.SuiteOptions.TraceBase
+	if report := strings.TrimSpace(opts.ReportPath); report != "" {
+		if base == "" {
+			base = filepath.Dir(report)
+		}
+		if root == "" {
+			root = filepath.Join(filepath.Dir(report), "traces")
+		}
+	}
+	return root, base
+}
+
+// uniqueTraceSegment turns a suite name into one directory name, unique
+// among the ones already used.
+func uniqueTraceSegment(name string, used map[string]bool) string {
+	segment := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			return r
+		}
+		return '-'
+	}, name)
+	segment = strings.Trim(segment, ".-")
+	if segment == "" {
+		segment = "suite"
+	}
+	candidate := segment
+	for n := 2; used[candidate]; n++ {
+		candidate = fmt.Sprintf("%s-%d", segment, n)
+	}
+	used[candidate] = true
+	return candidate
 }

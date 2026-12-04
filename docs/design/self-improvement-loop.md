@@ -1,6 +1,6 @@
 # 设计文档：自我改进闭环（评测失败 → skill 草案 → 人工审 → 回归对比）
 
-> 状态：**已拍板（2026-12-03）：采用方案 C**，§8 四个问题均按建议定；执行见 [roadmap-v3 R6-3 ~ R6-5](../roadmap-v3.md)（roadmap-v3 §8 第 1 项）；**PR1（R6-3，`eval compare`）已实施**，见 §6
+> 状态：**已实施（R6-3 ~ R6-5、R6-9）**：方案 C 于 2026-12-03 拍板，§8 四个问题均按建议定；`eval compare`（R6-3）、`skill draft --from-report`（R6-4）、评测保存失败轨迹（R6-9）、目录约定与文档（R6-5）都已落地，见 §6。**需要真实 key 的闭环实验尚未跑**（依赖 R1-2）
 > 日期：2026-12-02　作者：lead
 > 前置：[eval-matrix.md](../eval-matrix.md)、[self-authoring.md](../self-authoring.md)、[eval-baseline.md](../eval-baseline.md)
 
@@ -106,8 +106,9 @@ target_tasks:
 | PR | 内容 | 验收 |
 |---|---|---|
 | 1 ✅ 已实施（R6-3，2026-12-03） | `eval compare --per-task`（纯计算 + 退出码）；报告补可选 `run_id` / `failed_run_ids` / 矩阵 `tasks` 明细 | 两份夹具报告的翻转表正确；`regressed>0` 时退出码 1 |
-| 2 | `skill draft --from-report --failed`（批量、带 provenance） | 3 个失败任务生成 3 份草案；缺 run_id 时拒绝生成；草案不落安装目录（测试断言） |
-| 3 | 文档 + `docs/skill-drafts/` 目录约定 + README/roadmap 勾选 | `docs/` 链接可达；`docs/verification-status.md` 记录"需要真实 key 的对比尚未跑" |
+| 2 ✅ 已实施（R6-4，#57） | `skill draft --from-report --failed`（批量、带 provenance） | 3 个失败任务生成 3 份草案；缺 run_id 时拒绝生成；草案不落安装目录（测试断言） |
+| 2b ✅ 已实施（R6-9） | `eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告（`trace_path` / `failed_traces`，可选字段） | 一过一挂只存 1 份；`skill draft --from-report` 不加参数端到端可用；假密钥被替换；矩阵同 id 任务不互相覆盖；`-traces none` 不写 |
+| 3 ✅ 已实施（R6-5） | 文档 + `docs/skill-drafts/` 目录约定 + README/roadmap 勾选 | `docs/` 链接可达；`docs/verification-status.md` 记录"需要真实 key 的对比尚未跑" |
 
 PR1 的落地细节（证据见 `eval/compare_test.go`、`cmd/harness/eval_compare_test.go`、
 `docs/eval-matrix.md` 的 `eval compare` 一节）：
@@ -122,6 +123,10 @@ PR1 的落地细节（证据见 `eval/compare_test.go`、`cmd/harness/eval_compa
   `--gate` 在该情形下 fail-closed（退出码 1），不给「没数据就算通过」的口子。
 - **未验证**：一次真实「基线 → 改 → 复测」的对比仍需要 provider key（R1-2），本 PR 只证明
   离线可验的部分。
+
+PR2 落地后发现缺一环：评测会删掉每次运行的临时工作区，报告里只有 `run_id`，草案找不到
+轨迹。R6-9 补上：子进程的事件流本来就在内存里（用来算统计），失败的那几次脱敏后写到报告旁，
+默认只存失败的，不加报告就不存。§2 表里「单任务 JSON 报告，含轨迹」在此之前并不成立。
 
 第 2、3 步之后才能做真正的闭环实验：跑一次基线 → 按草案人工改 → 再跑 → `compare`。这一步需要 provider key（R1-2），**未就绪前保持"未验证"**。
 

@@ -32,6 +32,7 @@
 | 每 pack 5 任务 M10 | 25 个 pack 任务全部通过定义校验与 fixture 存在断言 |
 | 离线基线 + CI 门 M10 | `docs/eval-baseline.json`；本机复现 `-gate` 退出码 0 |
 | 榜单 / skill 草案 M11 | `eval board` 排序、`skill draft` 从轨迹生成草案（含注入安全断言） |
+| 失败轨迹保存 R6-9 | 假 harness 一过一挂只存 1 份、路径进报告；`-traces all/none`、无报告不写；假密钥与 `password=` 被替换且每行仍是合法 JSON；矩阵两套件同 id 任务各存一份，`skill draft --from-report` 只靠记录路径生成 2 份草案。`go test ./eval/ -run 'Trace\|RedactStream' ./skilldraft/ -run Recorded`；Windows 上这些用例因假 harness 是 sh 脚本而跳过 |
 | pack 发现 M11 | `pack index packs` → 5 条；`pack search` 排序/过滤/json |
 | 平台可移植 M12 | `ShellFor` 三种平台；envprobe Windows 假环境；沙箱缺失时三处如实标注 |
 | 性能基线 M12 | `scripts/bench.sh` 12 项实测记录；3000 文件 `repo_map`/`grep` 守卫（0.74s） |
@@ -65,7 +66,7 @@
 | 审计日志远端汇聚 | 按大小轮转与跨文件验链已内建；远端 sink 未做 |
 | 工作流循环/迭代语义 | 引擎刻意只做 DAG；迭代写在 agent 步里 |
 | 多租户、配额、TLS | serve 是单进程单用户服务，前置网关负责这些 |
-| 自我改进闭环（R4） | **已有设计文档**（[design/self-improvement-loop.md](design/self-improvement-loop.md)），仅在 R1-2 有真实基线后才有意义 |
+| 自我改进闭环实验（R4） | 工具链已落地（R6-3 ~ R6-5、R6-9：`eval compare`、`skill draft --from-report`、失败轨迹保存，流程见 [skill-drafts/README.md](skill-drafts/README.md)）；**需要真实 key 的「基线 → 按草案改 → 复测 → compare」实验尚未跑**，依赖 R1-2 |
 
 > 已从本表移出的两项（2026-12-02 完成）：**A2A 协议与角色化多 agent**（M7 落地：`message/send`、`message/stream`、按步切 profile）；**出网策略覆盖 MCP 与插件子进程**（R2-2：MCP 四层校验 + 插件代理环境 + doctor 如实标注平台能力）。
 

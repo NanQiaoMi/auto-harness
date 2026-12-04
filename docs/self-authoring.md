@@ -80,6 +80,20 @@ new（写清单） → test（跑 cases） → install（原子换入，失败�
 | 更新把好工具弄坏 | 先测后换；换入失败回滚备份 |
 | 装完的工具绕过沙箱 | 默认 ask；文档明说；需要强隔离的场景写进程插件（可用 `-sandbox-plugins`） |
 
+## 从评测失败到 skill 草案
+
+`tool_forge` 是模型在会话里造工具；另一条路是从**评测失败**里提炼 skill，由人把关：
+
+```bash
+harness eval matrix -root packs -report out/before.json      # 失败轨迹自动存到 out/traces/
+harness skill draft --from-report out/before.json --failed   # 每个失败任务一份草案
+# 人审 docs/skill-drafts/<slug>/SKILL.md，有用的手动搬进 skill 目录，然后复测：
+harness eval compare out/before.json out/after.json --per-task --gate
+```
+
+草案永远不会自动安装，守卫拒绝写进任何 skill 目录。目录约定与审草案的要点见
+[skill-drafts/README.md](skill-drafts/README.md)。
+
 ## 已知边界
 
 - **不打包程序**：清单只是引用一个 argv（PATH 上的程序或绝对路径）。要随包分发脚本，

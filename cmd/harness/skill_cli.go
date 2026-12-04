@@ -28,16 +28,19 @@ draft --from-report options:
                         a passing task has no failure to write a procedure for)
   --trace-dir <dir>     where to look for a failed run's event stream, as
                         <dir>/<run_id>.jsonl or <dir>/<run_id>/*.jsonl
-                        (repeatable; <report dir>/traces and <report dir>/runs
+                        (repeatable; searched after any path the report
+                        records; <report dir>/traces and <report dir>/runs
                         are always searched too)
   --out <dir>           drafts root (default docs/skill-drafts)
   --max-steps <n>       cap the step list (default 12)
 
 The draft repeats what the run did: the tools it called, the commands that
-finished successfully, and the request that started it. A report does not carry
-a trace path — eval deletes each run's temporary workspace — so save a run's
-event stream next to the report as traces/<run_id>.jsonl or pass --trace-dir;
-a failed task without a trace is reported and skipped, not guessed at.
+finished successfully, and the request that started it. eval keeps each failed
+run's event stream beside its report and records the path (failed_traces,
+trace_path), so a report from a current harness needs no other flag. An older
+report carries no path: save a run's stream next to it as traces/<run_id>.jsonl
+or pass --trace-dir. A failed task without a trace is reported and skipped, not
+guessed at.
 
 Nothing is installed by either form: there is no install switch, a draft never
 lands in a skill directory, and moving a reviewed draft into ~/.harness/skills

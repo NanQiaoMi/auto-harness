@@ -95,3 +95,16 @@ func TestEvalBoardCommand(t *testing.T) {
 		t.Fatal("a missing report must fail")
 	}
 }
+
+func TestParseMatrixArgsTraces(t *testing.T) {
+	opts, err := parseMatrixArgs([]string{"-traces", "all"})
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if opts.SuiteOptions.TraceMode != "all" {
+		t.Fatalf("trace mode = %q", opts.SuiteOptions.TraceMode)
+	}
+	if _, err := parseMatrixArgs([]string{"-traces", "some"}); err == nil {
+		t.Fatal("an unknown trace mode must fail")
+	}
+}
