@@ -44,20 +44,38 @@ func Fork(src *Session, opts ForkOptions) (*Session, error) {
 		return nil, err
 	}
 
+	// Everything the fork needs from the source tree is copied while the
+	// source lock is held. The tree's maps are written by Append and the
+	// other session writers under that lock, so walking the tree after
+	// releasing it would race with them (and can crash the process with
+	// "concurrent map read and map write"). The file I/O below works on
+	// the copies only.
+	//
+	// Only entries that carry conversation context are copied; the
+	// metadata entries (model change, leaf pointer) belong to the source
+	// session. The plan is metadata too, so the snapshot that applied at
+	// the fork point is taken separately.
 	src.mu.Lock()
 	tree := src.tree
-	leaf := src.tree.leafID
 	model := src.Meta.Model
-	src.mu.Unlock()
-
 	// The fork point: the given entry, or the current leaf.
 	forkAt := opts.AtEntryID
 	if forkAt == "" {
-		forkAt = leaf
+		forkAt = tree.leafID
 	}
 	if _, ok := tree.Entry(forkAt); !ok {
+		src.mu.Unlock()
 		return nil, fmt.Errorf("session: cannot fork at unknown entry %q", forkAt)
 	}
+	var branch []Entry
+	for _, e := range tree.Path(forkAt) {
+		switch e.Type {
+		case EntryMessage, EntryCompaction, EntryBranchSummary:
+			branch = append(branch, *e)
+		}
+	}
+	todos := tree.TodosAt(forkAt)
+	src.mu.Unlock()
 
 	if opts.Model == "" {
 		opts.Model = model
@@ -82,26 +100,16 @@ func Fork(src *Session, opts ForkOptions) (*Session, error) {
 	// Copy the branch up to the fork point. Clearing the parent ID
 	// before appending makes Append chain the copies into the same
 	// shape as the source branch.
-	//
-	// Only entries that carry conversation context are copied; the
-	// metadata entries (model change, leaf pointer) belong to the
-	// source session.
-	for _, e := range tree.Path(forkAt) {
-		switch e.Type {
-		case EntryMessage, EntryCompaction, EntryBranchSummary:
-		default:
-			continue
-		}
-		cp := *e
+	for i := range branch {
+		cp := branch[i]
 		cp.ParentID = ""
 		newTree.Append(&cp)
 	}
 
-	// The plan is metadata, so the branch copy above does not see it.
-	// Carry the snapshot that applied at the fork point into the new
+	// Carry the plan snapshot that applied at the fork point into the new
 	// session; the next todo update writes a fresh snapshot.
-	if items := tree.TodosAt(forkAt); len(items) > 0 {
-		newTree.Append(&Entry{Type: EntryTodo, Todos: items})
+	if len(todos) > 0 {
+		newTree.Append(&Entry{Type: EntryTodo, Todos: todos})
 	}
 
 	dst := &Session{

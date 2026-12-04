@@ -424,15 +424,21 @@ func (a *Agent) SubmitWithImages(ctx context.Context, text string, images []llm.
 	if text == "" && len(images) == 0 {
 		return false, fmt.Errorf("agent: an empty message cannot be submitted")
 	}
+	// Checking for a live run and claiming the run for this call happen in
+	// one critical section. Two concurrent Submits on an idle agent would
+	// otherwise both see it idle and start two runs over the same history.
 	a.mu.Lock()
 	if a.running {
 		a.queued = append(a.queued, queuedInput{text: text, images: cloneImages(images)})
 		a.mu.Unlock()
 		return true, nil
 	}
+	a.running = true
 	a.mu.Unlock()
 
-	_, err = a.RunWithImages(ctx, text, images)
+	// The flag is already raised, so call the body directly; run lowers
+	// it when the run ends.
+	_, err = a.run(ctx, text, images)
 	return false, err
 }
 
@@ -545,7 +551,8 @@ func (a *Agent) RunWithImages(ctx context.Context, input string, images []llm.Im
 
 // run is the body of Run.
 //
-// The running flag is raised by Run and lowered here, because only this
+// The running flag is raised by Run (or by Submit, under the same lock
+// as its idle check) and lowered here, because only this
 // function knows when the queue is empty: the check and the clear happen
 // in one critical section, so a message queued concurrently is either
 // drained by this run or seen by a caller that then starts the next one.

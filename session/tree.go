@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
@@ -427,15 +428,16 @@ func (t *Tree) Ancestors(id string) []string {
 }
 
 // entryCounter makes entry IDs unique within a process; the random part
-// keeps them unique across processes.
-var entryCounter struct {
-	n uint32
-}
+// keeps them unique across processes. It is shared by every tree, and
+// different sessions (or a fork and its source) append concurrently, so
+// it is advanced atomically: a lost increment could hand two entries the
+// same ID.
+var entryCounter atomic.Uint32
 
 // newEntryID returns a short unique entry ID.
 func newEntryID() string {
-	entryCounter.n++
-	return fmt.Sprintf("%08x%04x", entryCounter.n, uint32(time.Now().UnixNano()&0xffff))
+	n := entryCounter.Add(1)
+	return fmt.Sprintf("%08x%04x", n, uint32(time.Now().UnixNano()&0xffff))
 }
 
 // DescribeEntry returns a short human-readable label for an entry, used
