@@ -53,14 +53,15 @@
 | R5-3 | ✅ 已合入 | #44 + #49 | v1 会话在**任何**写入前迁移成树格式，留 `.v1.bak`；第一轮只覆盖了 `Append` 等四个入口，`SetLeaf`/`Compaction`/`AddBranchSummary` 由 R5-4 补齐 |
 | R5-4 | ✅ 已合入 | #49 | 所有写入口统一走 `appendEntry`；迁移改用副本构建，失败时内存与磁盘都不变 |
 | R5-5 | ✅ 已合入 | #48 | 子代理沿用父代理的 skill 只读根（remote 仍不放开）；顺带收紧「目录必须有 skill 注册才成为只读根」 |
-| R6-1 | 🔄 PR 中 | 见 PR | 已测：典型 3–5 个插件热启动 25–256ms < 300ms，R2-8 关闭；数据见 `docs/design/plugin-load-parallel.md` §8 |
+| R6-1 | ✅ 已合入 | #59 | 已测：典型 3–5 个插件热启动 25–256ms < 300ms，R2-8 关闭；数据见 `docs/design/plugin-load-parallel.md` §8 |
 | R6-2 | ✅ 已合入 | #52 | 版本号收成 `version.Version`；`v0.3.0` tag 待所有者打 |
 | R6-3 | ✅ 已合入 | #55 | `harness eval compare` 逐任务翻转表 + `--gate` |
-| R6-4 | 🔄 PR 中 | #57 | `skill draft --from-report --failed`；评测报告不保存轨迹，端到端要补一张卡 |
-| R6-5 | ⏳ 待做 | — | R4-PR3：文档与 `docs/skill-drafts/` 约定（依赖 R6-4） |
-| R6-6 | 🔄 部分合入 | #53 | 会话 ID 撞车已修（#53）；审计轮转并发（R6-6b）待做 |
-| R6-7 | 🔄 进行中 | #54、#56 | 清单已重写（#54：106 条 / 24 包）；夹具第一批 36 条在 #56；其余按根因拆 PR |
-| R6-8 | 🔄 PR 中 | #58 | （新增）`agent.Submit` 并发起两次 run、`session.Fork` 与写入的数据竞争；两个 CLI 盲审发现，先写复现测试再修 |
+| R6-4 | ✅ 已合入 | #57 | `skill draft --from-report --failed`；评测报告不保存轨迹，端到端由 R6-9 补上 |
+| R6-5 | 🔄 PR 中 | 随 R6-9 | R4-PR3：文档与 `docs/skill-drafts/` 约定 |
+| R6-6 | ✅ 已合入 | #53、#60 | 会话 ID 撞车已修（#53）；审计轮转在 Windows 上用 `FILE_SHARE_DELETE` 打开（R6-6b，#60） |
+| R6-7 | 🔄 进行中 | #54、#56 | 清单已重写（#54：106 条 / 24 包）；夹具第一批 36 条已合入（#56）；其余按根因拆 PR |
+| R6-8 | ✅ 已合入 | #58 | （新增）`agent.Submit` 并发起两次 run、`session.Fork` 与写入的数据竞争；两个 CLI 盲审发现，先写复现测试再修 |
+| R6-9 | 🔄 PR 中 | — | （新增）`eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告；`-traces failed\|all\|none` |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 

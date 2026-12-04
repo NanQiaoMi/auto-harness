@@ -30,6 +30,9 @@ matrix options:
   -repeats <n>       override each task's repeat count
   -filter <text>     keep matching task ids, names, suites, domains or tags
   -keep              keep temporary eval workspaces
+  -traces <mode>     which runs keep their event stream under
+                     <report dir>/traces/<suite>/: failed (default), all
+                     or none
   -verify            enable auto-detected verification in child runs
   -user-config       use the user's harness config in child runs
 
@@ -164,6 +167,16 @@ func parseMatrixArgs(args []string) (eval.MatrixOptions, error) {
 			opts.SuiteOptions.Filter = raw
 		case arg == "-keep":
 			opts.SuiteOptions.KeepWorkspace = true
+		case arg == "-traces":
+			raw, err := value(arg)
+			if err != nil {
+				return opts, err
+			}
+			mode, err := eval.ParseTraceMode(raw)
+			if err != nil {
+				return opts, err
+			}
+			opts.SuiteOptions.TraceMode = mode
 		case arg == "-verify":
 			opts.SuiteOptions.Verify = true
 		case arg == "-user-config":

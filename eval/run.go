@@ -74,6 +74,20 @@ type Options struct {
 	ModelAllowlist []string
 	// Out receives progress lines. It defaults to stderr.
 	Out io.Writer
+	// TraceMode says which runs keep their event stream on disk:
+	// TraceFailed (the default when empty), TraceAll or TraceNone. A kept
+	// stream is what `harness skill draft --from-report` reads.
+	TraceMode TraceMode
+	// TraceDir is where the streams are written, one <run_id>.jsonl per
+	// run. Empty means <dir of ReportPath>/traces; with no ReportPath
+	// either, nothing is written, because there is no report to find
+	// them from.
+	TraceDir string
+	// TraceBase is the directory trace paths in the report are relative
+	// to. Empty means the directory of ReportPath. A matrix sets both
+	// TraceDir and TraceBase for its suites, whose own ReportPath is
+	// empty.
+	TraceBase string
 }
 
 // CheckResult is one assertion's outcome.
@@ -135,8 +149,12 @@ type RunResult struct {
 	CacheSavingsKnown bool      `json:"cache_savings_known,omitempty"`
 	DurationMS        int64     `json:"duration_ms"`
 	Workspace         string    `json:"workspace,omitempty"`
-	Error             string    `json:"error,omitempty"`
-	Stderr            string    `json:"stderr,omitempty"`
+	// TracePath is the run's event stream, relative to the report's
+	// directory (absolute when the report has none). Optional: empty when
+	// the run's trace was not kept, and absent from older reports.
+	TracePath string `json:"trace_path,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Stderr    string `json:"stderr,omitempty"`
 }
 
 // TaskSummary aggregates the repetitions of one task.
@@ -155,6 +173,10 @@ type TaskSummary struct {
 	// and empty when every repetition passed, or in reports written before
 	// the field existed.
 	FailedRunIDs []string `json:"failed_run_ids,omitempty"`
+	// FailedTraces maps a failed run id to its kept event stream, with the
+	// same relative path as RunResult.TracePath. A matrix report carries no
+	// runs[], so this is where its traces are named. Optional.
+	FailedTraces map[string]string `json:"failed_traces,omitempty"`
 	// HeldOut marks a task that is reported separately from the gate.
 	HeldOut          bool    `json:"held_out,omitempty"`
 	AvgTurns         float64 `json:"avg_turns"`
@@ -225,6 +247,8 @@ type runner struct {
 	opts Options
 	out  io.Writer
 	mu   sync.Mutex
+	// traces writes kept event streams; nil when none are kept.
+	traces *traceWriter
 }
 
 // RunSuite discovers, runs and reports a suite.
@@ -285,7 +309,11 @@ func RunSuite(ctx context.Context, opts Options) (*Report, error) {
 		}
 	}
 
-	r := &runner{opts: opts, out: opts.Out}
+	traces, err := newTraceWriter(opts)
+	if err != nil {
+		return nil, err
+	}
+	r := &runner{opts: opts, out: opts.Out, traces: traces}
 	results := make([]RunResult, len(jobs))
 	semaphore := make(chan struct{}, opts.Parallel)
 	var wait sync.WaitGroup
@@ -514,6 +542,11 @@ func (r *runner) runOne(ctx context.Context, task Task, repeat int) (result RunR
 	if stats.Malformed > 0 {
 		result.Error = joinError(result.Error, fmt.Sprintf("%d malformed JSON record(s) on stdout", stats.Malformed))
 		result.Success = false
+	}
+	// A workflow task's stdout is the workflow's step events, not an agent
+	// event stream, so there is no trace of the agent to keep here.
+	if strings.TrimSpace(task.Workflow) == "" {
+		r.keepTrace(&result, stdout.Bytes())
 	}
 	return result
 }
@@ -1083,6 +1116,12 @@ func buildReport(tasks []Task, results []RunResult, opts Options) *Report {
 			// can name the exact runs, not just the task.
 			if result.RunID != "" {
 				summary.FailedRunIDs = append(summary.FailedRunIDs, result.RunID)
+				if result.TracePath != "" {
+					if summary.FailedTraces == nil {
+						summary.FailedTraces = map[string]string{}
+					}
+					summary.FailedTraces[result.RunID] = result.TracePath
+				}
 			}
 		}
 		if result.TimedOut {

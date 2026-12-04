@@ -466,3 +466,73 @@ func TestFromReportPicksTheUsableTraceInARunDirectory(t *testing.T) {
 		t.Fatalf("drafts = %+v", result.Drafts)
 	}
 }
+
+// TestFromReportPrefersTheRecordedTracePath reads the trace a report records
+// (R6-9) even where the run-id search would not look, and falls back to the
+// search when the recorded file is gone.
+func TestFromReportPrefersTheRecordedTracePath(t *testing.T) {
+	recorded := failedTask("fix-parse", "Fix JSON parse error", "coding", "eval-fix-parse-1")
+	recorded["failed_traces"] = map[string]string{"eval-fix-parse-1": "kept/coding/eval-fix-parse-1.jsonl"}
+	report := matrixFixture([]map[string]any{recorded}, nil)
+	reportPath, dir := fixtureRepo(t, report, nil)
+	writeFile(t, filepath.Join(dir, "kept", "coding", "eval-fix-parse-1.jsonl"), failingTrace)
+
+	result, err := FromReport(ReportOptions{
+		ReportPath: reportPath,
+		OutDir:     filepath.Join(dir, "drafts"),
+		RepoRoot:   dir,
+		Now:        fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("draft: %v", err)
+	}
+	if len(result.Drafts) != 1 {
+		t.Fatalf("drafts = %+v, skipped = %+v", result.Drafts, result.Skipped)
+	}
+	want := filepath.Join(dir, "kept", "coding", "eval-fix-parse-1.jsonl")
+	if result.Drafts[0].Trace != want {
+		t.Fatalf("trace = %q, want %q", result.Drafts[0].Trace, want)
+	}
+
+	// A recorded path that no longer exists falls back to the search.
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "traces", "eval-fix-parse-1.jsonl"), failingTrace)
+	result, err = FromReport(ReportOptions{
+		ReportPath: reportPath,
+		OutDir:     filepath.Join(dir, "drafts-2"),
+		RepoRoot:   dir,
+		Now:        fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("draft after the move: %v", err)
+	}
+	if len(result.Drafts) != 1 || result.Drafts[0].Trace != filepath.Join(dir, "traces", "eval-fix-parse-1.jsonl") {
+		t.Fatalf("fallback drafts = %+v, skipped = %+v", result.Drafts, result.Skipped)
+	}
+}
+
+// TestFromReportReadsRunTracePath takes the path from runs[].trace_path when
+// the task row records none.
+func TestFromReportReadsRunTracePath(t *testing.T) {
+	task := failedTask("fix-parse", "", "coding")
+	report := matrixFixture([]map[string]any{task}, []map[string]any{{
+		"task_id": "fix-parse", "suite": "coding", "run_id": "eval-fix-parse-1",
+		"repeat": 1, "success": false, "trace_path": "elsewhere/run.jsonl",
+	}})
+	reportPath, dir := fixtureRepo(t, report, nil)
+	writeFile(t, filepath.Join(dir, "elsewhere", "run.jsonl"), failingTrace)
+	result, err := FromReport(ReportOptions{
+		ReportPath: reportPath,
+		OutDir:     filepath.Join(dir, "drafts"),
+		RepoRoot:   dir,
+		Now:        fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("draft: %v", err)
+	}
+	if len(result.Drafts) != 1 || result.Drafts[0].Trace != filepath.Join(dir, "elsewhere", "run.jsonl") {
+		t.Fatalf("drafts = %+v, skipped = %+v", result.Drafts, result.Skipped)
+	}
+}

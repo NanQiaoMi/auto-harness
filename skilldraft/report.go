@@ -23,9 +23,10 @@ type ReportOptions struct {
 	// <OutDir>/<slug>/SKILL.md. Empty means DefaultDraftsDir.
 	OutDir string
 	// TraceDirs are the directories searched for a failed run's event
-	// stream, in the order given. The report's own directory is searched
-	// too (traces/ and runs/), because a report does not carry a trace
-	// path: see the note on FromReport.
+	// stream, in the order given, after any path the report records. The
+	// report's own directory is searched too (traces/ and runs/), because a
+	// report written before R6-9 carries no trace path: see the note on
+	// FromReport.
 	TraceDirs []string
 	// HomeDir and RepoRoot override the install directories the guard
 	// knows about. Empty means "read the system's home directory" and
@@ -90,8 +91,11 @@ type ReportResult struct {
 //
 // The report is the index, not the evidence: it names the failed run ids, and
 // `eval` deletes each run's temporary workspace (the session log lives under
-// it and is named after the session, not the run), so a report written today
-// carries no trace path. A trace is therefore looked up by run id —
+// it and is named after the session, not the run). Since R6-9, eval keeps the
+// failed runs' event streams beside the report and records each one's path
+// (failed_traces on a task, trace_path on a run, relative to the report's
+// directory); a recorded path that exists is read first. Otherwise — an older
+// report, or a stream moved elsewhere — a trace is looked up by run id —
 // <run_id>.jsonl, <run_id>/trace.jsonl, <run_id>/events.jsonl, or the first
 // JSONL inside <run_id>/ — under the caller's trace directories, then under
 // <report dir>/traces and <report dir>/runs. A failed task whose trace cannot
@@ -176,7 +180,8 @@ func FromReport(opts ReportOptions) (ReportResult, error) {
 			})
 			continue
 		}
-		draft, trace, runID, failure := draftFromRuns(task, runIDs, roots, opts)
+		recorded := report.recordedTraces(task, filepath.Dir(opts.ReportPath))
+		draft, trace, runID, failure := draftFromRuns(task, runIDs, recorded, roots, opts)
 		if failure != nil {
 			result.Skipped = append(result.Skipped, ReportSkip{Task: key, Reason: failure.Error()})
 			continue
@@ -289,6 +294,9 @@ type reportTask struct {
 	Passed       int      `json:"passed"`
 	Failed       int      `json:"failed"`
 	FailedRunIDs []string `json:"failed_run_ids"`
+	// FailedTraces maps a failed run id to the event stream eval kept for
+	// it, relative to the report's directory (R6-9). Older reports lack it.
+	FailedTraces map[string]string `json:"failed_traces"`
 }
 
 type reportRun struct {
@@ -297,6 +305,9 @@ type reportRun struct {
 	RunID   string `json:"run_id"`
 	Repeat  int    `json:"repeat"`
 	Success bool   `json:"success"`
+	// TracePath is where eval kept the run's event stream, relative to the
+	// report's directory (R6-9). Older reports lack it.
+	TracePath string `json:"trace_path"`
 }
 
 // loadEvalReport reads a report and insists on per-task detail.
@@ -383,6 +394,34 @@ func (r *reportFile) failedRunIDs(task reportTask) []string {
 	return ids
 }
 
+// recordedTraces maps a task's failed run ids to the trace paths the report
+// records, resolved against the report's directory. A report written before
+// R6-9 records none, and the run-id search is all there is.
+func (r *reportFile) recordedTraces(task reportTask, reportDir string) map[string]string {
+	recorded := map[string]string{}
+	add := func(runID, path string) {
+		runID, path = strings.TrimSpace(runID), strings.TrimSpace(path)
+		if runID == "" || path == "" || recorded[runID] != "" {
+			return
+		}
+		path = filepath.FromSlash(path)
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(reportDir, path)
+		}
+		recorded[runID] = path
+	}
+	for runID, path := range task.FailedTraces {
+		add(runID, path)
+	}
+	for _, run := range r.Runs {
+		if run.Success || !sameTask(run.TaskID, run.Suite, task) {
+			continue
+		}
+		add(run.RunID, run.TracePath)
+	}
+	return recorded
+}
+
 // sameTask matches a run to its task summary.
 func sameTask(taskID, suite string, task reportTask) bool {
 	if taskID != task.TaskID {
@@ -435,11 +474,16 @@ func reportTraceRoots(opts ReportOptions) []string {
 // are tried in order too, because a run directory can hold more than one
 // JSONL (a session log and a workflow event log, for instance) and only one of
 // them is an agent trace.
-func draftFromRuns(task reportTask, runIDs, roots []string, opts ReportOptions) (Draft, string, string, error) {
+func draftFromRuns(task reportTask, runIDs []string, recorded map[string]string, roots []string, opts ReportOptions) (Draft, string, string, error) {
 	var problems []string
 	found := false
 	for _, runID := range runIDs {
 		candidates := findTraces(roots, runID)
+		// The path the report recorded is the run's own stream: try it
+		// before anything the search turned up.
+		if path := recorded[runID]; path != "" && isFile(path) {
+			candidates = append([]string{path}, removePath(candidates, path)...)
+		}
 		if len(candidates) == 0 {
 			problems = append(problems, fmt.Sprintf("%s: no event stream", runID))
 			continue
@@ -461,6 +505,18 @@ func draftFromRuns(task reportTask, runIDs, roots []string, opts ReportOptions) 
 			strings.Join(runIDs, ", "), strings.Join(roots, ", "))
 	}
 	return Draft{}, "", "", fmt.Errorf("unusable trace: %s", detail)
+}
+
+// removePath drops path from paths, comparing cleaned forms.
+func removePath(paths []string, path string) []string {
+	clean := filepath.Clean(path)
+	out := paths[:0:0]
+	for _, candidate := range paths {
+		if filepath.Clean(candidate) != clean {
+			out = append(out, candidate)
+		}
+	}
+	return out
 }
 
 // draftFromFile reads one candidate and turns it into a draft.

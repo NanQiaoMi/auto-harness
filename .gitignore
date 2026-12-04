@@ -3,3 +3,5 @@ dist/
 *.test
 *.out
 /harness
+# eval keeps failed runs' event streams beside the report (R6-9)
+/traces/

@@ -47,6 +47,8 @@ pack eval options:
   -repeats <n>          override each task's repeat count
   -filter <text>        keep matching task ids, names or tags
   -keep                 keep temporary eval workspaces
+  -traces <mode>        which runs keep their event stream under
+                        <report dir>/traces/: failed (default), all or none
   -user-config          use the user's harness config in child runs
   -verify               enable auto-detected verification in child runs
 `
@@ -234,6 +236,7 @@ func runPackEval(args []string) (int, error) {
 	keep := flags.Bool("keep", false, "keep temporary eval workspaces")
 	useUserConfig := flags.Bool("user-config", false, "use the user's harness config in child runs")
 	verify := flags.Bool("verify", false, "enable auto-detected verification in child runs")
+	traces := flags.String("traces", "failed", "which runs keep their event stream: failed, all or none")
 	if err := flags.Parse(args); err != nil {
 		return 1, err
 	}
@@ -272,6 +275,7 @@ func runPackEval(args []string) (int, error) {
 		Keep:          *keep,
 		UseUserConfig: *useUserConfig,
 		Verify:        *verify,
+		Traces:        *traces,
 		ExtraArgs:     []string{"-pack", p.Dir},
 	})
 }

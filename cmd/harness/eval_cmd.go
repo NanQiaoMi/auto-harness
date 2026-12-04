@@ -21,7 +21,9 @@ type evalSuiteFlags struct {
 	Keep          bool
 	UseUserConfig bool
 	Verify        bool
-	ExtraArgs     []string
+	// Traces is the -traces value: failed (default), all or none.
+	Traces    string
+	ExtraArgs []string
 }
 
 // runEvalSuite runs an eval suite and returns a process exit code.
@@ -34,7 +36,12 @@ func runEvalSuite(cfg *config.Config, flags evalSuiteFlags) (int, error) {
 	if cfg != nil {
 		judgeModel = cfg.Routing.Utility()
 	}
+	traceMode, err := eval.ParseTraceMode(flags.Traces)
+	if err != nil {
+		return 1, err
+	}
 	report, err := eval.RunSuite(context.Background(), eval.Options{
+		TraceMode:      traceMode,
 		Dir:            flags.Dir,
 		ReportPath:     flags.Report,
 		MarkdownPath:   flags.Markdown,
