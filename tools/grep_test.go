@@ -100,6 +100,7 @@ func TestGrepGoFallbackContextAndLimit(t *testing.T) {
 }
 
 func TestGrepRipgrepJSON(t *testing.T) {
+	requirePOSIXShell(t, "rg")
 	root := testGrepWorkspace(t)
 	installFakeBinary(t, "rg", `#!/bin/sh
 cat <<'EOF'
@@ -121,6 +122,7 @@ EOF
 }
 
 func TestGrepTextBackend(t *testing.T) {
+	requirePOSIXShell(t, "grep")
 	root := testGrepWorkspace(t)
 	installFakeBinary(t, "grep", `#!/bin/sh
 cat <<'EOF'

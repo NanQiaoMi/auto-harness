@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +10,20 @@ import (
 	"github.com/NanQiaoMi/auto-harness/config"
 )
 
+// requirePOSIXShell skips a test whose verification command is a POSIX shell
+// one-liner. runCommand hands the command to the platform shell, which is
+// cmd.exe on Windows: printf, tr, sleep and `;` with `exit` do not exist
+// there, so the command would exercise the "shell said no" path instead of
+// output bounding, timeouts or exit codes.
+func requirePOSIXShell(t *testing.T, commands string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("needs a POSIX shell to run %s; Windows runs verification commands through cmd.exe", commands)
+	}
+}
+
 func TestRunCommandsReportsEveryResult(t *testing.T) {
+	requirePOSIXShell(t, "printf and `echo …; exit 3`")
 	commands := []config.VerificationCommand{
 		{Name: "ok", Command: "printf ok", TimeoutSeconds: 5},
 		{Name: "bad", Command: "echo boom; exit 3", TimeoutSeconds: 5},
@@ -33,6 +47,7 @@ func TestRunCommandsReportsEveryResult(t *testing.T) {
 }
 
 func TestRunCommandsTimesOut(t *testing.T) {
+	requirePOSIXShell(t, "sleep")
 	started := time.Now()
 	results, passed := runCommands(context.Background(), []config.VerificationCommand{{
 		Name: "slow", Command: "sleep 5", TimeoutSeconds: 1,
@@ -52,6 +67,7 @@ func TestRunCommandsTimesOut(t *testing.T) {
 }
 
 func TestRunCommandsBoundsOutput(t *testing.T) {
+	requirePOSIXShell(t, "printf and tr")
 	command := "printf '%010000d' 0 | tr '0' 'x'; exit 1"
 	results, passed := runCommands(context.Background(), []config.VerificationCommand{{
 		Name: "noisy", Command: command, TimeoutSeconds: 10,

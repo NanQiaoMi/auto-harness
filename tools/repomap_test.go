@@ -109,6 +109,7 @@ func TestRepoMapPathAndBudget(t *testing.T) {
 }
 
 func TestRepoMapCtagsBackend(t *testing.T) {
+	requirePOSIXShell(t, "ctags")
 	root := testRepoTree(t)
 	installFakeBinary(t, "ctags", `#!/bin/sh
 cat <<'EOF'
@@ -131,6 +132,7 @@ EOF
 }
 
 func TestRepoMapRipgrepBackend(t *testing.T) {
+	requirePOSIXShell(t, "rg")
 	root := testRepoTree(t)
 	installFakeBinary(t, "rg", `#!/bin/sh
 cat <<'EOF'

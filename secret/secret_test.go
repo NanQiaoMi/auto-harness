@@ -3,6 +3,7 @@ package secret
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -39,6 +40,13 @@ func TestResolveFile(t *testing.T) {
 }
 
 func TestResolveCommand(t *testing.T) {
+	// The resolver runs the command through /bin/sh (resolveCommand in
+	// secret.go), so the fixture is a POSIX shell one-liner. Windows has
+	// no /bin/sh; the command is reported as unrunnable instead of
+	// resolved, which is not what this test asserts.
+	if runtime.GOOS == "windows" {
+		t.Skip("secret://cmd runs its command through /bin/sh; Windows has no POSIX shell")
+	}
 	value, err := Resolve("secret://cmd/printf cmd-secret-value")
 	if err != nil {
 		t.Fatalf("resolve: %v", err)

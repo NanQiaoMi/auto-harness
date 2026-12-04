@@ -55,9 +55,24 @@ func TestCheckDocumentsWarnsWithoutPDFTools(t *testing.T) {
 	}
 }
 
+// discoveredBinaryName is the file name a stub needs to be visible to
+// exec.LookPath on this platform. Windows resolves only names carrying an
+// extension listed in PATHEXT, so the extensionless stub that stands in
+// for an installed tool on POSIX is invisible there; the real poppler
+// build ships pdftotext.exe for the same reason.
+//
+// The stub is never executed, only probed, so the name is the whole
+// difference between the two platforms.
+func discoveredBinaryName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
 func TestCheckDocumentsReportsPartialTools(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "pdftotext"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, discoveredBinaryName("pdftotext")), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
@@ -70,7 +85,7 @@ func TestCheckDocumentsReportsPartialTools(t *testing.T) {
 func TestCheckDocumentsReportsAvailableTools(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"pdftotext", "pdftoppm"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, discoveredBinaryName(name)), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}

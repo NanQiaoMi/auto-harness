@@ -6,9 +6,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// requirePOSIXShell skips a test whose fixture needs a POSIX shell: the
+// fake harness it spawns instead of the real binary is a #!/bin/sh script.
+// Windows runs child processes through cmd.exe, so the script cannot stand
+// in for the harness there and the run fails before any check executes.
+func requirePOSIXShell(t *testing.T, what string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("needs a POSIX shell: %s is a #!/bin/sh script; Windows runs child processes through cmd.exe", what)
+	}
+}
 
 const fakeHarness = `#!/bin/sh
 cat <<'JSON'
@@ -59,6 +71,7 @@ func writeSuite(t *testing.T, task map[string]any, fixture map[string]string) st
 }
 
 func TestRunSuitePassesAndWritesReports(t *testing.T) {
+	requirePOSIXShell(t, "the fake harness")
 	root := writeSuite(t, map[string]any{
 		"schema_version": 1,
 		"id":             "smoke",
@@ -235,6 +248,7 @@ func TestParseStreamCollectsUsageAndSettlement(t *testing.T) {
 }
 
 func TestExtraArgsReachChildRuns(t *testing.T) {
+	requirePOSIXShell(t, "the fake harness")
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
 	script := `#!/bin/sh

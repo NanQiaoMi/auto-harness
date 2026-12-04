@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -19,6 +20,14 @@ import (
 func TestWorkflowTaskRunsOffline(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the harness binary; skipped in -short")
+	}
+	// The fixture workflow runs `printf … > artifact.txt` and `grep -q`,
+	// and checks of type "command" run through the harness's platform
+	// shell. Windows has cmd.exe, where neither command exists, so the
+	// run would fail on the fixture rather than on the wiring this test
+	// is about.
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX shell: the workflow fixture runs printf and grep through the harness shell")
 	}
 	moduleRoot, err := filepath.Abs("..")
 	if err != nil {
