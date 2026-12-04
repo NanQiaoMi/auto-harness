@@ -11,6 +11,11 @@
 // instructions for a model, and a generated instruction file that lands in the
 // skill directory without review is a way to teach the model something nobody
 // read.
+//
+// FromTrace drafts one finished run. FromReport is the batch entry point: it
+// reads an eval report, finds the trace of every failed task, and writes one
+// draft per failure with the provenance a later regression comparison needs.
+// Both write files only under a drafts directory; neither installs anything.
 package skilldraft
 
 import (
@@ -54,6 +59,30 @@ type Draft struct {
 	Records int
 	// DraftedAt is the generation timestamp.
 	DraftedAt time.Time
+	// GeneratedFrom is the batch provenance: the report, the pack, the task
+	// and the run this draft came from. It is nil for a single-trace draft,
+	// which writes the old frontmatter unchanged.
+	GeneratedFrom *GeneratedFrom
+	// TargetTasks is the task set this draft is meant to improve. It is
+	// inferred from the report and meant to be edited by hand.
+	TargetTasks []string
+}
+
+// GeneratedFrom is where a batch draft came from.
+//
+// The tuple is the evidence trail: anyone holding the draft can open the
+// report, find the run and read the trace the draft was written from.
+type GeneratedFrom struct {
+	// Pack is the suite (pack) the task belongs to.
+	Pack string
+	// Task is the task id inside that pack.
+	Task string
+	// RunID names the failed repetition.
+	RunID string
+	// Report is the report path as the caller spelled it.
+	Report string
+	// GeneratedAt is the generation timestamp.
+	GeneratedAt time.Time
 }
 
 // record is the subset of a trace record this package reads.
@@ -195,6 +224,26 @@ func (d Draft) Markdown() string {
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "name: %s\n", d.Name)
 	fmt.Fprintf(&b, "description: %s\n", strings.TrimSpace(d.Description))
+	if g := d.GeneratedFrom; g != nil {
+		// The provenance block is the design document's contract (§4.1).
+		// The harness's frontmatter parser reads flat fields only, so these
+		// nested fields make the file unloadable as a skill until a human
+		// flattens or drops them; the draft notes say so.
+		b.WriteString("generated_from:\n")
+		fmt.Fprintf(&b, "  pack: %s\n", yamlScalar(g.Pack))
+		fmt.Fprintf(&b, "  task: %s\n", yamlScalar(g.Task))
+		fmt.Fprintf(&b, "  run_id: %s\n", yamlScalar(g.RunID))
+		fmt.Fprintf(&b, "  report: %s\n", yamlScalar(g.Report))
+		fmt.Fprintf(&b, "  generated_at: %q\n", g.GeneratedAt.UTC().Format(time.RFC3339))
+		if len(d.TargetTasks) == 0 {
+			b.WriteString("target_tasks: []\n")
+		} else {
+			b.WriteString("target_tasks:\n")
+			for _, task := range d.TargetTasks {
+				fmt.Fprintf(&b, "  - %s\n", yamlScalar(task))
+			}
+		}
+	}
 	b.WriteString("---\n")
 	fmt.Fprintf(&b, "# %s\n\n", d.Title)
 	fmt.Fprintf(&b, "> Drafted from a run trace (%d records) on %s. Review it before installing:\n"+
@@ -349,6 +398,26 @@ func clip(text string, limit int) string {
 		return text
 	}
 	return text[:limit] + "…"
+}
+
+// yamlSafe is the shape of a scalar that needs no quoting: a plain value in
+// the frontmatter would otherwise be read as a mapping or a sequence.
+var yamlSafe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+
+// yamlScalar quotes a value only when a plain scalar would be ambiguous.
+//
+// The harness's frontmatter reader cuts a line at its first colon, so a
+// quoted value is the safe form for anything with punctuation, a leading
+// dash or a leading quote.
+func yamlScalar(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return `""`
+	}
+	if yamlSafe.MatchString(value) {
+		return value
+	}
+	return fmt.Sprintf("%q", value)
 }
 
 // containsString reports membership.
