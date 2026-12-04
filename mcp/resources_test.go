@@ -337,3 +337,61 @@ func TestReadResourceResultExtractImages(t *testing.T) {
 		t.Errorf("text = %q", text)
 	}
 }
+
+// TestResourceURIRoundTripsWindowsPaths checks the drive-letter form. A
+// Windows path rendered as file://C:/... reads C: as a host, which
+// resources/read refuses, so a client could not read back the URI the
+// server listed. RFC 8089 puts the drive in the path: file:///C:/...
+func TestResourceURIRoundTripsWindowsPaths(t *testing.T) {
+	cases := []struct {
+		name string
+		path string
+		uri  string
+		back string
+	}{
+		{"drive", `C:\Users\me\notes.md`, "file:///C:/Users/me/notes.md", "C:/Users/me/notes.md"},
+		{"lower drive", `d:\w\a b.txt`, "file:///d:/w/a%20b.txt", "d:/w/a b.txt"},
+		{"container path", "/workspace/README.md", "file:///workspace/README.md", "/workspace/README.md"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			uri := resourceURIFor("windows", tc.path)
+			if uri != tc.uri {
+				t.Fatalf("resourceURIFor = %q, want %q", uri, tc.uri)
+			}
+			back, err := parseResourceURIFor("windows", uri)
+			if err != nil {
+				t.Fatalf("parse %q: %v", uri, err)
+			}
+			if back != tc.back {
+				t.Fatalf("parse %q = %q, want %q", uri, back, tc.back)
+			}
+		})
+	}
+
+	// The legacy form the server used to list still reads back.
+	back, err := parseResourceURIFor("windows", "file://C:/Users/me/notes.md")
+	if err != nil || back != "C:/Users/me/notes.md" {
+		t.Fatalf("legacy form = %q, %v", back, err)
+	}
+	// A real host is still refused.
+	if _, err := parseResourceURIFor("windows", "file://server/share/x"); err == nil {
+		t.Fatal("a host-named URI was accepted")
+	}
+}
+
+// TestResourceURIKeepsPOSIXPathsVerbatim checks that the drive rule is
+// Windows-only: on a POSIX host /C:/x is an ordinary absolute path and
+// file://C:/x still names a host.
+func TestResourceURIKeepsPOSIXPathsVerbatim(t *testing.T) {
+	back, err := parseResourceURIFor("linux", "file:///C:/x")
+	if err != nil || back != "/C:/x" {
+		t.Fatalf("posix /C:/x = %q, %v", back, err)
+	}
+	if _, err := parseResourceURIFor("linux", "file://C:/x"); err == nil {
+		t.Fatal("posix accepted a host-named URI")
+	}
+	if uri := resourceURIFor("linux", "/home/me/a.md"); uri != "file:///home/me/a.md" {
+		t.Fatalf("posix uri = %q", uri)
+	}
+}
