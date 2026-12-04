@@ -131,6 +131,12 @@ func translateHelperPath(root, value string) string {
 // test binary's helper.
 func dockerShim(t *testing.T, root string) string {
 	t.Helper()
+	// The shim is a #!/bin/sh script and the fake container runs the
+	// command through sh on the host (cat, sleep, exit codes), so the
+	// whole fake needs a POSIX shell. Path handling itself is covered
+	// host-independently by TestResolveRemotePath and
+	// TestDockerContainerPathRejectsEscape.
+	requirePOSIXShell(t, "the fake docker CLI")
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

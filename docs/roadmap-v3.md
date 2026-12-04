@@ -62,7 +62,7 @@
 | R6-7 | 🔄 进行中 | #54、#56 | 清单已重写（#54：106 条 / 24 包）；夹具第一批 36 条已合入（#56）；其余按根因拆 PR |
 | R6-8 | ✅ 已合入 | #58 | （新增）`agent.Submit` 并发起两次 run、`session.Fork` 与写入的数据竞争；两个 CLI 盲审发现，先写复现测试再修 |
 | R6-9 | ✅ 已合入 | #61 | （新增）`eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告；`-traces failed\|all\|none` |
-| R6-10 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 1 组）容器 / SSH 路径统一走 `executor.ResolveRemotePath`（POSIX 规则，反斜杠转斜杠，拒绝盘符路径）；消掉 Windows 上 14 条 Docker 相关失败 |
+| R6-10 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 1 组）容器 / SSH 路径统一走 `executor.ResolveRemotePath`（POSIX 规则，反斜杠转斜杠，拒绝盘符路径）；Windows 上 14 条：7 条由产品修复消掉，7 条假 `docker` 用例归夹具跳过 |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 
