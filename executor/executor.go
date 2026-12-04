@@ -219,7 +219,9 @@ func (c Config) Validate() error {
 		if c.Image == "" {
 			return fmt.Errorf("executor: backend docker requires an image (set executor.image)")
 		}
-		if !filepath.IsAbs(c.Workspace) {
+		// A container path is POSIX on every host; filepath.IsAbs
+		// would refuse "/workspace" on Windows.
+		if !IsRemoteAbs(c.Workspace) {
 			return fmt.Errorf("executor: workspace %q must be an absolute container path", c.Workspace)
 		}
 		return nil

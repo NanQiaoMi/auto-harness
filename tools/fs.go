@@ -539,8 +539,10 @@ func withinRoot(root, path string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
-// resolveContainerPath resolves a path inside a container workspace
-// without touching the host filesystem.
+// resolveContainerPath resolves a path inside a remote workspace (a
+// container mount or an ssh root) without touching the host filesystem.
+// The root is a POSIX path on every host, so the rule is
+// executor.ResolveRemotePath, the one the executors themselves apply.
 func resolveContainerPath(root, path string) (string, error) {
 	if root == "" {
 		return path, nil
@@ -548,14 +550,8 @@ func resolveContainerPath(root, path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", fmt.Errorf("path must not be empty")
 	}
-	candidate := path
-	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(root, filepath.FromSlash(candidate))
-	}
-	candidate = filepath.Clean(candidate)
-	cleanRoot := filepath.Clean(root)
-	rel, err := filepath.Rel(cleanRoot, candidate)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	candidate, ok := executor.ResolveRemotePath(root, path)
+	if !ok {
 		return "", fmt.Errorf("path %s is outside the delegated workspace %s", path, root)
 	}
 	return candidate, nil

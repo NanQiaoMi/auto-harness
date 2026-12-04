@@ -229,6 +229,15 @@ func (g *grepRunner) targetArg(target string) (workdir, arg string) {
 	if ws == "" {
 		return "", target
 	}
+	if executor.IsRemote(g.ex) {
+		// The program runs on a POSIX remote: a host-flavored relative
+		// path would carry backslashes on Windows.
+		root, clean := executor.CleanRemotePath(ws), executor.CleanRemotePath(target)
+		if rel, ok := executor.RemoteRel(root, clean); ok {
+			return root, rel
+		}
+		return root, clean
+	}
 	rel, err := filepath.Rel(ws, target)
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return ws, rel
