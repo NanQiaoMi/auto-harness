@@ -35,6 +35,7 @@
 | 失败轨迹保存 R6-9 | 假 harness 一过一挂只存 1 份、路径进报告；`-traces all/none`、无报告不写；假密钥与 `password=` 被替换且每行仍是合法 JSON；矩阵两套件同 id 任务各存一份，`skill draft --from-report` 只靠记录路径生成 2 份草案。`go test ./eval/ -run 'Trace\|RedactStream' ./skilldraft/ -run Recorded`；Windows 上这些用例因假 harness 是 sh 脚本而跳过 |
 | pack 发现 M11 | `pack index packs` → 5 条；`pack search` 排序/过滤/json |
 | 远端路径 POSIX 化 R6-10 | 容器 / SSH 路径的映射与包含判断只用 `path`：反斜杠、`..` 逃逸、同前缀兄弟目录、盘符路径、根为 `/` 的表驱动用例在 macOS/Linux 上就能跑，不依赖 Windows runner。`go test ./executor -run 'Remote\|ContainerPath' ./tools -run 'ContainerPath\|RejectHostPaths'`；新增用例在旧代码上失败。用假 `docker` CLI 的 7 个用例在 Windows 上跳过：假容器靠 sh 执行 `cat`/`sleep`，属于夹具限制 |
+| 插件可执行判断 R6-11 | Windows 规则（PATHEXT 扩展名、补 `.exe`、去后缀得插件名）是纯函数，在 macOS/Linux 上就能跑。`go test ./ext -run 'Executable\|ResolveFor'`；发现类用例的夹具在 Windows 上写 `.exe` 文件名，home 隔离同时设置 `HOME` 与 `USERPROFILE` |
 | 平台可移植 M12 | `ShellFor` 三种平台；envprobe Windows 假环境；沙箱缺失时三处如实标注 |
 | 性能基线 M12 | `scripts/bench.sh` 12 项实测记录；3000 文件 `repo_map`/`grep` 守卫（0.74s） |
 | 并发 M12 | MCP 连接并发（barrier 证明）；serve 5 并发运行 + 审批隔离（`-race`） |
@@ -150,14 +151,14 @@ grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | w
 |---|---|---|---|
 | **容器路径用 `filepath` 校验 POSIX 路径**（R6-10：7 条纯函数 / 工具用例由产品修复消掉；另 7 条 `TestDocker*` 修完后暴露出假 `docker` 是 sh 脚本，归为夹具、Windows 上跳过） | 14 | `executor: workspace "/workspace" must be an absolute container path`；`containerPath("/workspace/a") = "\\workspace\\workspace\\a"` | `filepath.IsAbs("/workspace")` 在 Windows 上是 **false**（Windows 认为绝对路径必须有盘符），于是 `executor/docker.go` 的配置校验直接拒绝所有 Docker 后端；`containerPath` 又用 `filepath.Join` 把容器内的 `/workspace` 拼成 `\workspace\workspace\a`。容器路径按定义就是 POSIX 的，这里该用 `path` 而不是 `filepath`。与 runner 有没有 Docker 无关：`TestConfigNormalizeAndValidate`、`TestDockerContainerPathRejectsEscape` 是纯函数用例，同样失败 |
 | **文件权限位（0600 / 0700）** | 9 | `mode = 666, want 0600`；`blobs dir perm = 777, want 0700` | 见本节末「Windows 权限位」：代码按 0600/0700 写「私有」文件，Windows 上不生效。测试只是把这个事实暴露出来 |
-| **按可执行位判定「是不是插件」** | 7 | `found = [], want [...\one]`；`managed plugins = 0, want 1`；`candidates = 1, want 2` | `ext.isExecutableFile` 判 `mode&0111`，Windows 的文件 mode 恒为 0666，于是**扩展、插件、MCP server 候选永远发现不到**。真实后果：Windows 用户装了插件也加载不出来 |
+| **按可执行位判定「是不是插件」**（R6-11 修复中） | 7 | `found = [], want [...\one]`；`managed plugins = 0, want 1`；`candidates = 1, want 2` | `ext.isExecutableFile` 判 `mode&0111`，Windows 的文件 mode 恒为 0666，于是**扩展、插件、MCP server 候选永远发现不到**。真实后果：Windows 用户装了插件也加载不出来 |
 | **文件句柄未释放 / 清理失败** | 4 | `TempDir RemoveAll cleanup: unlinkat …: The process cannot access the file` | Windows 不允许删除仍被打开的文件。测试只是在清理阶段炸，但它说明会话/进程表在关闭后仍持有句柄——真实用户看到的是「删不掉旧会话」「换会话时文件被占用」 |
 | **`file://` URI 往返** | 3 | `invalid resource URI "file://C:/Users/...": a file URI must not name a host` | `mcp.ResourceURI` 输出 `file://C:/…`，`ParseResourceURI` 再把 `C:` 当 host 拒绝。**MCP 客户端在 Windows 上列出来的资源读不回来**（自己的输出自己都不接受） |
 | **进程组语义缺失** | 3 | `background process 1556 did not stop`；`exit code = 1, want -1 for a killed process` | `executor/proc_other.go` 里 `setProcessGroup` / `configureProcessGroup` / `signalGroup` 全是空实现或只杀直接子进程（注释里写明了）。后果：Windows 上取消/超时/`process stop` 杀不掉子进程树 |
 | **审计轮转 `rename`** | 2 | `rotate to …audit.000001.jsonl: rename …: The process cannot access the file because it is being used by another process` | Windows 不允许重命名已打开的文件。审计写入器在持有句柄时轮转，**轮转在 Windows 上必然失败**，链会在轮转点断掉 |
 | **会话 ID 撞车** | 1 | `fork: open …20261203-115742.124821200.jsonl: The file exists.` | `session.New` 与 `session.Fork` 都用 `time.Now().UTC().Format("20060102-150405.000000000")` 当 ID，并配 `O_CREATE\|O_EXCL`。时间戳精度不足时同一进程内两次生成同一个 ID，fork 直接失败 |
 | **MCP prompt 路径二次转义** | 1 | `location="C:\\Users\\RUNNER~1\\…\\SKILL.md"` | skill 的 `<location>` 属性在 Windows 上被转了两次，模型读到的是 `C:\\Users\\…` |
-| **插件启动不带 `.exe`** | 1 | `ext: …\demo\demo: start: exe…` | Go 在 Windows 上产出 `demo.exe`，加载器仍按 `demo` 启动。`harness plugin new/test` 在 Windows 上走不通 |
+| **插件启动不带 `.exe`**（R6-11 修复中） | 1 | `ext: …\demo\demo: start: exe…` | Go 在 Windows 上产出 `demo.exe`，加载器仍按 `demo` 启动。`harness plugin new/test` 在 Windows 上走不通 |
 
 #### Windows 权限位：0600 ≠ 私有（产品事实，不是夹具问题）
 

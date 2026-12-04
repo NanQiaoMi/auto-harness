@@ -284,14 +284,10 @@ func executablesIn(dir string) []string {
 	return out
 }
 
-// isExecutableFile reports whether path is a regular file with the
-// executable bit set.
+// isExecutableFile reports whether path is a file the host can launch;
+// see IsExecutable for the Windows rule.
 func isExecutableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return false
-	}
-	return info.Mode()&0o111 != 0
+	return IsExecutable(path)
 }
 
 // homeDir returns the user's home directory, or "" if unknown.

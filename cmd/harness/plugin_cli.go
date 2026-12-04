@@ -204,7 +204,7 @@ func inspectPlugin(path string) (pluginStatic, error) {
 			if entry.IsDir() || !entry.Type().IsRegular() {
 				continue
 			}
-			if info, err := entry.Info(); err == nil && info.Mode()&0o111 != 0 {
+			if ext.IsExecutable(filepath.Join(abs, entry.Name())) {
 				executables = append(executables, entry.Name())
 			}
 		}
@@ -244,12 +244,15 @@ func inspectPlugin(path string) (pluginStatic, error) {
 			result.Problems = append(result.Problems, "command[0] is empty")
 		} else if _, err := os.Stat(result.Program); err == nil {
 			// Present on disk; make sure it is executable.
-			if info, err := os.Stat(result.Program); err == nil && info.Mode()&0o111 == 0 {
+			if !ext.IsExecutable(result.Program) {
 				result.Problems = append(result.Problems, fmt.Sprintf("%s is not executable", result.Program))
 			}
 		} else if _, lookErr := exec.LookPath(manifest.Command[0]); lookErr != nil {
 			if _, modErr := os.Stat(filepath.Join(abs, "go.mod")); modErr == nil {
-				binary := strings.TrimPrefix(manifest.Command[0], "./")
+				// go build -o writes exactly the name it is given, so on
+				// Windows the .exe must be asked for or the binary is
+				// one exec.LookPath will never pick up.
+				binary := ext.ExecutableFileName(strings.TrimPrefix(manifest.Command[0], "./"))
 				result.NeedsBuild = true
 				result.BuildCommand = []string{"go", "build", "-o", binary, "."}
 				result.Program = filepath.Join(abs, binary)
@@ -281,7 +284,8 @@ func resolveLaunch(dir string, command []string) (string, []string) {
 		if !filepath.IsAbs(program) {
 			program = filepath.Join(dir, program)
 		}
-		return filepath.Clean(program), command[1:]
+		// "./demo" is demo.exe on Windows.
+		return ext.ResolveExecutable(filepath.Clean(program)), command[1:]
 	}
 	return program, command[1:]
 }

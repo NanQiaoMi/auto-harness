@@ -125,8 +125,7 @@ func TestDoctorEnvironmentFlagsMissingShell(t *testing.T) {
 // TestDoctorFailsOnABrokenRevocationList keeps the supply-chain check honest:
 // a revocation list that cannot be read must not look like "nothing revoked".
 func TestDoctorFailsOnABrokenRevocationList(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := isolateHome(t)
 	pluginsDir := filepath.Join(home, ".harness", "plugins")
 	if err := os.MkdirAll(pluginsDir, 0o755); err != nil {
 		t.Fatal(err)

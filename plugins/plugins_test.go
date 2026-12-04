@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/NanQiaoMi/auto-harness/ext"
 	"github.com/NanQiaoMi/auto-harness/sandbox"
 )
 
@@ -49,7 +50,7 @@ func TestManifestExtensionAndDiscovery(t *testing.T) {
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	legacy := filepath.Join(legacyDir, "old-plugin")
+	legacy := filepath.Join(legacyDir, ext.ExecutableFileName("old-plugin"))
 	if err := os.WriteFile(legacy, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
