@@ -253,7 +253,7 @@ func (l *Logger) acquireLock() (func(), error) {
 // another process's rotation turned into a generation. The caller holds the
 // append lock.
 func (l *Logger) adoptLocked() error {
-	file, err := os.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	file, err := openAppend(l.path)
 	if err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
@@ -337,7 +337,7 @@ const tailWindow = 64 << 10
 // lastEntry reads only the end of one file and decodes the last complete
 // line, so a refresh costs a window rather than the whole active file.
 func lastEntry(path string) (int64, string, bool, error) {
-	file, err := os.Open(path)
+	file, err := openRead(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, "", false, nil
@@ -402,7 +402,7 @@ func lastEntry(path string) (int64, string, bool, error) {
 // complete line, so recording what a prune removed costs a line rather than a
 // generation. A missing or empty file reports ok = false.
 func firstEntry(path string) (Entry, bool, error) {
-	file, err := os.Open(path)
+	file, err := openRead(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return Entry{}, false, nil
@@ -789,7 +789,7 @@ func brokenReport(report Report, file logFile, entry Entry, problem string) Repo
 // readEntries reads one log file. A missing file is an empty log, not an
 // error.
 func readEntries(path string) ([]Entry, error) {
-	data, err := os.ReadFile(path)
+	data, err := readShared(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -809,6 +809,17 @@ func readEntries(path string) ([]Entry, error) {
 		entries = append(entries, entry)
 	}
 	return entries, nil
+}
+
+// readShared reads a whole log file through openRead, so a reader never
+// holds a handle that would block another process's rotation on Windows.
+func readShared(path string) ([]byte, error) {
+	file, err := openRead(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(file)
 }
 
 // Tail returns the last n entries across the active file and its rotated
