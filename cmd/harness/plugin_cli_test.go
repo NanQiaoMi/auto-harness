@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/NanQiaoMi/auto-harness/ext"
 )
 
 // requireBinary skips a test when the language runtime is not installed.
@@ -59,13 +61,15 @@ func TestPluginNewGoBuilds(t *testing.T) {
 		t.Fatalf("new: %v %d", err, code)
 	}
 	dir := filepath.Join(root, "demo")
-	if _, err := os.Stat(filepath.Join(dir, "demo")); err == nil {
+	// go build names the binary demo.exe on Windows.
+	binary := filepath.Join(dir, ext.ExecutableFileName("demo"))
+	if _, err := os.Stat(binary); err == nil {
 		t.Fatal("the scaffold should not ship a binary")
 	}
 	if code, err := runPluginScaffoldCommand([]string{"test", dir}); err != nil || code != 0 {
 		t.Fatalf("test: %v %d", err, code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "demo")); err != nil {
+	if _, err := os.Stat(binary); err != nil {
 		t.Fatalf("the test should have built the binary: %v", err)
 	}
 }
