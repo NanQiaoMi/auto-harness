@@ -76,7 +76,7 @@ type Candidate struct {
 // Name is the plugin's stable selection name.
 func (c Candidate) Name() string {
 	if c.Legacy {
-		return filepath.Base(c.Path)
+		return ext.ExecutableName(c.Path)
 	}
 	return c.Manifest.Name
 }
@@ -681,10 +681,8 @@ func executablesIn(dir string) []string {
 	return out
 }
 
+// isExecutable uses ext's rule: the executable bit on Unix, a PATHEXT
+// extension on Windows, where every file reports mode 0666.
 func isExecutable(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
-		return false
-	}
-	return info.Mode()&0o111 != 0
+	return ext.IsExecutable(path)
 }

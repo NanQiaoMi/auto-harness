@@ -15,20 +15,25 @@ func isolateHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	// os.UserHomeDir reads USERPROFILE on Windows, not HOME.
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("HARNESS_PLUGIN_TRUST_FILE", "")
 	return home
 }
 
 // writeExecutable writes an executable file, which is what extension
-// discovery looks for.
-func writeExecutable(t *testing.T, path string) {
+// discovery looks for, and returns its path. On Windows the file gets an
+// .exe name: there the extension, not a mode bit, makes it launchable.
+func writeExecutable(t *testing.T, path string) string {
 	t.Helper()
+	path = filepath.Join(filepath.Dir(path), ext.ExecutableFileName(filepath.Base(path)))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	return path
 }
 
 // writeProjectSkill puts a valid skill under the project's directory.
@@ -249,8 +254,7 @@ func TestResolveTrustOrder(t *testing.T) {
 func TestProjectExtensionsWaitForTrust(t *testing.T) {
 	isolateHome(t)
 	workdir := t.TempDir()
-	extensionPath := filepath.Join(workdir, ".harness", "extensions", "demo")
-	writeExecutable(t, extensionPath)
+	extensionPath := writeExecutable(t, filepath.Join(workdir, ".harness", "extensions", "demo"))
 
 	loader := &extensionLoader{projectRoot: workdir, cfg: &config.Config{}}
 	for _, e := range loader.build() {

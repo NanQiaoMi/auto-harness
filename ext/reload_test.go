@@ -422,7 +422,7 @@ func TestProcessExtensionChildIsKilledOnReload(t *testing.T) {
 // executables in a directory and skips non-executables.
 func TestDiscoverFindsExecutables(t *testing.T) {
 	dir := t.TempDir()
-	ext1 := filepath.Join(dir, "one")
+	ext1 := filepath.Join(dir, ExecutableFileName("one"))
 	writeFile(t, ext1, "#!/bin/sh\nexit 0\n")
 	if err := os.Chmod(ext1, 0o755); err != nil {
 		t.Fatal(err)
