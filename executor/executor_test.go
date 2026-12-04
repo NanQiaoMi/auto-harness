@@ -63,6 +63,9 @@ func TestDockerContainerPathRejectsEscape(t *testing.T) {
 		"a/b":                 "/workspace/a/b",
 		"/workspace/../etc/x": "",
 		"/etc/passwd":         "",
+		`a\b`:                 "/workspace/a/b",
+		`C:\Users\me\x`:       "",
+		"../escape":           "",
 	}
 	for input, want := range cases {
 		got, err := d.containerPath(input)

@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -289,15 +288,8 @@ func (d *Docker) Close() error {
 // Relative paths resolve from the workspace mount. Anything outside the
 // mount is rejected before docker sees it.
 func (d *Docker) containerPath(path string) (string, error) {
-	if strings.TrimSpace(path) == "" {
-		return d.cfg.Workspace, nil
-	}
-	clean := filepath.Clean(path)
-	if !filepath.IsAbs(clean) {
-		clean = filepath.Join(d.cfg.Workspace, clean)
-	}
-	rel, err := filepath.Rel(d.cfg.Workspace, clean)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	clean, ok := ResolveRemotePath(d.cfg.Workspace, path)
+	if !ok {
 		return "", fmt.Errorf("executor: path %s is outside the container workspace %s", path, d.cfg.Workspace)
 	}
 	return clean, nil

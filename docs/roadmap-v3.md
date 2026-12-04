@@ -57,11 +57,12 @@
 | R6-2 | ✅ 已合入 | #52 | 版本号收成 `version.Version`；`v0.3.0` tag 待所有者打 |
 | R6-3 | ✅ 已合入 | #55 | `harness eval compare` 逐任务翻转表 + `--gate` |
 | R6-4 | ✅ 已合入 | #57 | `skill draft --from-report --failed`；评测报告不保存轨迹，端到端由 R6-9 补上 |
-| R6-5 | 🔄 PR 中 | 随 R6-9 | R4-PR3：文档与 `docs/skill-drafts/` 约定 |
+| R6-5 | ✅ 已合入 | #61（随 R6-9） | R4-PR3：文档与 `docs/skill-drafts/` 约定 |
 | R6-6 | ✅ 已合入 | #53、#60 | 会话 ID 撞车已修（#53）；审计轮转在 Windows 上用 `FILE_SHARE_DELETE` 打开（R6-6b，#60） |
 | R6-7 | 🔄 进行中 | #54、#56 | 清单已重写（#54：106 条 / 24 包）；夹具第一批 36 条已合入（#56）；其余按根因拆 PR |
 | R6-8 | ✅ 已合入 | #58 | （新增）`agent.Submit` 并发起两次 run、`session.Fork` 与写入的数据竞争；两个 CLI 盲审发现，先写复现测试再修 |
-| R6-9 | 🔄 PR 中 | — | （新增）`eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告；`-traces failed\|all\|none` |
+| R6-9 | ✅ 已合入 | #61 | （新增）`eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告；`-traces failed\|all\|none` |
+| R6-10 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 1 组）容器 / SSH 路径统一走 `executor.ResolveRemotePath`（POSIX 规则，反斜杠转斜杠，拒绝盘符路径）；消掉 Windows 上 14 条 Docker 相关失败 |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 

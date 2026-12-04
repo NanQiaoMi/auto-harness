@@ -594,17 +594,11 @@ func (s *SSH) exitMaster(socket string) {
 // symlink resolution cannot answer the question. A relative path resolves
 // inside the root; an absolute one must already be inside it.
 func (s *SSH) remotePath(value string) (string, error) {
-	if strings.TrimSpace(value) == "" {
-		return s.remoteRoot, nil
-	}
 	if strings.ContainsRune(value, '\x00') {
 		return "", fmt.Errorf("executor: invalid path")
 	}
-	cleaned := path.Clean(strings.ReplaceAll(value, "\\", "/"))
-	if !path.IsAbs(cleaned) {
-		cleaned = path.Join(s.remoteRoot, cleaned)
-	}
-	if cleaned != s.remoteRoot && !strings.HasPrefix(cleaned, s.remoteRoot+"/") {
+	cleaned, ok := ResolveRemotePath(s.remoteRoot, value)
+	if !ok {
 		return "", fmt.Errorf("executor: path %q is outside the workspace %s", value, s.remoteRoot)
 	}
 	return cleaned, nil

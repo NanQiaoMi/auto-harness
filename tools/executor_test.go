@@ -119,6 +119,27 @@ func TestExecutorFileToolsRejectHostPaths(t *testing.T) {
 	if !res.IsError || !strings.Contains(res.Content, "outside") {
 		t.Fatalf("outside write = %+v", res)
 	}
+	// A host path from a Windows model or user names nothing in the
+	// container; it must be refused, not joined under the mount.
+	res = execTool(t, read, `{"path":"C:\\Users\\me\\a.txt"}`)
+	if !res.IsError || !strings.Contains(res.Content, "outside") {
+		t.Fatalf("drive-letter read = %+v", res)
+	}
+}
+
+func TestResolveContainerPathIsPOSIX(t *testing.T) {
+	cases := map[string]string{
+		"sub/a.txt":            "/workspace/sub/a.txt",
+		`sub\a.txt`:            "/workspace/sub/a.txt",
+		"/workspace/sub/a.txt": "/workspace/sub/a.txt",
+		"./sub/../b":           "/workspace/b",
+	}
+	for input, want := range cases {
+		got, err := resolveContainerPath("/workspace", input)
+		if err != nil || got != want {
+			t.Errorf("resolveContainerPath(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
 }
 
 func TestExecutorReadReturnsImages(t *testing.T) {
