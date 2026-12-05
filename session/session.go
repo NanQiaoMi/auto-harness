@@ -627,7 +627,15 @@ func List(dir string) ([]Info, error) {
 			out = append(out, info)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	// Two sessions can share a creation time (Windows' clock ticks coarsely),
+	// so the ID breaks the tie: the order is then the same on every call
+	// instead of whatever the directory listing happened to return.
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].ID > out[j].ID
+	})
 	return out, nil
 }
 

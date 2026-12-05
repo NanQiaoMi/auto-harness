@@ -2,6 +2,7 @@ package session
 
 import (
 	"testing"
+	"time"
 
 	"github.com/NanQiaoMi/auto-harness/llm"
 )
@@ -61,6 +62,13 @@ func TestSessionAppendLoadRoundtrip(t *testing.T) {
 }
 
 func TestListNewestFirst(t *testing.T) {
+	// The clock steps a second per session: on Windows two real reads in a
+	// row can return the same instant, and "newest" is then undefined.
+	tick := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	setClock(t, func() time.Time {
+		tick = tick.Add(time.Second)
+		return tick
+	})
 	dir := t.TempDir()
 	s1, err := New(dir, "m1")
 	if err != nil {
@@ -94,5 +102,32 @@ func TestListNewestFirst(t *testing.T) {
 func TestLoadMissing(t *testing.T) {
 	if _, err := Load(t.TempDir(), "nope"); err == nil {
 		t.Error("want error for missing session")
+	}
+}
+
+func TestListBreaksCreationTiesByID(t *testing.T) {
+	// One instant for every session: the Windows case where the clock did
+	// not advance between two creations.
+	setClockAt(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	dir := t.TempDir()
+	for i := 0; i < 4; i++ {
+		s, err := New(dir, "m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Append(llm.Message{Role: llm.RoleUser, Content: "x"})
+		s.Close()
+	}
+	first, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first) != 4 {
+		t.Fatalf("list = %d, want 4", len(first))
+	}
+	for i := 1; i < len(first); i++ {
+		if first[i-1].ID <= first[i].ID {
+			t.Fatalf("tied sessions not ordered by descending ID: %q before %q", first[i-1].ID, first[i].ID)
+		}
 	}
 }

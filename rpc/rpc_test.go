@@ -88,6 +88,7 @@ func newTestServer(t *testing.T, provider llm.Provider) (*Server, *ext.Bus, *ses
 	var out bytes.Buffer
 	server := NewServer(ag, sess, commands, &out)
 	server.Install(bus)
+	t.Cleanup(func() { _ = server.Close() })
 	return server, bus, sess
 }
 

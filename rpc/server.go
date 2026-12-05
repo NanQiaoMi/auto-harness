@@ -82,6 +82,9 @@ type Server struct {
 	// runs tracks the runs in progress, so the server can wait for
 	// them before it exits.
 	runs sync.WaitGroup
+	// initial is the session the server was given. Its owner closes it;
+	// Close only closes a session new_session opened.
+	initial *session.Session
 }
 
 // NewServer creates a server that writes to w.
@@ -91,7 +94,25 @@ func NewServer(ag *agent.Agent, sess *session.Session, commands *ext.CommandRegi
 		Session:  sess,
 		Commands: commands,
 		out:      w,
+		initial:  sess,
 	}
+}
+
+// Close closes the current session if the server opened it.
+//
+// new_session replaces the session the server was started with and
+// closes the old one, so after a switch the current session belongs to
+// the server: nothing else holds it to close at exit. The session the
+// server was given is left to its owner, which may still write to it
+// while it shuts down. Close is safe to call more than once.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	current := s.Session
+	s.mu.Unlock()
+	if current == nil || current == s.initial {
+		return nil
+	}
+	return current.Close()
 }
 
 // Install subscribes the server to the harness's event bus.
@@ -817,10 +838,17 @@ func (s *Server) fork(command *Command, reason string) *Response {
 	if err != nil {
 		return Failure(command.ID, CmdFork, err.Error())
 	}
-	return Success(command.ID, CmdFork, ForkPayload{
+	// The fork is reported, not switched to: the client opens it by path
+	// when it wants it. Keeping it open would hold the file — on Windows
+	// it could not be removed or renamed until the harness exits.
+	payload := ForkPayload{
 		SessionID:   forked.Meta.ID,
 		SessionFile: forked.Path,
-	})
+	}
+	if err := forked.Close(); err != nil {
+		return Failure(command.ID, CmdFork, fmt.Sprintf("close the forked session: %v", err))
+	}
+	return Success(command.ID, CmdFork, payload)
 }
 
 // treeEntries returns the session tree's entries and its leaf.

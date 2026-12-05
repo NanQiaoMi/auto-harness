@@ -158,8 +158,7 @@ func TestSkillDraftFromReportRejectsInstallOption(t *testing.T) {
 }
 
 func TestSkillDraftFromReportRefusesSkillDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := isolateHome(t)
 	reportPath, _ := writeBatchFixture(t)
 	installDir := filepath.Join(home, ".harness", "skills")
 	code, err := runSkillCommand([]string{
