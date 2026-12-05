@@ -820,3 +820,47 @@ func TestToolForgeRules(t *testing.T) {
 		}
 	}
 }
+
+// TestPathPatternsMatchWindowsSeparators pins the Windows rule: a path
+// pattern written with "/" applies to a native backslash path. Before the
+// fix the built-in deny for .git, .env, .ssh and .aws/credentials never
+// matched on Windows, so those writes fell through to "ask".
+func TestPathPatternsMatchWindowsSeparators(t *testing.T) {
+	var protected []string
+	for _, r := range Builtin().Rules {
+		if r.Name == "writes to protected paths" {
+			protected = r.Paths
+		}
+	}
+	if len(protected) == 0 {
+		t.Fatal("the built-in protected-path rule is missing")
+	}
+	for _, path := range []string{
+		`C:\repo\.git\config`,
+		`C:\repo\.env`,
+		`C:\Users\me\.ssh\id_ed25519`,
+		`C:\Users\me\.aws\credentials`,
+	} {
+		if !matchPathPatterns("windows", protected, path) {
+			t.Errorf("windows: %s is not protected", path)
+		}
+		// The same string on a POSIX host is one file name with
+		// backslashes in it, not a path into .git: no "/" form is tried.
+		if matchPathPatterns("linux", protected, path) {
+			t.Errorf("linux: %s matched although it has no / separators", path)
+		}
+	}
+	if matchPathPatterns("windows", protected, `C:\repo\src\main.go`) {
+		t.Error("windows: an ordinary source file matched the protected paths")
+	}
+	// POSIX behaviour is unchanged.
+	if !matchPathPatterns("linux", protected, "/repo/.git/config") {
+		t.Error("linux: /repo/.git/config is not protected")
+	}
+	// A rule that stores a native absolute path (the "allow this file"
+	// answer) still matches that exact path on Windows.
+	native := `C:\Users\me\notes.txt`
+	if !matchPathPatterns("windows", []string{native}, native) {
+		t.Error("windows: a native exact-path rule no longer matches")
+	}
+}

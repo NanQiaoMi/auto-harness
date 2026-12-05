@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -125,7 +126,7 @@ func (r *Rule) Matches(call Call) bool {
 		if call.Path == "" {
 			return false
 		}
-		if !matchAnyPattern(r.Paths, call.Path) {
+		if !matchPathPatterns(runtime.GOOS, r.Paths, call.Path) {
 			return false
 		}
 	}
@@ -146,6 +147,28 @@ func (r *Rule) compiledPattern(name, pattern string) (*regexp.Regexp, error) {
 	}
 	r.compiled[name] = re
 	return re, nil
+}
+
+// matchPathPatterns reports whether a target path matches any path pattern.
+//
+// Path patterns are written with "/" — the built-in protected-path rule is
+// `(^|/)\.git/`, and users copy that style — but on Windows the target is a
+// native path with backslashes, so a "/" pattern never matched there and the
+// built-in deny for .git, .env and .ssh fell through to the next rule. On
+// Windows the path is therefore tried twice: as it is, so a native pattern
+// (an "allow this file" rule stores the absolute path) still matches exactly,
+// and with "/" separators, so the "/" patterns apply. Other platforms use "/"
+// already and see one form.
+func matchPathPatterns(goos string, patterns []string, path string) bool {
+	if matchAnyPattern(patterns, path) {
+		return true
+	}
+	if goos == "windows" {
+		if slashed := strings.ReplaceAll(path, `\`, "/"); slashed != path {
+			return matchAnyPattern(patterns, slashed)
+		}
+	}
+	return false
 }
 
 // matchAnyPattern reports whether the value matches any of the
