@@ -1,21 +1,33 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package executor
 
-import "os/exec"
+import (
+	"errors"
+	"os"
+)
 
-// setProcessGroup is a no-op on platforms without Unix process groups.
-func setProcessGroup(cmd *exec.Cmd) {}
+// killReportsExitCode is false where the platform's own exit code is
+// passed through unchanged.
+const killReportsExitCode = false
 
-// configureProcessGroup is a no-op on platforms without Unix process
-// groups. CommandContext still kills the direct child.
-func configureProcessGroup(cmd *exec.Cmd) {}
+// prepare is a no-op on platforms without process groups or jobs.
+func (g *procGroup) prepare() {}
 
-// signalGroup kills the direct child on platforms without Unix process
-// groups; there is no group to signal.
-func signalGroup(cmd *exec.Cmd, graceful bool) error {
-	if cmd == nil || cmd.Process == nil {
+// attach is a no-op on platforms without process groups or jobs.
+func (g *procGroup) attach() {}
+
+// release is a no-op on platforms without process groups or jobs.
+func (g *procGroup) release() {}
+
+// signal kills the direct child; there is no group to signal.
+func (g *procGroup) signal(graceful bool) error {
+	if g.cmd == nil || g.cmd.Process == nil {
 		return nil
 	}
-	return cmd.Process.Kill()
+	err := g.cmd.Process.Kill()
+	if errors.Is(err, os.ErrProcessDone) {
+		return nil
+	}
+	return err
 }

@@ -90,9 +90,13 @@ func (d *Docker) Run(ctx context.Context, req Command) (Result, error) {
 	// Kill the CLI's whole process group: a wrapper script or a fake
 	// CLI may have started the command as a child, and that child would
 	// otherwise keep the output pipe open after the CLI is gone.
-	configureProcessGroup(cmd)
-	out, err := cmd.CombinedOutput()
-	res := Result{Output: string(out)}
+	group := newProcGroup(cmd)
+	group.cancelOnContext()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	err = group.run()
+	res := Result{Output: out.String()}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		d.stopRun(id, marker)
 		return res, ctxErr
@@ -128,11 +132,12 @@ func (d *Docker) RunArgv(ctx context.Context, argv []string, workdir string) (Re
 
 	cmd := exec.CommandContext(ctx, d.cfg.Docker, args...)
 	cmd.WaitDelay = waitDelay
-	configureProcessGroup(cmd)
+	group := newProcGroup(cmd)
+	group.cancelOnContext()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err = cmd.Run()
+	err = group.run()
 	res := Result{Output: stdout.String()}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		d.stopRun(id, marker)
@@ -357,12 +362,13 @@ func (d *Docker) execIn(ctx context.Context, stdin io.Reader, args ...string) (R
 	full = append(full, args...)
 	cmd := exec.CommandContext(ctx, d.cfg.Docker, full...)
 	cmd.WaitDelay = waitDelay
-	configureProcessGroup(cmd)
+	group := newProcGroup(cmd)
+	group.cancelOnContext()
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err := group.run()
 	res := Result{Output: stdout.String()}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		res.Output += stderr.String()

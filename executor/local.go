@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -68,10 +69,14 @@ func (l *Local) Run(ctx context.Context, req Command) (Result, error) {
 		cmd.Env = append(os.Environ(), req.Env...)
 	}
 	cmd.WaitDelay = waitDelay
-	configureProcessGroup(cmd)
+	group := newProcGroup(cmd)
+	group.cancelOnContext()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
 
-	out, err := cmd.CombinedOutput()
-	res := Result{Output: string(out)}
+	err = group.run()
+	res := Result{Output: out.String()}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return res, ctxErr
 	}
@@ -106,10 +111,14 @@ func (l *Local) RunArgv(ctx context.Context, argv []string, workdir string) (Res
 		cmd.Dir = dir
 	}
 	cmd.WaitDelay = waitDelay
-	configureProcessGroup(cmd)
+	group := newProcGroup(cmd)
+	group.cancelOnContext()
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
 
-	out, err := cmd.CombinedOutput()
-	res := Result{Output: string(out)}
+	err := group.run()
+	res := Result{Output: out.String()}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return res, ctxErr
 	}

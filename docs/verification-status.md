@@ -153,11 +153,11 @@ grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | w
 | **文件权限位（0600 / 0700）** | 9 | `mode = 666, want 0600`；`blobs dir perm = 777, want 0700` | 见本节末「Windows 权限位」：代码按 0600/0700 写「私有」文件，Windows 上不生效。测试只是把这个事实暴露出来 |
 | **按可执行位判定「是不是插件」**（R6-11 已修，#63） | 7 | `found = [], want [...\one]`；`managed plugins = 0, want 1`；`candidates = 1, want 2` | `ext.isExecutableFile` 判 `mode&0111`，Windows 的文件 mode 恒为 0666，于是**扩展、插件、MCP server 候选永远发现不到**。真实后果：Windows 用户装了插件也加载不出来 |
 | **文件句柄未释放 / 清理失败** | 4 | `TempDir RemoveAll cleanup: unlinkat …: The process cannot access the file` | Windows 不允许删除仍被打开的文件。测试只是在清理阶段炸，但它说明会话/进程表在关闭后仍持有句柄——真实用户看到的是「删不掉旧会话」「换会话时文件被占用」 |
-| **`file://` URI 往返**（R6-12 修复中） | 3 | `invalid resource URI "file://C:/Users/...": a file URI must not name a host` | `mcp.ResourceURI` 输出 `file://C:/…`，`ParseResourceURI` 再把 `C:` 当 host 拒绝。**MCP 客户端在 Windows 上列出来的资源读不回来**（自己的输出自己都不接受） |
-| **进程组语义缺失** | 3 | `background process 1556 did not stop`；`exit code = 1, want -1 for a killed process` | `executor/proc_other.go` 里 `setProcessGroup` / `configureProcessGroup` / `signalGroup` 全是空实现或只杀直接子进程（注释里写明了）。后果：Windows 上取消/超时/`process stop` 杀不掉子进程树 |
+| **`file://` URI 往返**（R6-12 已修，#64） | 3 | `invalid resource URI "file://C:/Users/...": a file URI must not name a host` | `mcp.ResourceURI` 输出 `file://C:/…`，`ParseResourceURI` 再把 `C:` 当 host 拒绝。**MCP 客户端在 Windows 上列出来的资源读不回来**（自己的输出自己都不接受） |
+| **进程组语义缺失**（R6-13 修复中：Windows 用 Job Object） | 3 | `background process 1556 did not stop`；`exit code = 1, want -1 for a killed process` | `executor/proc_other.go` 里 `setProcessGroup` / `configureProcessGroup` / `signalGroup` 全是空实现或只杀直接子进程（注释里写明了）。后果：Windows 上取消/超时/`process stop` 杀不掉子进程树 |
 | **审计轮转 `rename`** | 2 | `rotate to …audit.000001.jsonl: rename …: The process cannot access the file because it is being used by another process` | Windows 不允许重命名已打开的文件。审计写入器在持有句柄时轮转，**轮转在 Windows 上必然失败**，链会在轮转点断掉 |
 | **会话 ID 撞车** | 1 | `fork: open …20261203-115742.124821200.jsonl: The file exists.` | `session.New` 与 `session.Fork` 都用 `time.Now().UTC().Format("20060102-150405.000000000")` 当 ID，并配 `O_CREATE\|O_EXCL`。时间戳精度不足时同一进程内两次生成同一个 ID，fork 直接失败 |
-| **MCP prompt 路径二次转义**（R6-12 修复中） | 1 | `location="C:\\Users\\RUNNER~1\\…\\SKILL.md"` | skill 的 `<location>` 属性在 Windows 上被转了两次，模型读到的是 `C:\\Users\\…` |
+| **MCP prompt 路径二次转义**（R6-12 已修，#64） | 1 | `location="C:\\Users\\RUNNER~1\\…\\SKILL.md"` | skill 的 `<location>` 属性在 Windows 上被转了两次，模型读到的是 `C:\\Users\\…` |
 | **插件启动不带 `.exe`**（R6-11 已修，#63） | 1 | `ext: …\demo\demo: start: exe…` | Go 在 Windows 上产出 `demo.exe`，加载器仍按 `demo` 启动。`harness plugin new/test` 在 Windows 上走不通 |
 
 #### Windows 权限位：0600 ≠ 私有（产品事实，不是夹具问题）

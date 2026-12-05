@@ -16,8 +16,9 @@ import (
 // process group so Stop also ends the children a build or a dev server
 // started.
 type localProcess struct {
-	cmd  *exec.Cmd
-	done chan struct{}
+	cmd   *exec.Cmd
+	group *procGroup
+	done  chan struct{}
 	// exitCode and waitErr are written before done is closed.
 	exitCode int
 	waitErr  error
@@ -58,18 +59,21 @@ func (l *Local) StartProcess(ctx context.Context, req Command, output io.Writer)
 	}
 	cmd.Stdout = output
 	cmd.Stderr = output
-	setProcessGroup(cmd)
-	if err := cmd.Start(); err != nil {
+	group := newProcGroup(cmd)
+	if err := group.start(); err != nil {
 		return nil, fmt.Errorf("executor: start background process: %w", err)
 	}
-	p := &localProcess{cmd: cmd, done: make(chan struct{}), exitCode: -1}
+	p := &localProcess{cmd: cmd, group: group, done: make(chan struct{}), exitCode: -1}
 	go p.wait()
 	return p, nil
 }
 
 func (p *localProcess) wait() {
 	err := p.cmd.Wait()
+	p.group.release()
 	switch {
+	case p.group.killedByUs():
+		p.exitCode = -1
 	case err == nil:
 		p.exitCode = 0
 	default:
@@ -105,13 +109,13 @@ func (p *localProcess) Stop(ctx context.Context) error {
 		return nil
 	default:
 	}
-	_ = signalGroup(p.cmd, true)
+	_ = p.group.signal(true)
 	select {
 	case <-p.done:
 		return nil
 	case <-ctx.Done():
 	}
-	_ = signalGroup(p.cmd, false)
+	_ = p.group.signal(false)
 	select {
 	case <-p.done:
 		return nil
