@@ -46,6 +46,13 @@ type fakeEnv struct {
 	calls []string
 }
 
+// fakeKey maps a path the probe built to the fixture's POSIX key. The
+// fixture describes a Linux machine, but the probe joins and absolutizes
+// with the host's filepath, which on Windows adds a drive and backslashes.
+func fakeKey(path string) string {
+	return filepath.ToSlash(strings.TrimPrefix(path, filepath.VolumeName(path)))
+}
+
 func newFakeEnv() *fakeEnv {
 	return &fakeEnv{
 		paths: map[string]string{},
@@ -73,16 +80,16 @@ func (f *fakeEnv) options(workdir string) Options {
 			return "", fmt.Errorf("%s: executable file not found in $PATH", name)
 		},
 		ReadFile: func(path string) ([]byte, error) {
-			if data, ok := f.files[path]; ok {
+			if data, ok := f.files[fakeKey(path)]; ok {
 				return []byte(data), nil
 			}
 			return nil, os.ErrNotExist
 		},
 		Stat: func(path string) (os.FileInfo, error) {
-			if f.dirs[path] {
+			if f.dirs[fakeKey(path)] {
 				return fakeInfo{name: path, dir: true}, nil
 			}
-			if _, ok := f.files[path]; ok {
+			if _, ok := f.files[fakeKey(path)]; ok {
 				return fakeInfo{name: path}, nil
 			}
 			return nil, os.ErrNotExist
@@ -162,7 +169,7 @@ func TestProbeLinuxContainerCI(t *testing.T) {
 	if report.Git == nil {
 		t.Fatal("git was not detected")
 	}
-	if report.Git.Root != workdir || report.Git.Branch != "feature/env" {
+	if report.Git.Root != hostAbs(t, workdir) || report.Git.Branch != "feature/env" {
 		t.Fatalf("git = %+v", report.Git)
 	}
 	// The remote carries a token; only the host may survive.
@@ -276,7 +283,8 @@ func TestProbeGitWorktreeFile(t *testing.T) {
 	env := newFakeEnv()
 	workdir := "/repo"
 	env.dirs[workdir] = true
-	env.files[workdir+"/.git"] = "gitdir: /main/.git/worktrees/repo\n"
+	// git writes an absolute gitdir; on Windows that path has a drive.
+	env.files[workdir+"/.git"] = "gitdir: " + hostAbs(t, "/main/.git/worktrees/repo") + "\n"
 	env.files["/main/.git/worktrees/repo/HEAD"] = "41d3f0aabbccddeeff00112233445566778899aa\n"
 	env.paths["bash"] = "/bin/bash"
 	env.envs["SHELL"] = "/bin/bash"
@@ -287,7 +295,7 @@ func TestProbeGitWorktreeFile(t *testing.T) {
 	if !report.Git.Detached || report.Git.Commit != "41d3f0aabbcc" {
 		t.Fatalf("git = %+v", report.Git)
 	}
-	if report.Git.Root != workdir {
+	if report.Git.Root != hostAbs(t, workdir) {
 		t.Fatalf("root = %q", report.Git.Root)
 	}
 }
@@ -428,4 +436,14 @@ func TestProbeWindowsSkipsUnixOnlyChecks(t *testing.T) {
 	if report.Sandbox != "none" {
 		t.Fatalf("sandbox = %q", report.Sandbox)
 	}
+}
+
+// hostAbs is path as the probe reports it: absolute by the host's rules.
+func hostAbs(t *testing.T, path string) string {
+	t.Helper()
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
 }

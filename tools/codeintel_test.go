@@ -43,7 +43,7 @@ func TestCodingToolsEndToEnd(t *testing.T) {
 
 	grepTool, _ := reg.Get("grep")
 	found := executeTool(t, grepTool, `{"pattern":"func Hello"}`)
-	if found.IsError || !strings.Contains(found.Content, "pkg/a.go:3:func Hello()") {
+	if found.IsError || !strings.Contains(found.Content, filepath.FromSlash("pkg/a.go")+":3:func Hello()") {
 		t.Fatalf("grep = %+v", found)
 	}
 

@@ -129,16 +129,19 @@ func TestDeclarativeBadManifestDoesNotStopOthers(t *testing.T) {
 }
 
 func TestToolDirsOrder(t *testing.T) {
-	workdir := "/work"
+	// Absolute on the host: "/work" has no drive on Windows.
+	base := t.TempDir()
+	workdir := filepath.Join(base, "work")
+	profileTools := filepath.Join(base, "profile", "tools")
 	cfg := &config.Config{ToolDirs: []string{"~/pinned", "relative"}}
-	dirs := toolDirs(cfg, workdir, true, []string{"/profile/tools"})
+	dirs := toolDirs(cfg, workdir, true, []string{profileTools})
 	if len(dirs) != 5 {
 		t.Fatalf("dirs = %v", dirs)
 	}
 	if !strings.HasSuffix(dirs[0], "pinned") {
 		t.Fatalf("the explicit directory should come first: %v", dirs)
 	}
-	if dirs[2] != "/profile/tools" {
+	if dirs[2] != profileTools {
 		t.Fatalf("the profile directory should come third: %v", dirs)
 	}
 	if dirs[3] != filepath.Join(workdir, ".harness", "tools") {

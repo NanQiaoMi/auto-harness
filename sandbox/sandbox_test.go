@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,9 @@ func TestSetBackendPluggability(t *testing.T) {
 // TestResolveExpandsSymlinks verifies the path resolution Seatbelt
 // needs: macOS redirects /tmp to /private/tmp.
 func TestResolveExpandsSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("/tmp is a POSIX path; the resolution is for Seatbelt on macOS")
+	}
 	resolved, err := resolve("/tmp")
 	if err != nil {
 		t.Fatalf("resolve: %v", err)

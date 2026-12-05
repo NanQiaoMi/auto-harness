@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -257,6 +258,10 @@ func TestEvalCompareBinaryExitCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "harness")
+	if runtime.GOOS == "windows" {
+		// exec finds a program on Windows only by its extension.
+		binary += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", binary, "./cmd/harness")
 	build.Dir = moduleRoot
 	if out, err := build.CombinedOutput(); err != nil {
