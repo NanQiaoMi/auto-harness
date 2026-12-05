@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -65,7 +66,13 @@ func TestWorkspaceToolsConfineRelativePaths(t *testing.T) {
 func TestBashToolAtUsesWorkspace(t *testing.T) {
 	root := t.TempDir()
 	tool := NewBashToolAt(root)
-	result := execTool(t, tool, `{"command":"pwd"}`)
+	// cmd.exe prints the working directory with a bare "cd"; a "pwd" on a
+	// Windows PATH is usually MSYS's, which prints /tmp/… instead.
+	printDir := "pwd"
+	if runtime.GOOS == "windows" {
+		printDir = "cd"
+	}
+	result := execTool(t, tool, `{"command":"`+printDir+`"}`)
 	if result.IsError || strings.TrimSpace(result.Content) != root {
 		t.Fatalf("pwd = %+v", result)
 	}

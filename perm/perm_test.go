@@ -560,17 +560,22 @@ func TestPromptApproverReadsAnswer(t *testing.T) {
 
 // TestNormalizePath verifies path normalization.
 func TestNormalizePath(t *testing.T) {
-	got := NormalizePath("src/main.go", "/repo")
-	if got != "/repo/src/main.go" {
-		t.Errorf("path = %q", got)
+	// The roots are absolute on the host: "/repo" has no drive on Windows,
+	// so filepath does not treat it as absolute there.
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	got := NormalizePath("src/main.go", repo)
+	if want := filepath.Join(repo, "src", "main.go"); got != want {
+		t.Errorf("path = %q, want %q", got, want)
 	}
-	got = NormalizePath("../etc/passwd", "/repo/sub")
-	if got != "/repo/etc/passwd" {
-		t.Errorf("path = %q", got)
+	got = NormalizePath(filepath.Join("..", "etc", "passwd"), filepath.Join(repo, "sub"))
+	if want := filepath.Join(repo, "etc", "passwd"); got != want {
+		t.Errorf("path = %q, want %q", got, want)
 	}
-	got = NormalizePath("/abs/path", "/repo")
-	if got != "/abs/path" {
-		t.Errorf("path = %q", got)
+	abs := filepath.Join(base, "abs", "path")
+	got = NormalizePath(abs, repo)
+	if got != abs {
+		t.Errorf("path = %q, want %q", got, abs)
 	}
 }
 

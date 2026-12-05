@@ -42,7 +42,7 @@ func TestGrepGoFallback(t *testing.T) {
 		!strings.Contains(res.Content, "notes.md:1:") {
 		t.Fatalf("missing matches: %q", res.Content)
 	}
-	if beta := executeTool(t, tool, `{"pattern":"Beta"}`); !strings.Contains(beta.Content, "sub/b.go:3:func Beta() {}") {
+	if beta := executeTool(t, tool, `{"pattern":"Beta"}`); !strings.Contains(beta.Content, filepath.FromSlash("sub/b.go")+":3:func Beta() {}") {
 		t.Fatalf("subdirectory search missed the file: %q", beta.Content)
 	}
 	if strings.Contains(res.Content, "node_modules") || strings.Contains(res.Content, "data.bin") {

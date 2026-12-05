@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -22,16 +23,27 @@ func execTool(t *testing.T, tool *Tool, args string) Result {
 	return res
 }
 
+// jsonQuote encodes s as a JSON string. A Windows path carries
+// backslashes, which pasted into JSON as-is read as escape sequences.
+func jsonQuote(t *testing.T, s string) string {
+	t.Helper()
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func TestReadWriteEditRoundtrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", "a.txt")
 
-	res := execTool(t, NewWriteTool(), `{"path":"`+path+`","content":"line1\nline2\nline3\n"}`)
+	res := execTool(t, NewWriteTool(), `{"path":`+jsonQuote(t, path)+`,"content":"line1\nline2\nline3\n"}`)
 	if res.IsError {
 		t.Fatalf("write: %s", res.Content)
 	}
 
-	res = execTool(t, NewReadTool(), `{"path":"`+path+`"}`)
+	res = execTool(t, NewReadTool(), `{"path":`+jsonQuote(t, path)+`}`)
 	if res.IsError {
 		t.Fatalf("read: %s", res.Content)
 	}
@@ -40,13 +52,13 @@ func TestReadWriteEditRoundtrip(t *testing.T) {
 	}
 
 	// offset/limit
-	res = execTool(t, NewReadTool(), `{"path":"`+path+`","offset":2,"limit":1}`)
+	res = execTool(t, NewReadTool(), `{"path":`+jsonQuote(t, path)+`,"offset":2,"limit":1}`)
 	if strings.Contains(res.Content, "line1") || !strings.Contains(res.Content, "line2") {
 		t.Errorf("offset/limit content = %q", res.Content)
 	}
 
 	// unique edit
-	res = execTool(t, NewEditTool(), `{"path":"`+path+`","old_string":"line2","new_string":"LINE2"}`)
+	res = execTool(t, NewEditTool(), `{"path":`+jsonQuote(t, path)+`,"old_string":"line2","new_string":"LINE2"}`)
 	if res.IsError {
 		t.Fatalf("edit: %s", res.Content)
 	}
@@ -56,14 +68,14 @@ func TestReadWriteEditRoundtrip(t *testing.T) {
 	}
 
 	// non-unique old_string fails
-	execTool(t, NewWriteTool(), `{"path":"`+path+`","content":"aa aa aa"}`)
-	res = execTool(t, NewEditTool(), `{"path":"`+path+`","old_string":"aa","new_string":"b"}`)
+	execTool(t, NewWriteTool(), `{"path":`+jsonQuote(t, path)+`,"content":"aa aa aa"}`)
+	res = execTool(t, NewEditTool(), `{"path":`+jsonQuote(t, path)+`,"old_string":"aa","new_string":"b"}`)
 	if !res.IsError || !strings.Contains(res.Content, "3 times") {
 		t.Errorf("want uniqueness error, got %q", res.Content)
 	}
 
 	// replace_all works
-	res = execTool(t, NewEditTool(), `{"path":"`+path+`","old_string":"aa","new_string":"b","replace_all":true}`)
+	res = execTool(t, NewEditTool(), `{"path":`+jsonQuote(t, path)+`,"old_string":"aa","new_string":"b","replace_all":true}`)
 	if res.IsError {
 		t.Fatalf("replace_all: %s", res.Content)
 	}
@@ -73,7 +85,7 @@ func TestReadWriteEditRoundtrip(t *testing.T) {
 	}
 
 	// missing old_string fails
-	res = execTool(t, NewEditTool(), `{"path":"`+path+`","old_string":"zzz","new_string":"x"}`)
+	res = execTool(t, NewEditTool(), `{"path":`+jsonQuote(t, path)+`,"old_string":"zzz","new_string":"x"}`)
 	if !res.IsError {
 		t.Error("want not-found error")
 	}
@@ -95,8 +107,13 @@ func TestBashTool(t *testing.T) {
 		t.Errorf("output = %q", res.Content)
 	}
 
-	// non-zero exit is an error result but still returns output
-	res = execTool(t, NewBashTool(), `{"command":"echo out; exit 3"}`)
+	// non-zero exit is an error result but still returns output. cmd.exe
+	// separates commands with "&"; ";" is POSIX only.
+	exitCommand := "echo out; exit 3"
+	if runtime.GOOS == "windows" {
+		exitCommand = "echo out& exit 3"
+	}
+	res = execTool(t, NewBashTool(), `{"command":`+jsonQuote(t, exitCommand)+`}`)
 	if !res.IsError || !strings.Contains(res.Content, "out") {
 		t.Errorf("want error with output, got %+v", res)
 	}

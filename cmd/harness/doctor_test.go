@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/NanQiaoMi/auto-harness/config"
+	"github.com/NanQiaoMi/auto-harness/egress"
 )
 
 func TestCheckSessionDirWritable(t *testing.T) {
@@ -160,8 +161,14 @@ func TestCheckPluginEgressReportsTheConfiguredPolicy(t *testing.T) {
 	if !strings.Contains(check.Detail, "egress rules in effect") {
 		t.Fatalf("detail = %q, want the policy mode", check.Detail)
 	}
-	if !strings.Contains(check.Detail, "plugin sandbox on") {
-		t.Fatalf("detail = %q, want the sandbox mode", check.Detail)
+	// Where the platform cannot confine a plugin (Windows), the line must
+	// say the sandbox was requested but is missing, not that it is on.
+	wantSandbox := "plugin sandbox on"
+	if !egress.CurrentConfinement().Enforced() {
+		wantSandbox = "plugin sandbox requested but this platform has none"
+	}
+	if !strings.Contains(check.Detail, wantSandbox) {
+		t.Fatalf("detail = %q, want %q", check.Detail, wantSandbox)
 	}
 	off := checkPluginEgress(&config.Config{})
 	if !strings.Contains(off.Detail, "no egress rules") {
