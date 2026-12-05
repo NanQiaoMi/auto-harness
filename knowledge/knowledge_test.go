@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -57,14 +58,16 @@ func TestIngestFileIncrementalAndRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	// Windows has no POSIX mode: Go reports 0666 whatever was asked for, so the
+	// bits are checked only where they exist (docs/security.md §7).
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Fatalf("chunk file mode = %o, want 600", perm)
 	}
 	dirInfo, err := os.Stat(mgr.Dir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+	if perm := dirInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 		t.Fatalf("store dir mode = %o, want 700", perm)
 	}
 

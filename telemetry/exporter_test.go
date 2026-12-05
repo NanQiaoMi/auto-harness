@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -182,7 +183,9 @@ func TestFileExporterCreatesAPrivateFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
+	// Windows has no POSIX mode: Go reports 0666 whatever was asked for, so the
+	// bits are checked only where they exist (docs/security.md §7).
+	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Errorf("mode = %o, want 600", perm)
 	}
 	data, err := os.ReadFile(path)

@@ -40,7 +40,13 @@ func TestLoadAuditHonoursTheSwitch(t *testing.T) {
 	}
 	// A path that cannot be created disables the log with a warning instead
 	// of failing the run.
-	bad := &config.Config{Audit: &config.AuditConfig{Path: "/proc/definitely/not/writable/audit.jsonl"}}
+	// A regular file as the parent directory fails on every platform; /proc
+	// is only unwritable on Linux.
+	blocker := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad := &config.Config{Audit: &config.AuditConfig{Path: filepath.Join(blocker, "audit.jsonl")}}
 	if setup := loadAudit(bad); setup != nil {
 		t.Fatal("an unwritable path must disable the log")
 	}

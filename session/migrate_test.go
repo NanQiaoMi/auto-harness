@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -183,6 +184,9 @@ func TestLegacyHeaderSessionMigratesOnFirstAppend(t *testing.T) {
 // failure path: the v1 file is byte-for-byte unchanged and the append
 // reports why instead of writing a mixed-format transcript.
 func TestLegacyMigrationFailureKeepsTheFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a directory's read-only attribute does not stop file creation on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only directory does not stop root")
 	}

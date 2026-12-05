@@ -66,7 +66,8 @@
 | R6-11 | ✅ 已合入 | #63 | （新增，R6-7 产品问题第 2 组）插件 / 扩展是否可执行改由 `ext.IsExecutable` 判断：Unix 看可执行位，Windows 按 PATHEXT 扩展名；`./demo` 在 Windows 上解析到 `demo.exe`，`plugin test` 构建时输出 `.exe`；测试的 home 隔离补上 `USERPROFILE` |
 | R6-12 | ✅ 已合入 | #64 | （新增，R6-7 产品问题第 3 组）MCP 资源 URI 按 RFC 8089 写盘符：Windows 上 `C:\x` 输出 `file:///C:/x` 并能读回（旧的 `file://C:/x` 仍接受）；`/skill:` 块的 `location` 属性改用 XML 转义，不再被 Go 引号把反斜杠翻倍 |
 | R6-13 | ✅ 已合入 | #65 | （新增，R6-7 产品问题第 4 组）Windows 上本地命令与后台进程放进 Job Object：超时、取消、`process stop` 结束整棵进程树（不再只杀 `cmd.exe` 外壳），被杀进程按接口约定报告退出码 -1；不设「harness 退出即杀」，与 Unix 一致。`cmd.exe` 跑不了的 POSIX 语法测试在 Windows 上跳过 |
-| R6-14 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 5 组）RPC 的 `fork` 写完分叉会话后关闭它（只报告、不切换），`new_session` 打开的会话由 `Server.Close` 收尾，Windows 上不再占着文件删不掉；`session.List` 时间相同时按 ID 排序，结果固定；skilldraft 测试夹具同时设置 `HOME` 与 `USERPROFILE`，Windows 上不再把真实用户目录当成 home |
+| R6-14 | ✅ 已合入 | #66 | （新增，R6-7 产品问题第 5 组）RPC 的 `fork` 写完分叉会话后关闭它（只报告、不切换），`new_session` 打开的会话由 `Server.Close` 收尾，Windows 上不再占着文件删不掉；`session.List` 时间相同时按 ID 排序，结果固定；skilldraft 测试夹具同时设置 `HOME` 与 `USERPROFILE`，Windows 上不再把真实用户目录当成 home |
+| R6-15 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 6 组）Windows 权限位按 `docs/security.md` §7 第 1 条处置：文档写明 0600/0700 只是尽力而为，权限位与可执行位断言在 Windows 上跳过，其余断言照跑；`TestLoadAuditHonoursTheSwitch` 不再借 `/proc`，改用「父路径是普通文件」这种各平台都写不进去的路径；`TestLegacyMigrationFailureKeepsTheFile` 在 Windows 上跳过（目录只读属性挡不住新建文件） |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 

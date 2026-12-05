@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,9 @@ func TestLocalFilesAndStat(t *testing.T) {
 	if info.IsDir || info.Size != 5 {
 		t.Fatalf("stat = %+v", info)
 	}
-	if info.Mode.Perm() != 0o600 {
+	// Windows has no POSIX mode: Go reports 0666 whatever was asked for, so the
+	// bits are checked only where they exist (docs/security.md §7).
+	if runtime.GOOS != "windows" && info.Mode.Perm() != 0o600 {
 		t.Fatalf("mode = %v, want 0600", info.Mode.Perm())
 	}
 
