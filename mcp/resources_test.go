@@ -349,8 +349,8 @@ func TestResourceURIRoundTripsWindowsPaths(t *testing.T) {
 		uri  string
 		back string
 	}{
-		{"drive", `C:\Users\me\notes.md`, "file:///C:/Users/me/notes.md", "C:/Users/me/notes.md"},
-		{"lower drive", `d:\w\a b.txt`, "file:///d:/w/a%20b.txt", "d:/w/a b.txt"},
+		{"drive", `C:\Users\me\notes.md`, "file:///C:/Users/me/notes.md", `C:\Users\me\notes.md`},
+		{"lower drive", `d:\w\a b.txt`, "file:///d:/w/a%20b.txt", `d:\w\a b.txt`},
 		{"container path", "/workspace/README.md", "file:///workspace/README.md", "/workspace/README.md"},
 	}
 	for _, tc := range cases {
@@ -371,7 +371,7 @@ func TestResourceURIRoundTripsWindowsPaths(t *testing.T) {
 
 	// The legacy form the server used to list still reads back.
 	back, err := parseResourceURIFor("windows", "file://C:/Users/me/notes.md")
-	if err != nil || back != "C:/Users/me/notes.md" {
+	if err != nil || back != `C:\Users\me\notes.md` {
 		t.Fatalf("legacy form = %q, %v", back, err)
 	}
 	// A real host is still refused.

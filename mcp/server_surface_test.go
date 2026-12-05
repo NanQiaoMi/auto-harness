@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,7 +268,7 @@ func TestServerResourceListAndRead(t *testing.T) {
 	}{
 		{"oversized", ResourceURI(fixture.root + "/big.txt"), resourceErrorCode, "exceeds"},
 		{"binary", ResourceURI(fixture.root + "/blob.bin"), resourceErrorCode, "binary"},
-		{"missing", ResourceURI(fixture.root + "/nope.txt"), resourceErrorCode, "no such file"},
+		{"missing", ResourceURI(fixture.root + "/nope.txt"), resourceErrorCode, notExistText(t, fixture.root+"/nope.txt")},
 		{"scheme", "https://example.com/notes.md", -32602, "file://"},
 		{"host", "file://elsewhere/notes.md", -32602, "must not name a host"},
 	}
@@ -576,4 +578,17 @@ func TestClientReadsWorkspaceResources(t *testing.T) {
 	if _, err := client.ReadResource(ctx, ResourceURI(outside)); err == nil {
 		t.Fatal("an outside path must not be readable")
 	}
+}
+
+// notExistText is the OS's own wording for a missing file: "no such file
+// or directory" on Unix, "The system cannot find the file specified." on
+// Windows. The resource error carries it through unchanged.
+func notExistText(t *testing.T, path string) string {
+	t.Helper()
+	_, err := os.Stat(path)
+	var pathErr *fs.PathError
+	if !errors.As(err, &pathErr) {
+		t.Fatalf("stat %s: want a missing-file error, got %v", path, err)
+	}
+	return pathErr.Err.Error()
 }

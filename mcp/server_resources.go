@@ -293,8 +293,8 @@ func ResourceURI(path string) string {
 
 // ParseResourceURI turns a resource URI back into the executor path it
 // names. It refuses anything ResourceURI would not produce: another
-// scheme, a host, an empty path. The returned path uses forward slashes;
-// the resolver behind resources/read accepts them on every platform.
+// scheme, a host, an empty path. A Windows drive path comes back with
+// backslashes (C:\x); every other path keeps its forward slashes.
 func ParseResourceURI(uri string) (string, error) {
 	return parseResourceURIFor(runtime.GOOS, uri)
 }
@@ -312,7 +312,7 @@ func resourceURIFor(goos, path string) string {
 }
 
 // parseResourceURIFor is ParseResourceURI for a given host OS. On
-// Windows /C:/x reads back as C:/x, and the legacy file://C:/x form the
+// Windows /C:/x reads back as C:\x, and the legacy file://C:/x form the
 // server listed before the fix is still accepted; any other host is
 // refused on every OS.
 func parseResourceURIFor(goos, uri string) (string, error) {
@@ -337,8 +337,17 @@ func parseResourceURIFor(goos, uri string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("%w %q: no path", ErrInvalidResourceURI, uri)
 	}
-	if goos == "windows" && strings.HasPrefix(path, "/") && hasDrivePrefix(path[1:]) {
-		path = path[1:]
+	if goos == "windows" {
+		if strings.HasPrefix(path, "/") && hasDrivePrefix(path[1:]) {
+			path = path[1:]
+		}
+		// A drive path is a local Windows path: hand it to the resolver
+		// with native separators, so its messages name the path the way
+		// the tool layer does. A path without a drive may be a container
+		// path and keeps its forward slashes.
+		if hasDrivePrefix(path) {
+			path = strings.ReplaceAll(path, "/", `\`)
+		}
 	}
 	return path, nil
 }
