@@ -406,8 +406,7 @@ func TestFromReportRejectsReportsWithoutTasks(t *testing.T) {
 }
 
 func TestFromReportRefusesDraftRootInsideSkillDirectory(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
+	home := fakeHome(t)
 
 	report := matrixFixture(
 		[]map[string]any{failedTask("fix-parse", "Fix JSON parse error", "coding", "eval-fix-parse-1")},

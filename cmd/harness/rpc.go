@@ -32,6 +32,9 @@ func runRPCMode(ctx context.Context, rt *harnessruntime.Runtime, quiet bool) err
 	rt.InstallContentCommands(false)
 
 	server := rpc.NewServer(rt.Agent, rt.Session, rt.Commands, os.Stdout)
+	// A session new_session opened is the server's to close; the startup
+	// session stays with the runtime.
+	defer server.Close()
 	server.OnSessionChange = rt.NotifySessionChange
 
 	// The RPC server can replace the session (new_session), so resolve

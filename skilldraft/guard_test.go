@@ -7,14 +7,16 @@ import (
 	"testing"
 )
 
-// fakeHome points HOME at a temporary directory and returns it.
+// fakeHome points the home directory at a temporary directory and returns it.
 //
 // The guard reads the home directory the way the harness does, so a test that
 // only passed HomeDir would not prove the real install directory is refused.
+// os.UserHomeDir reads USERPROFILE on Windows, not HOME, so both are set.
 func fakeHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	return home
 }
 
