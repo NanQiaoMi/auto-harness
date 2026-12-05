@@ -70,7 +70,8 @@
 | R6-15 | ✅ 已合入 | #67 | （新增，R6-7 产品问题第 6 组）Windows 权限位按 `docs/security.md` §7 第 1 条处置：文档写明 0600/0700 只是尽力而为，权限位与可执行位断言在 Windows 上跳过，其余断言照跑；`TestLoadAuditHonoursTheSwitch` 不再借 `/proc`，改用「父路径是普通文件」这种各平台都写不进去的路径；`TestLegacyMigrationFailureKeepsTheFile` 在 Windows 上跳过（目录只读属性挡不住新建文件） |
 | R6-16 | ✅ 已合入 | #68 | （新增，R6-7 收尾：测试夹具）12 条 Windows 失败全是测试写法：JSON 里直接拼路径（反斜杠成了转义）、POSIX 的 `;` 与 `pwd`、写死 `/` 分隔符、`/repo` `/work` 这类在 Windows 上不算绝对的字面量、只对 macOS Seatbelt 有意义的 `/tmp` 用例、编译出的测试二进制缺 `.exe`、doctor 断言没跟平台能力走。产品代码不动。剩下的 `TestGuardNormalizesPaths` 是真问题（权限规则里写 `/` 的路径在 Windows 上匹配不到），单独处理 |
 | R6-17 | ✅ 已合入 | #69 | （新增，安全修复）权限规则的 `paths` 在 Windows 上同时按本地形式和 `/` 形式匹配：之前内置的「受保护路径」拒绝规则（`.git`、`.env`、`.ssh`、`.aws/credentials`）在 Windows 上匹配不到，模型写这些文件只会被询问、不会被拒绝；用户用 `/` 写的路径规则同样失效。macOS/Linux 行为不变 |
-| R6-18 | 🔄 PR 中 | — | （新增，R6-7 完成标志，CI 文件改动）Windows 失败清零（72 → 0，#62–#69）后，去掉 `build (windows-latest)` 的 `build` / `vet` / `test` 三步上的 `continue-on-error`，Windows job 重新成为门禁 |
+| R6-18 | ✅ 已合入 | #70 | （新增，R6-7 完成标志，CI 文件改动）Windows 失败清零（72 → 0，#62–#69）后，去掉 `build (windows-latest)` 的 `build` / `vet` / `test` 三步上的 `continue-on-error`，Windows job 重新成为门禁 |
+| R6-19 | ✅ 已合入 | #71 | （新增，发版前修复）停止 Docker 后台进程时，容器侧先结束会让 docker CLI 以 128+信号自行退出，`Wait` 报 143/255 而不是 -1；main 的 `-race` 因此时好时坏。`Stop` 一开始就记下「正在停止」，无论哪侧先结束都报 -1 |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 
