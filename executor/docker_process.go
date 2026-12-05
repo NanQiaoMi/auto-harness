@@ -19,6 +19,7 @@ import (
 type dockerProcess struct {
 	docker *Docker
 	cmd    *exec.Cmd
+	group  *procGroup
 	id     string
 	marker string
 	done   chan struct{}
@@ -61,13 +62,14 @@ func (d *Docker) StartProcess(ctx context.Context, req Command, output io.Writer
 	cmd := exec.Command(d.cfg.Docker, args...)
 	cmd.Stdout = output
 	cmd.Stderr = output
-	setProcessGroup(cmd)
-	if err := cmd.Start(); err != nil {
+	group := newProcGroup(cmd)
+	if err := group.start(); err != nil {
 		return nil, fmt.Errorf("executor: start docker background process: %w", err)
 	}
 	p := &dockerProcess{
 		docker:   d,
 		cmd:      cmd,
+		group:    group,
 		id:       id,
 		marker:   marker,
 		done:     make(chan struct{}),
@@ -79,7 +81,10 @@ func (d *Docker) StartProcess(ctx context.Context, req Command, output io.Writer
 
 func (p *dockerProcess) wait() {
 	err := p.cmd.Wait()
+	p.group.release()
 	switch {
+	case p.group.killedByUs():
+		p.exitCode = -1
 	case err == nil:
 		p.exitCode = 0
 	default:
@@ -114,7 +119,7 @@ func (p *dockerProcess) Stop(ctx context.Context) error {
 		default:
 		}
 		p.docker.stopRun(p.id, p.marker)
-		_ = signalGroup(p.cmd, false)
+		_ = p.group.signal(false)
 		select {
 		case <-p.done:
 			return

@@ -20,3 +20,15 @@ func requirePOSIXShell(t *testing.T, tool string) {
 		t.Skipf("needs a POSIX shell to run the fake %s; Windows runs commands through cmd.exe", tool)
 	}
 }
+
+// requirePOSIXSyntax skips a test whose command is POSIX shell syntax
+// (`a; b`, `for … do … done`, `$(…)`). Windows runs commands through
+// cmd.exe, which reads `echo up; sleep 30` as one echo, so the test would
+// assert against a command that never ran. Windows-only, for the same
+// reason as requirePOSIXShell.
+func requirePOSIXSyntax(t *testing.T, command string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skipf("the command %q is POSIX shell syntax; Windows runs commands through cmd.exe", command)
+	}
+}

@@ -24,6 +24,7 @@ func newTestProcessManager(t *testing.T) (*ProcessManager, executor.Executor, st
 }
 
 func TestProcessManagerStartShowsImmediateExit(t *testing.T) {
+	requirePOSIXSyntax(t, "echo hello; exit 3")
 	mgr, _, _ := newTestProcessManager(t)
 
 	info, err := mgr.Start(context.Background(), "echo hello; exit 3", "")
@@ -57,6 +58,7 @@ func TestProcessManagerStartShowsImmediateExit(t *testing.T) {
 }
 
 func TestProcessManagerRunningLogsStopAndList(t *testing.T) {
+	requirePOSIXSyntax(t, "echo ready; sleep 30")
 	mgr, _, _ := newTestProcessManager(t)
 
 	info, err := mgr.Start(context.Background(), "echo ready; sleep 30", "")
@@ -187,6 +189,7 @@ func TestRingBufferKeepsRecentBytes(t *testing.T) {
 }
 
 func TestProcessToolActions(t *testing.T) {
+	requirePOSIXSyntax(t, "echo up; sleep 30")
 	mgr, ex, root := newTestProcessManager(t)
 	tool := NewProcessTool(ex, root, mgr)
 	call := func(args string) Result {
@@ -231,6 +234,7 @@ func TestProcessToolActions(t *testing.T) {
 }
 
 func TestProcessManagerLogsTail(t *testing.T) {
+	requirePOSIXSyntax(t, "for i in 1 2 3 4 5; do echo line-$i; done; sleep 30")
 	mgr, _, _ := newTestProcessManager(t)
 
 	info, err := mgr.Start(context.Background(),
@@ -261,6 +265,7 @@ func TestProcessManagerLogsTail(t *testing.T) {
 // network: a background command does work after start returns, bash
 // observes the result, and logs shows what the process said.
 func TestProcessRunsBetweenToolCalls(t *testing.T) {
+	requirePOSIXSyntax(t, "sleep 1; echo served > ready.txt; …")
 	mgr, ex, root := newTestProcessManager(t)
 	procTool := NewProcessTool(ex, root, mgr)
 	bashTool := NewBashToolWithExecutor(ex, root)
