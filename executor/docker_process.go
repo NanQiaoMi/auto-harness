@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +30,12 @@ type dockerProcess struct {
 
 	stopOnce sync.Once
 	stopErr  error
+	// stopping is set as soon as Stop begins. Stop ends the container
+	// side first, and the docker CLI then often exits on its own with
+	// the code the container process died with (143 after a TERM)
+	// before the CLI's process group is signalled. That exit is still
+	// the result of Stop, so it reports -1 like any stopped process.
+	stopping atomic.Bool
 }
 
 // StartProcess implements ProcessStarter.
@@ -83,7 +90,7 @@ func (p *dockerProcess) wait() {
 	err := p.cmd.Wait()
 	p.group.release()
 	switch {
-	case p.group.killedByUs():
+	case p.stopping.Load() || p.group.killedByUs():
 		p.exitCode = -1
 	case err == nil:
 		p.exitCode = 0
@@ -118,6 +125,7 @@ func (p *dockerProcess) Stop(ctx context.Context) error {
 			return
 		default:
 		}
+		p.stopping.Store(true)
 		p.docker.stopRun(p.id, p.marker)
 		_ = p.group.signal(false)
 		select {

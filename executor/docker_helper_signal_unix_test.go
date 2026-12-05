@@ -21,3 +21,13 @@ func dieLikeTheChild(err *exec.ExitError) {
 	}
 	_ = syscall.Kill(os.Getpid(), status.Signal())
 }
+
+// signalExitCode reports the code a real docker CLI exits with when the
+// container-side command was ended by a signal: 128 plus the signal.
+func signalExitCode(err *exec.ExitError) (int, bool) {
+	status, ok := err.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() {
+		return 0, false
+	}
+	return 128 + int(status.Signal()), true
+}
