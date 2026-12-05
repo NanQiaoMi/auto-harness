@@ -101,12 +101,13 @@ grep -c '^--- FAIL' win.clean.log                                               
 grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | wc -l  # 24
 ```
 
-**这个 job 在 GitHub 上是绿的，但「绿」不是证据**：`build (windows-latest)` 的 `build` / `vet` /
-`test` 三步都带 `continue-on-error: ${{ matrix.os == 'windows-latest' }}`（`.github/workflows/ci.yml`），
+**统计当时这个 job 在 GitHub 上是绿的，但「绿」不是证据**：`build (windows-latest)` 的 `build` / `vet` /
+`test` 三步当时都带 `continue-on-error: ${{ matrix.os == 'windows-latest' }}`（`.github/workflows/ci.yml`），
 所以完整日志的最后一行是 `##[error]Process completed with exit code 1`，job 结论仍是 success。
-要判断 Windows 的真实状态只能读日志里的 `--- FAIL` 行。
+要判断 Windows 的真实状态只能读日志里的 `--- FAIL` 行。R6-18 已去掉这三处 `continue-on-error`，
+现在 Windows job 和 macOS、Linux 一样是门禁：绿就是真绿。
 
-**进展**：以 R6-10 开工前的 72 条为起点，#62 → 59、#63 → 45、#64 → 41、#65 → 31、#66 → 25、#67 → 13；#68（R6-16）清掉 12 条夹具问题后只剩 `TestGuardNormalizesPaths`，这是产品问题：权限规则里用 `/` 写的路径在 Windows 上匹配不到，连内置的受保护路径拒绝也失效。R6-17 修复，修复后预期为 0。下面的表格保留首次统计时的样子，作为基线。
+**进展**：以 R6-10 开工前的 72 条为起点，#62 → 59、#63 → 45、#64 → 41、#65 → 31、#66 → 25、#67 → 13；#68（R6-16）清掉 12 条夹具问题后只剩 `TestGuardNormalizesPaths`，这是产品问题：权限规则里用 `/` 写的路径在 Windows 上匹配不到，连内置的受保护路径拒绝也失效。#69（R6-17）修复后为 **0**，R6-18 随即把 Windows job 转为必过。下面的表格保留首次统计时的样子，作为基线。
 
 **数字**：**106 个失败用例，分布在 24 个包**；`go build ./...` 与 `go vet ./...` 通过，失败全部在
 `go test ./...`。按根因归类（逐条，106 条无遗漏）：
@@ -209,7 +210,7 @@ grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | w
    `RunArgv`）、3 条 `pwd`/`printf` 断言。
 2. 再做产品问题的代码改动，按包拆：`executor`（容器路径 + 进程组）、`mcp`（URI）、`ext`/`plugins`/`runtime`
    （可执行位）、`audit`（轮转句柄）、`session`（ID + 句柄）。
-3. 清单清空后再把 `continue-on-error` 从 Windows 那三步上摘掉，让它重新成为门禁。
+3. 清单清空后再把 `continue-on-error` 从 Windows 那三步上摘掉，让它重新成为门禁。（R6-18 已完成）
 
 > 本节只记录事实与归类，**不含任何代码改动**；修复按包单独提交。
 
