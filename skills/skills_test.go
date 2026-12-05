@@ -595,3 +595,48 @@ func TestLoadDirModeSkipsBareFilesInThePortableMode(t *testing.T) {
 		t.Errorf("the skill is %q", found[0].Name)
 	}
 }
+
+// TestBlockLocationIsNotGoEscaped checks that the location attribute
+// carries the path as written. A Windows path such as C:\Users\me once
+// came out as C:\\Users\\me because the attribute was Go-quoted, so the
+// model and anything matching the raw path saw a path that does not
+// exist. The backslash in the directory name stands in for a Windows
+// separator; POSIX file names may contain one.
+func TestBlockLocationIsNotGoEscaped(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), `team\skills`, "pdf-tools")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Skipf("this filesystem refuses a backslash in a name: %v", err)
+	}
+	path := writeSkill(t, dir, "SKILL.md", "---\nname: pdf-tools\ndescription: Extract text.\n---\n\nDo it.\n")
+
+	skill, _ := Load(path)
+	block, err := skill.Block()
+	if err != nil {
+		t.Fatalf("Block: %v", err)
+	}
+	if !strings.Contains(block, `location="`+path+`"`) {
+		t.Errorf("the location is not the raw path %q:\n%s", path, block)
+	}
+	if strings.Contains(block, `team\\skills`) {
+		t.Errorf("the location doubled its backslashes:\n%s", block)
+	}
+}
+
+// TestBlockEscapesAttributeMarkup checks that a quote in the location
+// cannot end the attribute early.
+func TestBlockEscapesAttributeMarkup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), `say "hi" & go`)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Skipf("this filesystem refuses a quote in a name: %v", err)
+	}
+	path := writeSkill(t, dir, "SKILL.md", "---\nname: pdf-tools\ndescription: Extract text.\n---\n\nDo it.\n")
+
+	skill, _ := Load(path)
+	block, err := skill.Block()
+	if err != nil {
+		t.Fatalf("Block: %v", err)
+	}
+	if !strings.Contains(block, `say &quot;hi&quot; &amp; go`) {
+		t.Errorf("the location is not attribute-escaped:\n%s", block)
+	}
+}

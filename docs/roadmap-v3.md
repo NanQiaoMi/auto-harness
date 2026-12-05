@@ -63,7 +63,8 @@
 | R6-8 | ✅ 已合入 | #58 | （新增）`agent.Submit` 并发起两次 run、`session.Fork` 与写入的数据竞争；两个 CLI 盲审发现，先写复现测试再修 |
 | R6-9 | ✅ 已合入 | #61 | （新增）`eval` 把失败运行的事件流脱敏后存到报告旁 `traces/`，路径记进报告；`-traces failed\|all\|none` |
 | R6-10 | ✅ 已合入 | #62 | （新增，R6-7 产品问题第 1 组）容器 / SSH 路径统一走 `executor.ResolveRemotePath`（POSIX 规则，反斜杠转斜杠，拒绝盘符路径）；Windows 上 14 条：7 条由产品修复消掉，7 条假 `docker` 用例归夹具跳过 |
-| R6-11 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 2 组）插件 / 扩展是否可执行改由 `ext.IsExecutable` 判断：Unix 看可执行位，Windows 按 PATHEXT 扩展名；`./demo` 在 Windows 上解析到 `demo.exe`，`plugin test` 构建时输出 `.exe`；测试的 home 隔离补上 `USERPROFILE` |
+| R6-11 | ✅ 已合入 | #63 | （新增，R6-7 产品问题第 2 组）插件 / 扩展是否可执行改由 `ext.IsExecutable` 判断：Unix 看可执行位，Windows 按 PATHEXT 扩展名；`./demo` 在 Windows 上解析到 `demo.exe`，`plugin test` 构建时输出 `.exe`；测试的 home 隔离补上 `USERPROFILE` |
+| R6-12 | 🔄 PR 中 | — | （新增，R6-7 产品问题第 3 组）MCP 资源 URI 按 RFC 8089 写盘符：Windows 上 `C:\x` 输出 `file:///C:/x` 并能读回（旧的 `file://C:/x` 仍接受）；`/skill:` 块的 `location` 属性改用 XML 转义，不再被 Go 引号把反斜杠翻倍 |
 
 **R1-2/3/4 未完成的原因只有一类**：需要所有者提供资源（provider key、Docker/SSH 主机、collector）。R6 是 2026-12-03 拍板后新开的离线工作，见 §8.6。
 

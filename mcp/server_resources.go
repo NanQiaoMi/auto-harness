@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -287,16 +288,34 @@ func (w *WorkspaceResources) ReadResource(ctx context.Context, uri string) (Reso
 // resources/read — a client that builds a URI from this function cannot
 // build one the server refuses.
 func ResourceURI(path string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	return resourceURIFor(runtime.GOOS, path)
 }
 
 // ParseResourceURI turns a resource URI back into the executor path it
-// names.
-//
-// It is strict on purpose: file scheme, no host, a non-empty path. A
-// relative path is not a resource URI, and file://host/path would name a
-// host the server does not have.
+// names. It refuses anything ResourceURI would not produce: another
+// scheme, a host, an empty path. A Windows drive path comes back with
+// backslashes (C:\x); every other path keeps its forward slashes.
 func ParseResourceURI(uri string) (string, error) {
+	return parseResourceURIFor(runtime.GOOS, uri)
+}
+
+// resourceURIFor is ResourceURI for a given host OS. On Windows a drive
+// path gains a leading slash, as RFC 8089 writes it: C:\x becomes
+// file:///C:/x. Without it C: would sit where a URI puts the host, and
+// resources/read would refuse the URI the server itself listed.
+func resourceURIFor(goos, path string) string {
+	slashed := toSlashFor(goos, path)
+	if goos == "windows" && hasDrivePrefix(slashed) {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
+}
+
+// parseResourceURIFor is ParseResourceURI for a given host OS. On
+// Windows /C:/x reads back as C:\x, and the legacy file://C:/x form the
+// server listed before the fix is still accepted; any other host is
+// refused on every OS.
+func parseResourceURIFor(goos, uri string) (string, error) {
 	trimmed := strings.TrimSpace(uri)
 	if trimmed == "" {
 		return "", fmt.Errorf("%w: empty", ErrInvalidResourceURI)
@@ -308,13 +327,53 @@ func ParseResourceURI(uri string) (string, error) {
 	if parsed.Scheme != "file" {
 		return "", fmt.Errorf("%w %q: only file:// URIs are served", ErrInvalidResourceURI, uri)
 	}
+	path := parsed.Path
 	if parsed.Host != "" {
-		return "", fmt.Errorf("%w %q: a file URI must not name a host", ErrInvalidResourceURI, uri)
+		if goos != "windows" || !isDrive(parsed.Host) {
+			return "", fmt.Errorf("%w %q: a file URI must not name a host", ErrInvalidResourceURI, uri)
+		}
+		path = parsed.Host + path
 	}
-	if parsed.Path == "" {
+	if path == "" {
 		return "", fmt.Errorf("%w %q: no path", ErrInvalidResourceURI, uri)
 	}
-	return parsed.Path, nil
+	if goos == "windows" {
+		if strings.HasPrefix(path, "/") && hasDrivePrefix(path[1:]) {
+			path = path[1:]
+		}
+		// A drive path is a local Windows path: hand it to the resolver
+		// with native separators, so its messages name the path the way
+		// the tool layer does. A path without a drive may be a container
+		// path and keeps its forward slashes.
+		if hasDrivePrefix(path) {
+			path = strings.ReplaceAll(path, "/", `\`)
+		}
+	}
+	return path, nil
+}
+
+// toSlashFor is filepath.ToSlash for a given host OS: only Windows uses
+// the backslash as a separator.
+func toSlashFor(goos, path string) string {
+	if goos == "windows" {
+		return strings.ReplaceAll(path, `\`, "/")
+	}
+	return path
+}
+
+// isDrive reports whether s is exactly a drive designator such as C:.
+func isDrive(s string) bool {
+	return len(s) == 2 && s[1] == ':' && isASCIILetter(s[0])
+}
+
+// hasDrivePrefix reports whether p starts with a drive designator
+// followed by a separator or nothing: C:/x or C:.
+func hasDrivePrefix(p string) bool {
+	return len(p) >= 2 && isDrive(p[:2]) && (len(p) == 2 || p[2] == '/')
+}
+
+func isASCIILetter(c byte) bool {
+	return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
 }
 
 // resourceMIMETypes maps the extensions worth naming precisely. Anything

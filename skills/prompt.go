@@ -79,7 +79,7 @@ func (s *Skill) Block() (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "<skill name=%q location=%q>\n", s.Name, s.Path)
+	fmt.Fprintf(&b, "<skill name=\"%s\" location=\"%s\">\n", escapeXML(s.Name), escapeXML(s.Path))
 	fmt.Fprintf(&b, "References are relative to %s.\n", s.Dir)
 	b.WriteString("The user invoked this skill explicitly; follow its instructions.\n\n")
 	b.WriteString(body)
