@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -214,7 +215,9 @@ func TestRunExecutesInDependencyOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows has no POSIX mode: Go reports 0666 whatever was asked for, so the
+	// bits are checked only where they exist (docs/security.md §7).
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("state mode = %o", info.Mode().Perm())
 	}
 	events, err := os.ReadFile(EventPath(dir, "run-1"))

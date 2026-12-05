@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -61,12 +62,14 @@ func TestSessionImageBlobPersistenceAndReload(t *testing.T) {
 	}
 
 	// Verify blob directory permissions (0700) and file permissions (0600), single file.
+	// Windows has no POSIX mode (Go reports 0777/0666), so the bits are
+	// checked only where they exist (docs/security.md §7).
 	bdir := filepath.Join(dir, "blobs")
 	dirInfo, err := os.Stat(bdir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+	if perm := dirInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 		t.Errorf("blobs dir perm = %o, want 0700", perm)
 	}
 	entries, err := os.ReadDir(bdir)
@@ -80,7 +83,7 @@ func TestSessionImageBlobPersistenceAndReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if perm := fileInfo.Mode().Perm(); perm != 0o600 {
+	if perm := fileInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 		t.Errorf("blob file perm = %o, want 0600", perm)
 	}
 

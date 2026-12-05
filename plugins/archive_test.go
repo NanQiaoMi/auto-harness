@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -75,7 +76,9 @@ func TestTreeDigestDetectsTamperingAndModeChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changedMode == first {
+	// Windows keeps no executable bit (it decides by extension), so os.Chmod
+	// cannot change what the digest sees there.
+	if runtime.GOOS != "windows" && changedMode == first {
 		t.Fatal("tree digest did not change with the executable bit")
 	}
 	writeTestFile(t, filepath.Join(root, "plugin.json"), []byte(`{"changed":true}`))

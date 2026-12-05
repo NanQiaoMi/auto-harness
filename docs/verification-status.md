@@ -150,7 +150,7 @@ grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | w
 | 根因 | 条数 | 证据（日志原文） | 为什么是产品问题 |
 |---|---|---|---|
 | **容器路径用 `filepath` 校验 POSIX 路径**（R6-10：7 条纯函数 / 工具用例由产品修复消掉；另 7 条 `TestDocker*` 修完后暴露出假 `docker` 是 sh 脚本，归为夹具、Windows 上跳过） | 14 | `executor: workspace "/workspace" must be an absolute container path`；`containerPath("/workspace/a") = "\\workspace\\workspace\\a"` | `filepath.IsAbs("/workspace")` 在 Windows 上是 **false**（Windows 认为绝对路径必须有盘符），于是 `executor/docker.go` 的配置校验直接拒绝所有 Docker 后端；`containerPath` 又用 `filepath.Join` 把容器内的 `/workspace` 拼成 `\workspace\workspace\a`。容器路径按定义就是 POSIX 的，这里该用 `path` 而不是 `filepath`。与 runner 有没有 Docker 无关：`TestConfigNormalizeAndValidate`、`TestDockerContainerPathRejectsEscape` 是纯函数用例，同样失败 |
-| **文件权限位（0600 / 0700）** | 9 | `mode = 666, want 0600`；`blobs dir perm = 777, want 0700` | 见本节末「Windows 权限位」：代码按 0600/0700 写「私有」文件，Windows 上不生效。测试只是把这个事实暴露出来 |
+| **文件权限位（0600 / 0700）**（R6-15：文档写明尽力而为，Windows 上跳过该断言） | 9 | `mode = 666, want 0600`；`blobs dir perm = 777, want 0700` | 见本节末「Windows 权限位」：代码按 0600/0700 写「私有」文件，Windows 上不生效。测试只是把这个事实暴露出来 |
 | **按可执行位判定「是不是插件」**（R6-11 已修，#63） | 7 | `found = [], want [...\one]`；`managed plugins = 0, want 1`；`candidates = 1, want 2` | `ext.isExecutableFile` 判 `mode&0111`，Windows 的文件 mode 恒为 0666，于是**扩展、插件、MCP server 候选永远发现不到**。真实后果：Windows 用户装了插件也加载不出来 |
 | **文件句柄未释放 / 清理失败**（R6-14 修复 RPC 会话句柄） | 4 | `TempDir RemoveAll cleanup: unlinkat …: The process cannot access the file` | Windows 不允许删除仍被打开的文件。测试只是在清理阶段炸，但它说明会话/进程表在关闭后仍持有句柄——真实用户看到的是「删不掉旧会话」「换会话时文件被占用」 |
 | **`file://` URI 往返**（R6-12 已修，#64） | 3 | `invalid resource URI "file://C:/Users/...": a file URI must not name a host` | `mcp.ResourceURI` 输出 `file://C:/…`，`ParseResourceURI` 再把 `C:` 当 host 拒绝。**MCP 客户端在 Windows 上列出来的资源读不回来**（自己的输出自己都不接受） |
@@ -172,7 +172,7 @@ grep -E '^FAIL[[:space:]]+github' win.clean.log | awk '{print $2}' | sort -u | w
 - 受影响路径靠的是「目录默认 ACL」而不是代码：换句话说，隐私性来自用户把家目录放哪，
   而不是来自这行权限位。
 
-处置只有两条路，本轮**不拍板**，只把事实写进 [security.md](security.md) 第 7 节：
+处置有两条路，**R6-15 已选第 1 条**，事实与决定写在 [security.md](security.md) 第 7 节：
 
 1. **文档写明**（成本≈0）：承认 Windows 上 0600 只是「尽力」，需要真正的私有请用 NTFS ACL 或
    加密卷；测试改成 `runtime.GOOS == "windows"` 时跳过权限位断言。
