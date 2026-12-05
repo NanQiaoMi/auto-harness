@@ -101,11 +101,19 @@ command:
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
-			// A real docker CLI dies from the signal the harness sends to
-			// its process group; it does not translate that into an exit
-			// code. Mirror it, or the caller sees 255 (os.Exit(-1)) on
-			// platforms where the child is reaped before the CLI.
-			dieLikeTheChild(exitErr)
+			// When the harness signals the CLI's process group, a real
+			// docker CLI dies from that signal. When only the container
+			// side is killed, it exits with 128+signal (143 after a TERM)
+			// instead. AH_DOCKER_HELPER_CONTAINER_EXIT forces the second
+			// case; otherwise the helper re-raises the child's signal.
+			// The re-raise is asynchronous, so a helper that is still
+			// running afterwards falls back to the CLI's own code.
+			if sig, ok := signalExitCode(exitErr); ok {
+				if os.Getenv("AH_DOCKER_HELPER_CONTAINER_EXIT") != "1" {
+					dieLikeTheChild(exitErr)
+				}
+				return sig
+			}
 			return exitErr.ExitCode()
 		}
 		fmt.Fprintf(os.Stderr, "fake docker: %v\n", err)

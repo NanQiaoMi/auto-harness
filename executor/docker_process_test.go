@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,40 @@ func TestDockerStartProcessRoundTrip(t *testing.T) {
 	}
 	if !strings.Contains(log, "exec\x1f-w") {
 		t.Fatalf("docker exec not recorded:\n%s", log)
+	}
+}
+
+// TestDockerStopReportsStoppedWhenContainerSideEndsFirst pins the order
+// Stop relies on: the marker scan ends the container-side command, and
+// the docker CLI then exits with 143 on its own before its process group
+// is signalled. That is still a stopped process, so Wait reports -1, not
+// the CLI's code.
+func TestDockerStopReportsStoppedWhenContainerSideEndsFirst(t *testing.T) {
+	// The fake container is the host, and the marker scan reads
+	// /proc/<pid>/environ: without /proc nothing is killed container-side
+	// and the case under test never happens.
+	if _, err := os.Stat("/proc/self/environ"); err != nil {
+		t.Skip("the marker scan needs /proc")
+	}
+	ex, _ := newFakeDocker(t)
+	defer ex.Close()
+	t.Setenv("AH_DOCKER_HELPER_CONTAINER_EXIT", "1")
+
+	p, err := ex.StartProcess(context.Background(), Command{Command: "sleep 30"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.Stop(ctx); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	code, err := p.Wait()
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if code != -1 {
+		t.Fatalf("exit code = %d, want -1 for a stopped process", code)
 	}
 }
 
